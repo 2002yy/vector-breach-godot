@@ -127,6 +127,13 @@ jobs:
       - name: Movement qualification gate regressions
         run: python -X utf8 -m unittest discover -s tools/tests -p 'test_m*.py' -v
 
+      # The suites below were outside CI until 2026-12-11 (23 files, 115 cases).
+      # They are offline: temporary directories, pure math/contract checks and
+      # one fixture git repo. The runner puts tools/ on sys.path, excludes the
+      # Blender-only script, and fails when nothing is selected.
+      - name: Tooling regression suites outside the movement gate
+        run: python -X utf8 tools/run_python_test_suites.py --gate tooling -v
+
       - name: Native keyboard and mouse input regressions
         shell: bash
         run: |
