@@ -1,10 +1,17 @@
 name: Tests
 
+# Trigger scope note (R52, 2026-12-11):
+# `pull_request.branches` matches the PR *target* branch. The previous filter
+# (main / feature/** / audit/**) silently skipped every stacked PR whose base
+# was a working branch such as fix/** or test/**, which is how PR #147 and #148
+# ended up with "no checks reported". The target filter is therefore removed:
+# every pull request now runs this workflow regardless of its base branch.
+# `push` stays limited to main so branch pushes with an open PR do not run twice.
 on:
   push:
     branches: [main]
   pull_request:
-    branches: [main, "feature/**", "audit/**"]
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -28,6 +35,54 @@ jobs:
         with:
           lfs: true
           fetch-depth: 0
+
+      - name: Report changed-path scope
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PUSH_BEFORE_SHA: ${{ github.event.before }}
+        run: |
+          # Diagnostic only. Never fails the job and never decides what runs:
+          # every step below still executes in full. The table exists so that
+          # runtime / authoring / docs-only / asset changes can be compared
+          # before path tiering is switched on (see docs/TAKEOVER_2026-12-11.md).
+          set +e
+          base="${PR_BASE_SHA:-}"
+          if [[ -z "${base}" || "${base}" =~ ^0+$ ]]; then base="${PUSH_BEFORE_SHA:-}"; fi
+          if [[ -z "${base}" ]] || ! git rev-parse --verify --quiet "${base}^{commit}" >/dev/null; then
+            echo "No comparable base commit; changed-path scope not reported." >> "${GITHUB_STEP_SUMMARY}"
+            exit 0
+          fi
+          mapfile -t changed < <(git diff --no-renames --name-only "${base}...HEAD")
+          runtime=0; authoring=0; docs=0; assets=0; tests=0; ci=0; other=0
+          for p in ${changed[@]+"${changed[@]}"}; do
+            case "$p" in
+              docs/*|*.md) docs=$((docs+1)) ;;
+              assets/*|assets-source/*|data/*) assets=$((assets+1)) ;;
+              scripts/*|scenes/*|project.godot|export_presets.cfg) runtime=$((runtime+1)) ;;
+              tools/authoring/*) authoring=$((authoring+1)) ;;
+              tools/tests/*) tests=$((tests+1)) ;;
+              .github/*) ci=$((ci+1)) ;;
+              *) other=$((other+1)) ;;
+            esac
+          done
+          {
+            echo "### Changed-path scope (diagnostic)"
+            echo ""
+            echo "| class | files |"
+            echo "| --- | --- |"
+            echo "| runtime (scripts/, scenes/, project.godot) | ${runtime} |"
+            echo "| authoring tools (tools/authoring/) | ${authoring} |"
+            echo "| tests (tools/tests/) | ${tests} |"
+            echo "| assets (assets/, assets-source/, data/) | ${assets} |"
+            echo "| docs / markdown | ${docs} |"
+            echo "| ci (.github/) | ${ci} |"
+            echo "| other | ${other} |"
+            echo ""
+            echo "Informational only. No step is skipped based on this table."
+          } >> "${GITHUB_STEP_SUMMARY}"
+          echo "changed files: ${#changed[@]} (runtime ${runtime}, authoring ${authoring}, tests ${tests}, assets ${assets}, docs ${docs}, ci ${ci}, other ${other})"
 
       - name: Detect Blender validation surface
         id: surface
