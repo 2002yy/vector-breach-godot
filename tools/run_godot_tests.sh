@@ -2,7 +2,39 @@
 set -euo pipefail
 
 project_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-godot_bin="${1:-${GODOT_EXE:-}}"
+godot_bin=""
+skip_import=false
+
+usage() {
+  cat <<'EOF'
+Usage: run_godot_tests.sh [GODOT_BIN] [--skip-import]
+
+  GODOT_BIN      path to the Godot binary (default: .tools/godot/godot, then $GODOT_EXE, then PATH)
+  --skip-import  reuse an existing .godot/imported directory instead of importing again.
+                 Intended for CI, which imports the project explicitly before this script.
+                 The run fails when .godot/imported is missing.
+EOF
+}
+
+for arg in "$@"; do
+  case "${arg}" in
+    --skip-import) skip_import=true ;;
+    -h|--help) usage; exit 0 ;;
+    --*)
+      echo "Unknown option: ${arg}" >&2
+      usage >&2
+      exit 2
+      ;;
+    *)
+      if [[ -n "${godot_bin}" ]]; then
+        echo "Unexpected argument: ${arg}" >&2
+        usage >&2
+        exit 2
+      fi
+      godot_bin="${arg}"
+      ;;
+  esac
+done
 
 if [[ -z "${godot_bin}" ]]; then
   if [[ -x "${project_root}/.tools/godot/godot" ]]; then
@@ -62,14 +94,26 @@ run_scene() {
 echo "Using Godot: ${godot_bin}"
 echo "Project: ${project_root}"
 echo
-echo "==> Importing project resources"
-if "${godot_bin}" --headless --path "${project_root}" --import; then
-  echo "[native-test] IMPORT PASS"
+if [[ "${skip_import}" == true ]]; then
+  # A missing import cache must fail loudly. Godot would otherwise import
+  # implicitly during the first scene, so the flag would look effective while
+  # doing nothing, and a broken import cache would be hidden.
+  if [[ ! -d "${project_root}/.godot/imported" ]]; then
+    echo "[native-test] IMPORT SKIPPED but ${project_root}/.godot/imported is missing." >&2
+    echo "::error title=Native project import missing::--skip-import requires an existing .godot/imported directory" >&2
+    exit 1
+  fi
+  echo "[native-test] IMPORT SKIPPED (--skip-import, reusing .godot/imported)"
 else
-  status=$?
-  echo "[native-test] IMPORT FAIL (exit ${status})" >&2
-  echo "::error title=Native project import failed::Godot import exited with status ${status}"
-  exit "${status}"
+  echo "==> Importing project resources"
+  if "${godot_bin}" --headless --path "${project_root}" --import; then
+    echo "[native-test] IMPORT PASS"
+  else
+    status=$?
+    echo "[native-test] IMPORT FAIL (exit ${status})" >&2
+    echo "::error title=Native project import failed::Godot import exited with status ${status}"
+    exit "${status}"
+  fi
 fi
 
 for scene in "${scenes[@]}"; do
