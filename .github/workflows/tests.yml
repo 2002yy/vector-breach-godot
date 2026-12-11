@@ -127,6 +127,22 @@ jobs:
       - name: Movement qualification gate regressions
         run: python -X utf8 -m unittest discover -s tools/tests -p 'test_m*.py' -v
 
+      # The suites below were outside CI until 2026-12-11 (23 files, 115 cases).
+      # They are offline: temporary directories, pure math/contract checks and
+      # one fixture git repo. The runner puts tools/ on sys.path, excludes the
+      # Blender-only script, and fails when nothing is selected.
+      #
+      # numpy and pillow are real dependencies of the tooling they exercise
+      # (build_classic_occluder, prepare_character_*, prepare_source_*). They
+      # were present on the authoring machine, so the first CI run failed with
+      # "No module named 'PIL'" and a non-zero exporter. Pinned in
+      # tools/requirements-test.txt instead of relying on the runner image.
+      - name: Install python test dependencies
+        run: python -m pip install --disable-pip-version-check -r tools/requirements-test.txt
+
+      - name: Tooling regression suites outside the movement gate
+        run: python -X utf8 tools/run_python_test_suites.py --gate tooling -v
+
       - name: Native keyboard and mouse input regressions
         shell: bash
         run: |
@@ -179,7 +195,9 @@ jobs:
           --ignoreHeadlessMode
 
       - name: Native test suites
-        run: bash ./tools/run_godot_tests.sh "./${GODOT_BIN}"
+        # The project was imported explicitly above, so the suites reuse that
+        # import instead of importing the whole project a second time.
+        run: bash ./tools/run_godot_tests.sh "./${GODOT_BIN}" --skip-import
 
       - name: Upload test reports
         if: always()
@@ -217,22 +235,44 @@ jobs:
         run: |
           set -euo pipefail
           blender=false
+          reason="non-pull-request-event"
 
           if [[ "${GITHUB_EVENT_NAME}" != "pull_request" ]]; then
             blender=true
           else
-            while IFS= read -r path; do
-              case "$path" in
-                .gitattributes|assets/*|assets-source/*|data/*|tools/blender/*|tools/tests/test_official_cs_mesh_transform.py|tools/check_asset_layers.py|tools/check_asset_metadata.py|tools/check_runtime_asset_contracts.py|tools/validate_runtime_assets.py|.github/workflows/tests.yml)
-                  blender=true
-                  break
-                  ;;
-              esac
-            done < <(git diff --no-renames --name-only "${PR_BASE_SHA}"...HEAD)
+            reason="no-asset-paths"
+            base="${PR_BASE_SHA:-}"
+
+            if [[ -z "${base}" ]] || ! git rev-parse --verify --quiet "${base}^{commit}" >/dev/null; then
+              # The change set cannot be proven asset-free, so validate instead of
+              # skipping. Previously a missing base silently produced "no match".
+              blender=true
+              reason="base-sha-unusable"
+            elif ! changed_paths="$(git diff --no-renames --name-only "${base}...HEAD")"; then
+              # Capture the diff before classifying: a process substitution such as
+              # `done < <(git diff ...)` hides git's exit status, so a broken diff
+              # would look exactly like "no asset paths" and skip Blender silently.
+              blender=true
+              reason="diff-command-failed"
+            else
+              # --no-renames keeps both sides of a rename in the list, so moving an
+              # asset away still matches the asset pattern through its old path.
+              while IFS= read -r path; do
+                [[ -z "${path}" ]] && continue
+                case "$path" in
+                  .gitattributes|assets/*|assets-source/*|data/*|tools/blender/*|tools/tests/test_official_cs_mesh_transform.py|tools/check_asset_layers.py|tools/check_asset_metadata.py|tools/check_runtime_asset_contracts.py|tools/validate_runtime_assets.py|.github/workflows/tests.yml)
+                    blender=true
+                    reason="asset-affected-path:${path}"
+                    break
+                    ;;
+                esac
+              done <<< "${changed_paths}"
+            fi
           fi
 
           echo "blender=${blender}" >> "${GITHUB_OUTPUT}"
-          echo "Blender validation required: ${blender}"
+          echo "reason=${reason}" >> "${GITHUB_OUTPUT}"
+          echo "Blender validation required: ${blender} (${reason})"
 
       - name: Install Blender runtime dependency
         if: steps.surface.outputs.blender == 'true'
