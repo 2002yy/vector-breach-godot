@@ -131,6 +131,15 @@ jobs:
       # They are offline: temporary directories, pure math/contract checks and
       # one fixture git repo. The runner puts tools/ on sys.path, excludes the
       # Blender-only script, and fails when nothing is selected.
+      #
+      # numpy and pillow are real dependencies of the tooling they exercise
+      # (build_classic_occluder, prepare_character_*, prepare_source_*). They
+      # were present on the authoring machine, so the first CI run failed with
+      # "No module named 'PIL'" and a non-zero exporter. Pinned in
+      # tools/requirements-test.txt instead of relying on the runner image.
+      - name: Install python test dependencies
+        run: python -m pip install --disable-pip-version-check -r tools/requirements-test.txt
+
       - name: Tooling regression suites outside the movement gate
         run: python -X utf8 tools/run_python_test_suites.py --gate tooling -v
 
