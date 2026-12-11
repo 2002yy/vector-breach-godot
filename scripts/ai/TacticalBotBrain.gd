@@ -77,7 +77,7 @@ const WEAPON_PROFILES := {
 var actor: CharacterBody3D
 var enabled: bool = false
 var state: State = State.HOLD
-var move_speed: float = 4.35
+var move_speed: float = 5.4
 var view_distance: float = 34.0
 var field_of_view_degrees: float = 110.0
 var reaction_time: float = 0.34
@@ -96,7 +96,7 @@ var secondary_weapon_id: String = "pistol"
 var has_knife: bool = true
 var retreat_health_ratio: float = 0.35
 var hold_angle_seconds: float = 1.25
-var dodge_interval: float = 0.9
+var dodge_interval: float = 1.8
 var dodge_duration: float = 0.22
 var crouch_during_combat_chance: float = 0.34
 var tap_range_meters: float = 22.0
@@ -185,6 +185,10 @@ var objective_role: String = ""
 var objective_target: Vector3 = Vector3.INF
 var plant_site_label: String = ""
 var bomb_carrier: bool = false
+var _c4_direct_seconds := 0.0
+var _c4_direct_allowed := false
+var _c4_direct_target := Vector3.INF
+var _c4_direct_start := Vector3.INF
 var has_defuse_kit: bool = false
 var combat_enabled: bool = true
 var plant_radius_meters: float = 3.0
@@ -233,7 +237,10 @@ func configure(record: Dictionary) -> void:
 	ai_money = clampi(int(record.get("aiMoney", ai_money)), 0, 16000)
 	recoil_compensation = clampf(float(record.get("aiRecoilCompensation", recoil_compensation)), 0.0, 0.05)
 	_route_points = BotNavigationModel.parse_points(record.get("routePoints", []))
-	_navigation.configure(record.get("navigationGraph", {}))
+	var prepared: Variant = record.get("navigationTemplate")
+	_navigation.configure(
+		prepared if prepared is BotNavigationModel else record.get("navigationGraph", {})
+	)
 	_route_index = _nearest_route_index()
 	_route_direction = -1 if String(actor.get("team")) == "CT" else 1
 	_reset_weapon_ammo()
@@ -258,12 +265,18 @@ func configure(record: Dictionary) -> void:
 	ammo_in_mag = int(_weapon_ammo.get(_current_weapon_id, 0))
 
 func tick(delta: float) -> void:
-	if actor == null or not enabled or bool(actor.get("is_dead")):
+	if actor == null:
+		return
+	# Scope is an active AI aiming state, never inferred from merely owning AWP.
+	actor.call("set_ai_scoped", false)
+	if not enabled or bool(actor.get("is_dead")):
+		_cancel_owned_objective()
 		return
 	_shot_cooldown = maxf(0.0, _shot_cooldown - delta)
 	_burst_pause = maxf(0.0, _burst_pause - delta)
 	_grenade_cooldown = maxf(0.0, _grenade_cooldown - delta)
 	_repath_seconds = maxf(0.0, _repath_seconds - delta)
+	_c4_direct_seconds = maxf(0.0, _c4_direct_seconds - delta)
 	_heard_seconds += delta
 	_damage_seconds += delta
 	_lost_sight_seconds += delta
@@ -279,9 +292,11 @@ func tick(delta: float) -> void:
 		return
 	_try_pickup_weapon_nearby()
 	if state == State.RELOAD:
+		_cancel_owned_objective()
 		_tick_reload(delta)
 		return
 	if state == State.RETREAT:
+		_cancel_owned_objective()
 		_tick_retreat(delta)
 		return
 	if _bomb_interacting:
@@ -299,7 +314,11 @@ func tick(delta: float) -> void:
 		_last_known_position = _target.global_position
 		_visible_seconds += delta
 		_hold_angle_timer = hold_angle_seconds
-		if _target != null and _visible_seconds >= reaction_time and _spot_emitted_target != _target.get_instance_id():
+		if (
+			_target != null
+			and _visible_seconds >= reaction_time
+			and _spot_emitted_target != _target.get_instance_id()
+		):
 			_spot_emitted_target = _target.get_instance_id()
 			var enemy_team := GameState.player_team
 			if _target.is_in_group("combat_actors"):
@@ -353,6 +372,7 @@ func tick(delta: float) -> void:
 		_tick_patrol(delta)
 	else:
 		_stop(delta)
+
 
 func notify_sound(world_position: Vector3, audible_radius: float, source_team: String) -> bool:
 	if not enabled or source_team == String(actor.get("team")):
@@ -415,6 +435,8 @@ func set_defuse_kit(has_kit: bool) -> void:
 
 func set_ai_combat_enabled(enabled_combat: bool) -> void:
 	combat_enabled = enabled_combat
+	if not enabled_combat and actor != null:
+		actor.call("set_ai_scoped", false)
 
 func notify_teammate_report(world_position: Vector3, enemy_team: String) -> void:
 	if actor == null or not enabled:
@@ -464,6 +486,7 @@ func get_snapshot() -> Dictionary:
 		"ammo_reserve": int(_weapon_reserve.get(_current_weapon_id, 0)),
 		"shots": _shot_count,
 		"weapon_id": _current_weapon_id,
+		"scoped": bool(actor.get("ai_scoped")) if actor != null else false,
 		"inventory": export_weapon_inventory(),
 		"weapon_slot": int(WEAPON_PROFILES.get(_current_weapon_id, {}).get("slot", 0)),
 		"burst_size": _burst_size,
@@ -518,6 +541,13 @@ func reset_runtime() -> void:
 	_reset_runtime()
 
 func _reset_runtime() -> void:
+	_c4_direct_seconds = 0.0
+	_c4_direct_allowed = false
+	_c4_direct_target = Vector3.INF
+	_c4_direct_start = Vector3.INF
+	if actor != null:
+		actor.call("set_ai_scoped", false)
+		actor.call("set_ai_walking", false)
 	purchase_receipt.clear()
 	purchase_reason = "等待队伍预算"
 	state = State.HOLD
@@ -556,7 +586,7 @@ func _reset_runtime() -> void:
 	_equip_seconds = 0.0
 	_burst_size = 3
 	_spray_decision = "burst"
-	_dodge_timer = 0.0
+	_dodge_timer = _rng.randf_range(dodge_interval * 0.5, dodge_interval)
 	_dodge_active = 0.0
 	_dodge_direction = Vector3.ZERO
 	_dodge_count = 0
@@ -625,6 +655,8 @@ func _find_local_target() -> CharacterBody3D:
 	return visible_target if visible_target != null else best_target
 
 func _can_see(target: CharacterBody3D) -> bool:
+	if float(actor.call("get_flash_intensity")) > 0.05:
+		return false
 	var eye := actor.call("get_eye_position") as Vector3
 	var target_point := target.global_position + Vector3.UP * 0.18
 	var delta := target_point - eye
@@ -643,6 +675,9 @@ func _can_see(target: CharacterBody3D) -> bool:
 	return not hit.is_empty() and hit.get("collider", null) == target
 
 func _tick_engage(delta: float) -> void:
+	# Quiet belongs to the navigation edge, not a persistent combat posture.
+	# Combat strafe/knife pursuit can bypass _stop(), so clear it on transition.
+	actor.call("set_ai_walking", false)
 	if _target == null:
 		return
 	var health_ratio := float(int(actor.get("current_health"))) / maxf(float(int(actor.get("max_health"))), 1.0)
@@ -658,8 +693,12 @@ func _tick_engage(delta: float) -> void:
 	_burst_size = int(plan.get("size", 3))
 	_next_burst_pause = float(plan.get("pause", 0.45))
 	_update_combat_stance(delta)
+	# Replace the route posture before any strafe/pursuit speed is resolved.
+	# The combat timer still owns an explicitly chosen combat crouch.
+	actor.call("set_ai_crouching", _crouch_active > 0.0)
 	_update_dodge(delta)
 	_update_weapon_selection(distance)
+	actor.call("set_ai_scoped", _current_weapon_id == "sniper")
 	_maybe_throw_combat_grenade(_target)
 	if _current_weapon_id == "knife":
 		_dodge_active = 0.0
@@ -707,6 +746,8 @@ func _tick_engage(delta: float) -> void:
 	_fire_shot(target_point)
 
 func _fire_shot(target_point: Vector3) -> void:
+	if float(actor.call("get_flash_intensity")) > 0.05:
+		return
 	var profile := _current_profile()
 	var weapon_name := String(profile.get("label", "AI步枪"))
 	var weapon_slot := int(profile.get("slot", 0))
@@ -762,7 +803,10 @@ func _tick_hold_angle(delta: float) -> void:
 func _tick_retreat(delta: float) -> void:
 	_retreat_seconds = maxf(0.0, _retreat_seconds - delta)
 	if _target != null:
-		_aim_at(_target.global_position + Vector3.UP * 0.18, delta, aim_tracking_time)
+		var aim_point := _last_known_position
+		if float(actor.call("get_flash_intensity")) <= 0.05:
+			aim_point = _target.global_position
+		_aim_at(aim_point + Vector3.UP * 0.18, delta, aim_tracking_time)
 	if _retreat_seconds <= 0.0:
 		state = State.HOLD
 		_stop(delta)
@@ -841,7 +885,8 @@ func _tick_t_side_objective(delta: float) -> void:
 	_maybe_throw_objective_smoke()
 	if not bomb_carrier:
 		if not RoundManager.bomb_carried and _c4_known_state == "dropped" and _is_c4_recoverer():
-			_move_to_or_hold(delta, _c4_known_position + Vector3.UP * 0.82)
+			tactical_reason = "回收掉落的C4"
+			_move_to_or_hold(delta, _c4_known_position + Vector3.UP * 0.82, false, true)
 			return
 		_move_to_or_hold(delta, objective_target, true)
 		return
@@ -914,7 +959,9 @@ func _tick_team_support(delta: float) -> bool:
 		return true
 	return false
 
-func _move_to_or_hold(delta: float, destination: Vector3, formation_hold: bool = false) -> void:
+func _move_to_or_hold(
+	delta: float, destination: Vector3, formation_hold: bool = false, c4_recovery: bool = false
+) -> void:
 	if not destination.is_finite():
 		_stop(delta)
 		return
@@ -934,7 +981,7 @@ func _move_to_or_hold(delta: float, destination: Vector3, formation_hold: bool =
 		actor.rotation.y = lerp_angle(actor.rotation.y, _watch_yaw + sin(_watch_time * 0.7) * 0.65, minf(delta * 2.0, 1.0))
 	else:
 		_watch_time = 0.0
-		_move_toward(destination, delta)
+		_move_toward(destination, delta, c4_recovery)
 
 func _yield_to_passing_teammate(delta: float, hold_position: Vector3) -> bool:
 	for teammate in actor.get_tree().get_nodes_in_group("combat_actors"):
@@ -984,48 +1031,75 @@ func _try_pick_up_c4() -> bool:
 func _begin_plant() -> void:
 	if _c4_device == null or not is_instance_valid(_c4_device):
 		return
-	if not RoundManager.begin_plant(plant_site_label, "T", "ai"):
+	if not RoundManager.begin_plant(plant_site_label, "T", "ai", actor, _c4_device):
 		return
 	_bomb_interacting = true
 	_bomb_interaction_type = "plant"
 
+
 func _begin_defuse() -> void:
 	if _c4_device == null or not is_instance_valid(_c4_device):
 		return
-	if not RoundManager.begin_defuse("CT", has_defuse_kit, "ai"):
+	if not RoundManager.begin_defuse("CT", has_defuse_kit, "ai", actor, _c4_device):
 		return
 	_bomb_interacting = true
 	_bomb_interaction_type = "defuse"
 
+
 func _tick_bomb_interaction(delta: float) -> void:
 	_stop(delta)
-	if not RoundManager.is_objective_interacting():
+	if not RoundManager.is_interaction_owned_by(actor):
 		_bomb_interacting = false
 		_bomb_interaction_type = ""
 		return
 	var still_valid := false
 	if _bomb_interaction_type == "plant":
-		still_valid = actor.global_position.distance_to(objective_target) <= plant_radius_meters and RoundManager.bomb_carried
+		still_valid = (
+			actor.global_position.distance_to(objective_target) <= plant_radius_meters
+			and RoundManager.bomb_carried
+		)
 	elif _bomb_interaction_type == "defuse":
 		still_valid = (
 			_c4_device != null
 			and is_instance_valid(_c4_device)
-			and actor.global_position.distance_to(_c4_device.global_position) <= defuse_radius_meters
+			and (
+				actor.global_position.distance_to(_c4_device.global_position)
+				<= defuse_radius_meters
+			)
 		)
-	var completed := RoundManager.tick_objective_interaction(delta, still_valid)
+	var completed := RoundManager.tick_objective_interaction(delta, still_valid, actor)
 	if completed:
-		if _bomb_interaction_type == "plant" and _c4_device != null and is_instance_valid(_c4_device):
-			_c4_device.call("plant_at", actor.global_position - Vector3(0.0, 0.82, 0.0), plant_site_label)
+		if (
+			_bomb_interaction_type == "plant"
+			and _c4_device != null
+			and is_instance_valid(_c4_device)
+		):
+			_c4_device.call(
+				"plant_at", actor.global_position - Vector3(0.0, 0.82, 0.0), plant_site_label
+			)
 			bomb_carrier = false
 			RoundManager.bomb_carried = false
-		elif _bomb_interaction_type == "defuse" and _c4_device != null and is_instance_valid(_c4_device):
+		elif (
+			_bomb_interaction_type == "defuse"
+			and _c4_device != null
+			and is_instance_valid(_c4_device)
+		):
 			_c4_device.call("set_carried", "CT")
 		_bomb_interacting = false
 		_bomb_interaction_type = ""
 	elif not still_valid:
-		RoundManager.cancel_objective_interaction()
+		RoundManager.cancel_objective_interaction(actor)
 		_bomb_interacting = false
 		_bomb_interaction_type = ""
+
+
+func _cancel_owned_objective() -> void:
+	if not _bomb_interacting:
+		return
+	RoundManager.cancel_objective_interaction(actor)
+	_bomb_interacting = false
+	_bomb_interaction_type = ""
+
 
 func _refresh_c4_knowledge() -> void:
 	if _c4_device == null or not is_instance_valid(_c4_device):
@@ -1034,8 +1108,43 @@ func _refresh_c4_knowledge() -> void:
 	_c4_known_state = device_state
 	if device_state in ["planted", "dropped"]:
 		_c4_known_position = _c4_device.global_position
-	elif _c4_device.has_meta("recovery_actor"):
-		_c4_device.remove_meta("recovery_actor")
+	else:
+		for key in ["recovery_actor", "recovery_retry_frame"]:
+			if _c4_device.has_meta(key):
+				_c4_device.remove_meta(key)
+
+func _has_c4_recovery_route() -> bool:
+	return is_finite(_c4_recovery_cost())
+
+func _c4_recovery_cost(recovery_position: Vector3 = Vector3.INF) -> float:
+	# Keep the existing local/no-graph behavior; a graph path is only a coarse
+	# qualification, not proof of the final physical approach to the dropped item.
+	var destination := (
+		recovery_position if recovery_position.is_finite() else _c4_known_position
+	) + Vector3.UP * 0.82
+	var direct_distance := actor.global_position.distance_to(destination)
+	if (
+		_navigation.points.is_empty()
+		or direct_distance <= 2.2
+	):
+		return direct_distance
+	var path: Array[int] = _navigation.find_path(
+		_navigation.nearest_index(actor.global_position),
+		_navigation.nearest_index(destination),
+		_danger_events
+	)
+	if path.is_empty():
+		return INF
+	var cost := actor.global_position.distance_to(_navigation.points[path[0]])
+	cost += _navigation.points[path[-1]].distance_to(destination)
+	for index in range(1, path.size()):
+		var previous := path[index - 1]
+		var current := path[index]
+		var link := _navigation.find_link(previous, current, _danger_events)
+		if link.is_empty():
+			return INF
+		cost += _navigation.edge_cost(previous, current, link, _danger_events)
+	return cost
 
 func _is_c4_recoverer() -> bool:
 	if not is_instance_valid(_c4_device) or _c4_known_state != "dropped":
@@ -1048,11 +1157,16 @@ func _is_c4_recoverer() -> bool:
 			recoverer = null
 		elif (
 			is_instance_valid(recoverer)
-			and float(recoverer.get_node("TacticalBotBrain").get("_route_blocked_seconds")) > 0.0
+			and (
+				float(recoverer.get_node("TacticalBotBrain").get("_route_blocked_seconds")) > 0.0
+				or bool(recoverer.get_node("TacticalBotBrain").get("_navigation_unreachable"))
+			)
 		):
 			recoverer = null
 	if not is_instance_valid(recoverer):
-		var best_distance := INF
+		if Engine.get_physics_frames() < int(_c4_device.get_meta("recovery_retry_frame", 0)):
+			return false
+		var best_cost := INF
 		for candidate in actor.get_tree().get_nodes_in_group("combat_actors"):
 			if not candidate is CharacterBody3D or bool(candidate.get("is_dead")) or String(candidate.get("team")) != "T":
 				continue
@@ -1061,12 +1175,21 @@ func _is_c4_recoverer() -> bool:
 				continue
 			if not bool(brain.get("enabled")) or String(brain.get("objective_role")) not in ["plant", "support", "diversion"]:
 				continue
-			var distance := (candidate as CharacterBody3D).global_position.distance_squared_to(_c4_known_position)
-			if distance < best_distance:
-				best_distance = distance
+			# Use the same danger/traversal weights as the candidate's navigation.
+			# Only elect once; a valid existing lease is never churned by new scores.
+			var cost := float(brain.call("_c4_recovery_cost", _c4_known_position))
+			if cost < best_cost:
+				best_cost = cost
 				recoverer = candidate
 		if recoverer != null:
 			_c4_device.set_meta("recovery_actor", weakref(recoverer))
+		else:
+			_c4_device.remove_meta("recovery_actor")
+			# Bound failed elections across the entire squad, not once per actor.
+			_c4_device.set_meta(
+				"recovery_retry_frame",
+				Engine.get_physics_frames() + maxi(1, Engine.physics_ticks_per_second / 2)
+			)
 	return recoverer == actor
 
 func _tick_freeze_purchase() -> void:
@@ -1329,7 +1452,7 @@ func _strafe_dodge(delta: float) -> void:
 		_dodge_active = 0.0
 		_stop(delta)
 		return
-	actor.call("apply_ai_navigation", _dodge_direction, move_speed * 0.58, actor.global_position.y, delta)
+	actor.call("apply_ai_navigation", _dodge_direction, minf(move_speed * 0.58, 2.6), actor.global_position.y, delta)
 
 func _update_weapon_selection(distance: float) -> void:
 	var desired := primary_weapon_id
@@ -1358,6 +1481,7 @@ func _switch_to_weapon(weapon_id: String) -> void:
 	if not _weapon_is_owned(weapon_id) or weapon_id == _current_weapon_id:
 		return
 	_current_weapon_id = weapon_id
+	actor.call("set_ai_scoped", false)
 	ammo_in_mag = int(_weapon_ammo.get(weapon_id, 0))
 	_shots_in_burst = 0
 	_burst_pause = maxf(_burst_pause, 0.12)
@@ -1365,6 +1489,12 @@ func _switch_to_weapon(weapon_id: String) -> void:
 
 func _current_profile() -> Dictionary:
 	return WEAPON_PROFILES.get(_current_weapon_id, WEAPON_PROFILES["rifle"])
+
+func get_movement_context() -> Dictionary:
+	return {
+		"weapon_id": _current_weapon_id,
+		"slot": int(_current_profile().get("slot", 0)),
+	}
 
 func _weapon_is_owned(weapon_id: String) -> bool:
 	return bool(_weapon_owned.get(weapon_id, false))
@@ -1521,13 +1651,13 @@ func _tick_patrol(delta: float) -> void:
 		destination = _route_points[_route_index]
 	_move_toward(destination, delta)
 
-func _move_toward(destination: Vector3, delta: float) -> void:
+func _move_toward(destination: Vector3, delta: float, c4_recovery: bool = false) -> void:
 	if _route_blocked_seconds > 0.0:
 		state = State.HOLD
 		if not _yield_to_passing_teammate(delta, actor.global_position):
 			_stop(delta)
 		return
-	var steering_target := _resolve_navigation_target(destination)
+	var steering_target := _resolve_navigation_target(destination, c4_recovery)
 	if _route_progress.observe(actor.global_position, destination, delta):
 		_reselect_blocked_route(steering_target)
 		if _route_blocked_seconds > 0.0:
@@ -1556,15 +1686,22 @@ func _move_toward(destination: Vector3, delta: float) -> void:
 			direction = right
 	var precise := bool(_active_navigation_link.get("precise", false))
 	var crouch := bool(_active_navigation_link.get("crouch", false))
-	var movement_scale := 0.54 if crouch else (0.72 if precise else 1.0)
+	var speed := move_speed
+	if crouch:
+		speed = minf(move_speed * 0.54, 2.2)
+	elif precise:
+		# Imported navmesh edges are all precise for arrival, including open ground.
+		speed = minf(move_speed * 0.72, 4.0)
 	actor.call("set_ai_crouching", crouch)
+	actor.call("set_ai_walking", bool(_active_navigation_link.get("quiet", false)))
 	_aim_at(actor.global_position + direction, delta, 0.18)
 	_watch_yaw = actor.rotation.y
-	actor.call("apply_ai_navigation", direction, move_speed * movement_scale, steering_target.y, delta)
+	actor.call("apply_ai_navigation", direction, speed, steering_target.y, delta)
 
 func _stop(delta: float) -> void:
 	if actor != null and actor.has_method("set_ai_crouching"):
 		actor.call("set_ai_crouching", false)
+		actor.call("set_ai_walking", false)
 	actor.velocity.x = move_toward(actor.velocity.x, 0.0, 22.0 * delta)
 	actor.velocity.z = move_toward(actor.velocity.z, 0.0, 22.0 * delta)
 	_last_progress_position = actor.global_position
@@ -1579,8 +1716,39 @@ func _aim_at(target_position: Vector3, delta: float, duration: float) -> void:
 	var desired_yaw := atan2(-direction.x, -direction.z)
 	actor.rotation.y = lerp_angle(actor.rotation.y, desired_yaw, clampf(delta / maxf(duration, 0.01), 0.0, 1.0))
 
-func _resolve_navigation_target(destination: Vector3) -> Vector3:
+func _resolve_navigation_target(destination: Vector3, c4_recovery: bool = false) -> Vector3:
 	_navigation_unreachable = false
+	if c4_recovery:
+		var recovery_target := _c4_known_position
+		if _c4_direct_start.is_finite():
+			var corridor := _c4_direct_target - _c4_direct_start
+			corridor.y = 0.0
+			var offset := actor.global_position - _c4_direct_start
+			offset.y = 0.0
+			var along := offset.dot(corridor) / maxf(0.0001, corridor.length_squared())
+			if (
+				along < 0.0 or along > 1.0
+				or (offset - corridor * along).length() > 0.05
+				or absf(actor.global_position.y - _c4_direct_start.lerp(_c4_direct_target, along).y) > 0.1
+			):
+				_c4_direct_seconds = 0.0
+		if _c4_direct_seconds <= 0.0 or _c4_direct_target.distance_to(recovery_target) > 0.05:
+			_c4_direct_start = actor.global_position
+			_c4_direct_target = recovery_target
+			_c4_direct_seconds = 0.25
+			_c4_direct_allowed = preload("res://scripts/ai/C4LocalApproach.gd").allowed(
+				actor, recovery_target
+			)
+		var direct_motion := recovery_target - actor.global_position
+		direct_motion.y = 0.0
+		if (
+			_c4_direct_allowed and not bool(actor.get("ai_crouching"))
+			and not actor.test_move(actor.global_transform, direct_motion)
+		):
+			_active_navigation_link.clear()
+			_navigation_path.clear()
+			_repath_seconds = 0.0
+			return recovery_target
 	if _navigation.points.is_empty() or actor.global_position.distance_to(destination) <= 2.2:
 		_active_navigation_link.clear()
 		return destination

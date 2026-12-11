@@ -11,6 +11,8 @@ var _failures: PackedStringArray = []
 var _passes: int = 0
 
 func _ready() -> void:
+	await _run_test("shared_weapon_pose_navigation_limits", _test_shared_movement)
+	await _run_test("prepared_topology_preserves_independent_navigation", _test_prepared_navigation)
 	await _run_test("oscillation_detection_and_bounded_waypoint_reselection", _test_route_progress)
 	await _run_test("bot_configuration_uses_route_and_classic_timing", _test_bot_configuration_uses_route_and_classic_timing)
 	await _run_test("freeze_holds_then_live_patrols", _test_freeze_holds_then_live_patrols)
@@ -43,6 +45,7 @@ func _ready() -> void:
 	await _run_test("bot_applies_recoil_compensation_during_spray", _test_bot_applies_recoil_compensation_during_spray)
 	await _run_test("local_character_rig_and_fallback", _test_character_rig)
 	await _run_test("visual_actor_keeps_collision_and_hit_model_independent", _test_visual_actor_keeps_collision_and_hit_model_independent)
+	await _run_test("bot_motion_pace_and_bounded_combat_shuffle", _test_motion_pace)
 	if _failures.is_empty():
 		print("[TacticalBotTests] PASS (%d tests)" % _passes)
 		get_tree().quit(0)
@@ -51,6 +54,12 @@ func _ready() -> void:
 	for failure in _failures:
 		push_error("  - %s" % failure)
 	get_tree().quit(1)
+
+func _test_prepared_navigation() -> void:
+	preload("res://scripts/tests/PreparedNavigationFixtures.gd").run(self)
+
+func _test_motion_pace() -> void:
+	await preload("res://scripts/tests/BotMotionFixtures.gd").run(self)
 
 func _test_dense_native_navigation() -> void:
 	var model := BotNavigationModel.new()
@@ -90,6 +99,12 @@ func _run_test(test_name: String, callable: Callable) -> void:
 	if _failures.size() == before:
 		_passes += 1
 		print("[TacticalBotTests] PASS %s" % test_name)
+
+func _test_shared_movement() -> void:
+	var result: Dictionary = await preload("res://scripts/tests/AISharedMovementTests.gd").run(self)
+	for failure in result.failures:
+		_assert_true(false, String(failure))
+	print("AI_SHARED_MOVEMENT_CHECKS=", result.checks)
 
 func _assert_true(condition: bool, message: String) -> void:
 	if not condition:
@@ -639,6 +654,7 @@ func _test_bot_dodges_and_crouches_during_combat() -> void:
 		"name": "交火身法测试敌人", "team": "enemy", "aiEnabled": true,
 		"aiReactionTime": 0.05, "aiAimAcquisitionTime": 0.05, "aiDamage": 8, "aiCrouchChance": 1.0,
 	})
+	GameState.player_health = 100000 # Keep the stationary observation target alive.
 	RoundManager.set_live()
 	for _frame in range(240):
 		await get_tree().physics_frame
@@ -728,6 +744,7 @@ func _test_bot_strafes_without_orbiting_target() -> void:
 		"name": "绕圈回归测试敌人", "team": "enemy", "aiEnabled": true,
 		"aiReactionTime": 0.05, "aiAimAcquisitionTime": 0.05, "aiDamage": 8,
 	})
+	GameState.player_health = 100000 # Observe the full strafe window, not target death.
 	RoundManager.set_live()
 	var previous_angle := INF
 	var total_turn := 0.0
