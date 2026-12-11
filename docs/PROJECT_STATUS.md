@@ -1,8 +1,622 @@
 # Vector Breach 当前状态
 
-更新：2026-10-24。此文件为当前实现、优先级和交付状态的权威入口；旧任务文档及历史截图中的“当前版本/尚未实现”只对应当时提交。
+更新：2026-11-01。此文件为当前实现、优先级和交付状态的权威入口；旧任务文档及历史截图中的“当前版本/尚未实现”只对应当时提交。
 
-## main、PR 与唯一试玩包
+空间清理（2026-10-29）：两次清理共删除10个被替代的导出/负测PCK，逻辑合计约13.55GiB；实际空间以清理收据的时间快照为准。原版资产、活动缓存、最新基线与桌面试玩包及所有日志收据保留；历史证据路径中的旧PCK可能需重建。见 [清理与保护核验](REPOSITORY_CLEANUP_2026-10-29.md)。清理后已恢复开发；旧章节中的可用空间为当时快照。
+
+## 当前批：R51 交互归属、UI输入及雷达修复
+
+基线586b052（#147），分支fix/objective-owner-lifetime，本批自10月31日延续至11月1日。修复RoundManager/AI/Main具体actor与C4弱引用归属：死亡、释放、掉弹、回合结束取消占用；旧owner不能抢占、推进或取消新owner，接替按自己的kit重新计时。AI正常交互不再禁止本地掩护移动、开火和武器管理，本地自己交互仍受限。UI关闭后需经过松键帧才接受新的射击/开镜/交互，避免就绪点击和按住输入透传。
+
+雷达失去合法视野后冻结最后可见位置及朝向，TTL到期清除；死亡观战的中心、高度、脚底、楼层参考和朝向统一取有效队友，切人重置楼层采样，不重复重载地图；修复北向自身和队友箭头方向。真实墙面遮挡、移动隐藏敌人、观战切人及3D forward数学回归通过。实际Vulkan八方向诊断图已查看，视觉PASS，仅覆盖雷达方向组件，不替代实际三图/普通EXE/70%FPS。
+
+真实伤害owner测试旧版8断言失败、新版通过；Main实际掩护动作旧红/新绿。最终TacticalBomb29项及owner/UI/雷达定向检查无ERROR；Python629项通过，新增GDS格式及逐函数lint差分无新问题。完整原生运行在Main52项中仅旧C4提示断言失败：测试直接调用交互函数，缺UI关闭后的松键观察；只修测试时间线并定向重跑该项，再续跑未执行套件，未重复已通过全套。最终组合覆盖与日志/源指纹以本批delivery为准，不宣称原始中断日志包含RUN_ALL_OK。
+
+R50的18场/182回合仍是修复前基线：47TIME中5个末样本无活T AI且静止人类T仍活，42个仍有活T AI；75爆炸末样本均有活CT AI。18场共5个安装owner残留候选按采样限制留证，不把每次TIME或爆炸都归因同一缺陷。R51尚未重跑最新整场矩阵，连续人工三图、M4/M5和70%FPS仍未通过。
+
+Current、原地图/资源、用户设置及四份既有脏导入保持；原生import额外生成的旧作者脚本UID逐项记录、未混入提交。桌面预览runtime0a2968a未更新。本批[任务与验收](TASK_OBJECTIVE_INPUT_RADAR_2026-11-01.md)，证据D:/AgentGamePipeline/evidence/r51-20261031/，精确提交/PR/CI首查见delivery.json。不等CI、不合并；代理额度耗尽后主进程完成，未冒称并行代理仍运行。
+
+下一片：新生产版本受影响比赛重验，优先原5个owner残留风险窗口及Mirage转点/回收时限，补连续死亡观战和雷达楼层/信息规则，再按发布门闸生成匹配源码的新包。不得沿用旧18场给R51背书。
+
+## 前批：R50 冻结18场、182回合与交互缺陷复现
+
+基线09592b7（#146），分支test/frozen-match-matrix。三路完成整场/依赖资格、输入时序与风险窗口、雷达及拆弹规则审查。未改生产、Current、原资源/地图；桌面20261031预览/runtime0a2968a保持，未重导大包。不等CI、不合并。
+
+权威三图×双方×1701/1702/1703共18场、182回合完整结束；另6场Dust早期观察原样保留，总24场。初始tracked-only指纹漏原图依赖，已补21文件（level/manifest/raw/import/compiled/cache及receipt×3）并补跑原六场，不事后追写冻结证据。最终matrix-authoritative绑定18次实际启动/完成时间、源/设置、依赖前后、真实引擎及原始trace/log SHA；独立分析18/18完成资格通过。源树与原资源依赖保持。
+
+Dust 67回合：55歼灭/5超时/4拆弹/3爆炸；Mirage64回合：29超时/35爆炸；Inferno51回合：13超时/1拆弹/37爆炸。最长活局掉弹采样跨度62/52/16秒，最长死亡活动等待108/34/11秒。死亡等待不等于UI卡死；掉弹期间行进、交战/死亡和拾取结局分别留证。静止人类+9AI有偏差，固定种子不是确定性回放，不能据次数宣布平衡通过。
+
+轨迹完整门闸另为false：MirageCT1702、InfernoCT1702/1703各有一处跨Round End→新Live的120帧间隔（漏一秒采样）；原样保留、不补造。该限制不抹掉比赛完成，也不能称逐秒全覆盖。Python629项及Ruff/格式/Pyright通过，新作者GDS格式/lint与轻量运行通过；无生产改变，沿用R49原生16套件，不重复全套。
+
+已复现规则缺陷：最小真实Brain/RoundManager函数中拆弹者模拟死亡后占用残留、进度停1秒、队友不能接替而炸弹钟继续；真实Dust/Inferno安装AI死亡后也观察到owner=ai/进度冻结与新carrier并存。不是把所有TIME都归因同一缺陷。Main全局交互禁本地移动/射击/换弹有源码链，实际输入待复验。就绪Button同帧just_pressed残留已复现，但Main完整因果待验。雷达失视野TTL仍实时追踪、观战取死玩家姿态、北向缺真实朝向为源码确认/运行时待修。
+
+整场出现观战Camera3D插值warning，连续观战仍待验。主机暂停/调度异常影响wall，未放宽1200秒预算、未将wall当FPS；临时SYSTEM_REQUIRED已释放，无电源方案/屏常亮修改。114旧工具、四脏导入及用户设置保持。证据D:/AgentGamePipeline/evidence/r50-20261031/delivery.json；详见[TASK_FROZEN_MATCH_MATRIX](TASK_FROZEN_MATCH_MATRIX_2026-10-31.md)、[交互诊断](TASK_DEAD_DEFUSER_AUDIT_2026-10-31.md)及[待修总表](CURRENT_PENDING.md)。
+
+下一片先修具体actor交互归属/死亡与C4转移清理，再并行就绪输入门闸及雷达最后可见/观战参考姿态。真实伤害全链和回归先行；生产改变后的比赛证据分版本记录。人工连续三图、M4/M5与逐图70%FPS仍未放行。
+
+## 前批：R49 雷达身份修复、可见底图与新版试玩入口
+
+基线 `49d99a3`（#145），分支 `fix/shipped-radar-identity`。修复R48实际导出雷达阻塞：新data-only builder从实际主PCK重新绑定shipped import与compiled字节，保留原atlas/纹理及严格核验的layout收据；主包三图没有同名radar identity，新增显式拒绝重复拥有者，保持replace_files=false。未改export_presets、原地图/纹理/布局/导航或正式Current。
+
+RadarAtlas同时修raw/compiled共存合同：raw无export收据保留原作者import严格路径；有收据必须完整验证source/author import/atlas/level/shipped import/remap/compiled。保留raw时同时哈希原raw与compiled，任一篡改仍拒绝，完成时复查import，旧generation结果不串图。14项真实文件旧版红/新版绿，数据包优先级反例、新GDS格式/lint及独立只读审查通过。原生16套件RUN_ALL_OK、Python607项通过；后续只有作者guard/文档与发布元数据变化，不重复完整游戏套件。
+
+一次新正常主包导出，runtime源码 `0a2968a045c127cb7eca8db60f8e4504a3a0ac18`；原四步导出的中间雷达包仅作输入，新增生成步骤替换为实际字节绑定的最终附包并通过产品26切片CPU检查。完整44项载荷/新metadata门闸通过，不使用代码覆盖层、不删除raw支持逃避校验。新包发布时同盘移动而非再复制整包，实际交付三件SHA与前后源指纹见本批export receipt/delivery。
+
+实际普通/可选EXE三图开局共12张有效购买/战斗截图已查看，底图全部恢复；可选Inferno首次22秒图仍加载，不算购买页通过，仅该项延长等待补拍后通过。三图raw支持共存的实际PCK Vulkan检查全部atlas ready，8+9+9层及当前正确选层通过；同姿态仅隐藏底图、保留grid/markers对照有约59%–90%内圆像素贡献，不是地图覆盖率/原引擎等价或FPS。诊断冻结下观战HUD文字可能滞后，只接受手臂绑定和雷达证据，不代替连续观战流程。所有测试进程已结束，设置保持。
+
+已按用户既有新试玩版/清旧包要求发布本地预览：`D:/VectorBreach/releases/VectorBreach-playtest-20261031-candidate`。桌面3Dgame内普通/环境两个CMD仅替换目标路径，同目录时间戳备份保留；新位置两个headless短启动及完整文件门闸通过。metadata明确仅本地试玩预览，正式18场/连续人工三图/70%FPS仍未通过，未将文件门闸自动升级为完整验收。旧20261026桌面包保留回退。
+
+新预览通过后，按原收据复核并只删除R42、R47两份过期测试主PCK，逻辑合计7,240,997,492字节（约6.74GiB）；当前预览、旧桌面回退、原资源、支持载荷、日志及收据保留，旧候选目录留SUPERSEDED标记。114份旧工具和四份既有脏导入保持。实际删除/空间快照、发布备份、验证及提交/PR/CI首查见 `D:/AgentGamePipeline/evidence/r49-20261031/delivery.json`。
+
+见 [raw/compiled合同](TASK_RADAR_RAW_COMPILED_2026-10-31.md)、[发货收据](TASK_SHIPPED_RADAR_RECEIPTS_2026-10-31.md)、[可见底图](TASK_RADAR_VISIBLE_BASEMAP_2026-10-31.md)。下一片冻结生产树跑正式18场并分析C4战斗/回收策略，继续人工三图、楼层切换/标记规则和固定条件性能；M4未验收/M5冻结、AI难度及原引擎效果等价仍待完成。自动窗口测试就绪后手枪12→11是既有旁项，待真人复核点击透传，尚未定因。不等CI，不合并。
+
+## 前批：R48 完整候选、实际双入口与雷达阻塞
+
+基线 `56b6046`（#144），分支 `build/complete-playtest-support`。三路并行完成完整支持载荷与新metadata、实际双入口/GPU、最新C4等待分段；不改生产行为、原版资源/几何或Current，不重导大主包、不切换桌面入口。
+
+新候选保留R47三件runtime（源码756ef174），补齐约1.81GB支持文件、三图bundle及原Dust视觉GLB，44项文件清单加新build-info。35份附包builder中间文件按路径/SHA收据移到证据保存。修掉复制旧试玩说明的问题，新说明标真实runtime及未验事项，未继承旧成绩/桌面路径；后续又写入本批已确认雷达问题。原严格verify门闸在真实runtime提交的稀疏worktree通过：320份生产文件逐字节匹配export receipt，40份仅按记录SHA还原Git规范化前的LF/CRLF，runtime Git索引/工作树无改动。没有将后续文档HEAD冒充二进制来源。
+
+实际普通EXE及可选环境EXE三图均完成菜单→购买→就绪→战斗，自有PID/HWND消息与PrintWindow截图不抢前台，12张开始/战斗图已查看。新实际PCK诊断Vulkan另完成三图角色、玩家和真实死亡后观战手臂绑定，六图已查看；诊断宿主与普通EXE证据分别标注，非原引擎等价或70%帧率验收。用户设置保持。
+
+**新包雷达验收NO-GO**：实际双入口三图等约11秒仍无可读底图；诊断Mirage/Inferno为source_identity_mismatch、layer=-1/count0。隔离实际PCK/附包CPU只读核实三图：地图/atlas字段匹配、compiled碰撞SHA正确，但export_identity的shipped_import_sha与新PCK实际import字节不符，导出身份校验全部false。当前不是简单配色问题。完整文件门闸通过不能替代该运行时门闸，未删支持资源或弱化校验放行；下一片优先修雷达导出收据、主/附包优先级与raw共存合同。
+
+C4最长43采样（42秒跨度）已精确拆段：前19样本旧owner有战斗/观察/撤退，距弹约5m；后24样本新owner全OBJECTIVE，采样行进下界31.246m、距弹16.961→2.201m，下一采样已拾取。无证据支持42秒全静止或末段拾取失败；原分钟级事件仍未闭环。本批无确定新生产缺陷，不按总等待秒数强制换人/无视敌人。
+
+新工具/定向及Python607项、Ruff/格式/Pyright通过；无生产改变，复用R47原生16套件RUN_ALL_OK，不重复全套。109份旧工具、四份原有脏导入、设置及旧桌面完整包保持。新完整候选在`D:/AgentGamePipeline/evidence/r47-20261030/release/normal-export/candidate`，包含已知雷达阻塞，未激活。提交/PR/CI首查、最终哈希/验收边界见`D:/AgentGamePipeline/evidence/r48-20261030/delivery.json`。
+
+见 [完整支持](TASK_COMPLETE_SUPPORT_2026-10-30.md)、[双入口](TASK_NEW_PACK_DUAL_ENTRY_2026-10-30.md)、[C4分段](TASK_C4_WAIT_SEGMENTS_2026-10-30.md)、[雷达身份](TASK_RADAR_EXPORTED_IDENTITY_2026-10-30.md)。不等CI、不合并。下一片修雷达实际导出身份并重新验显示，再冻结正式18场矩阵；连续人工三图、Movement-4/5、AI难度与逐图70%FPS仍待完成。
+
+## 前批：R47 C4路线成本、最新整场与正常候选导出
+
+基线 `97709f8`（#143），分支 `fix/c4-route-cost`。三路并行：冻结Mirage真实路径比较、闪光/回收整场采样、正常导出工具及实际候选。原资产、几何、导航数据、正式Current参数及拾取范围保持；桌面入口未切换。
+
+独立规则缺口已红绿复现并修复：原新租约只按欧氏距离选人，近4m但绕路76.15成本者压过远8m但成本8.15者。新选举按候选实际图路径、起止连接及既有危险/通行权重比较，无路INF，所有候选使用同一掉弹目标，避免刷新时序差异；有效租约不重评不反复换人。原近距/无图规则保持，图成本不是胶囊可通行证明或预计秒数。独立只读审查无确定P0/P1；新增定向入口、原接替/拾取及全套28项炸弹AI回归通过。
+
+原Mirage五个冻结时刻、15条查询全连通：初段静态路径owner93.99m、另外两人87.42/79.98m，末段owner11.00m反而最短。缺原选举瞬间/danger/封点，只能证明直线距离与路程不同，不能认定原一分钟事件根因。最新成本候选Mirage CT/1702整场合格，12回合5:7、1409.05模拟秒；源指纹/设置保持，零ERROR，最长Live活T掉弹43采样（约42秒跨度），仍未关闭长等待。捕获3个活AI受闪逐秒样本，不能据相邻shots判断逐发因果。内存压力使wall544.896秒偏慢，不是FPS基准；未加跑其余两图或冒充18场。
+
+已一次正常Windows导出实际候选：EXE109071360、主PCK3620525914、统一雷达/layout附包1634192字节；运行时源码提交 `756ef174`（包含本批C4修复，后续作者工具/文档提交不追写成包源码）。收据绑定导出前后源码及实际三件SHA。附包初次在源码宿主目录看到原GLB，被旧builder身份断言正确拦截；隔离cwd后仅重试小附包成功，132字节失败件及日志保留，没有重复3.6GB主导出。新wrapper已修隔离宿主和ERROR后及时终止自有进程，真实挂死反例回归通过。实际普通EXE headless三帧启动退出0、设置保持、无ERROR；不是菜单操作/三图开局/可选环境GPU验收。
+
+原生16套件RUN_ALL_OK通过；Python完整回归及静态最终结果见 `D:/AgentGamePipeline/evidence/r47-20261030/delivery.json`。导出包装修复只复核Python/静态，不重复无生产变化的原生套件。105份旧工具、四份原有脏导入、设置及旧桌面完整包保持。新标准三件尚缺完整support/新metadata与双入口验收，不能直接覆盖桌面；原Dust视觉GLB等旧支持载荷继续保留。
+
+见 [成本选举修复](TASK_C4_ROUTE_SELECTION_2026-10-30.md)、[冻结图比较](TASK_C4_ROUTE_COSTS_2026-10-30.md)、[最新整场](TASK_MATCH_FLASH_OBSERVATION_2026-10-30.md)、[真实导出](TASK_EXPORT_RECEIPT_2026-10-30.md)。提交/PR/CI首查及最终验证见本批delivery.json。不等CI、不合并。下一片补齐新包完整支持清单/metadata并验证普通EXE双入口，再继续最长掉弹实际通道和冻结比赛矩阵；Movement-4/5、连续人工三图及逐图70%FPS仍待验。
+
+## 前批：R46 AI闪光、C4实际决策链与新包门闸
+
+基线 `5887573`（#142），分支 `feat/ai-flash-recovery-audit`。三路并行：AI闪光共享规则、C4租约/全路径只读诊断、完整试玩候选门闸。不改原资产、地图几何、导航数据、正式Current参数；不导出大包、不切换桌面入口。
+
+闪光现在按玩家/AI实际眼位、朝向、18m距离和世界遮挡计算，保留现有玩家曝光/衰减函数。自闪及友方闪光不随友伤开关关闭；AI强度大于0.05时暂停视觉感知和射击，撤退也只瞄最后已知位置，避免追踪敌人实时位置。声音、记忆和移动继续，尚非原版CS效果等价或渐进准确度模型。旧投掷物同fixture红退出1，新版绿退出0；墙阻挡、自闪、缓存射击、重叠、到期、重置、方向/距离及撤退记忆有定向证据。初始Godot exclude属性数组副本造成自遮挡，已改完整RID数组赋值。
+
+C4诊断记录真实租约、状态、目标、速度、完整导航路径及进度。Mirage CT/1702到达9回合2:7，但作者脚本已释放目标读取错误导致部分记录缺失，qualified_complete=false，不计正式18场。仍完整连续的32个逐秒掉弹采样中，回收者始终OBJECTIVE，路径130节点逐步下降，实际行进58.85m、距C4从28.41降至3.688m；此段是复杂绕行，不能认定静止或战斗锁住租约。原R45约一分钟段未复现，未修改生产C4规则。作者缺键和失效对象错误保留，已修安全读取并通过真实已释放Node有界回归，未第三次跑整场；下一次必要采样仍需验证新工具零错误。
+
+新包门闸绑定已提交HEAD、生产源码摘要、实际导出收据、三件新artifact和完整冻结support清单，拒绝旧metadata、缺载荷、篡改/额外文件及未绑定bundle依赖。生产工作树/索引WIP也拒绝，不能给旧包补当前标签。10项定向测试通过；只是收据/文件一致性，activation_allowed=false，不替代真实导出、普通EXE双入口或人工验收。尚未生成新标准包，旧完整支持文件继续保留。
+
+验证：原生16套件RUN_ALL_OK、Python592项、新工具静态检查及既有GD无新增lint债务通过。完整原生后只整理声明/测试格式与定向入口顺序，无生产行为再变；对应定向复核见本机证据 `D:/AgentGamePipeline/evidence/r46-20261030/delivery.json`。102份旧工具、四份原有脏导入、用户设置和旧桌面包保持。见 [AI闪光](TASK_AI_FLASH_RULES_2026-10-30.md)、[C4诊断](TASK_C4_RECOVERY_TRACE_2026-10-30.md)、[新包门闸](TASK_PLAYTEST_CANDIDATE_GATE_2026-10-30.md)。不等CI、不合并。下一片比较回收候选的实际可达路长及绕行必要性，再冻结比赛/正常导出候选；18场、连续人工三图、Movement-4/5和逐图70%FPS仍未放行。
+
+## 前批：R45 C4局部通道、材质采样与可选环境GPU
+
+基线 `85cc0f3`（#141），分支 `fix/c4-final-approach`。三路推进C4末段接近、链网多姿态采样、实际包可选环境Vulkan。两个子代理执行中断后由根代理完成测试/安全反例与GPU配套定位。本批不修改原资源/几何、导航数据、玩家Current、拾取半径或正式材质，不导出新大主包、不改桌面入口。
+
+C4两个冻结末段位置在原Mirage碰撞上重建：向上0.82m与原坐标选择相同节点/路径，暂排除此处错层。直线2.381/2.457m，对应新查询折线含起止连接5.033/3.955m；完整胶囊横移和脚底支撑可行，非原历史下一节点/路径复原。新增仅C4回收者3m内的局部直达，须站姿、低高差、完整体积无阻挡、离散脚底近水平支持；缓存0.25秒并绑定走廊/目标，偏离、回合重置等失效，每次直达再次扫掠。失败回退原导航，未扩大普遍2.2m规则。
+
+同一真实物理拾取fixture，旧AI退出1，新候选30帧内拾取、退出0；墙/低顶/无地面/高度差/蹲姿/缓存偏离和重置均有反例。TacticalBombTests26项、原生16套件RUN_ALL_OK、Python582项、新GDS格式/lint及旧GD无新增lint债务通过。独立只读审查无确定阻塞缺陷，保留0.2m离散中心支持和固定静态地面缓存边界。
+
+最新冻结源码Mirage CT/1702整场通过，10回合3:7，1138.617模拟秒/269.235秒wall，source+harness+设置保持。本次仍有61个逐秒活局掉弹采样（第7回合，剩66.2→6.2秒），约一分钟，不能宣布原长延迟闭环。R44的50样本在另一回合，不能把差异当严格因果比较。本批只证实局部通道与拾取改善，下一步需记录真实回收租约持有人、状态/目标、完整路径和进度，查较长上游等待；正式18场矩阵仍未完成。
+
+链网9个离散相机姿态/27图，保持产品光照与原纹理/scissor0.5，比较关闭/A2C0.25/隐藏。固定ROI相对hidden的阈上像素贡献减少约9.5%–13.9%，不是几何覆盖率或原引擎等价，未启用正式候选；连续运动、三角UV对齐及原客户端参考仍缺。
+
+实际R42主PCK/雷达附包+旧bundle在诊断Vulkan宿主中三图配置、角色、玩家手臂和真实死亡后第一人称观战手臂绑定全部通过，六图已查看，进程均退出0。Dust初始拒绝源于诊断漏带旧完整清单本来保留的313MB原视觉GLB，原对齐SHA校验正确拒绝；补齐经旧build-info及alignment双SHA核验的原字节后通过，不是GPU上传损坏。临时数据桥接包已按哈希清理，保留原载荷和日志。实际子viewport1600×900/MSAA0、root MSAA1；只是旧包兼容性，不含本轮AI、不等于普通新EXE或原引擎画质/70%FPS验收。
+
+按用户要求重整CURRENT_PENDING为当前总表，删重复批次摘要及“雷达没有真实底图”等旧表述，保留可玩性、规则/效果等价、UI/观战、性能和新包的实际门闸；历史证据继续在PROJECT_STATUS和任务文档。99份旧工具、四份原有脏导入、设置及旧桌面包哈希保持。
+
+见 [C4末段](TASK_C4_FINAL_APPROACH_2026-10-29.md)、[材质采样](TASK_MATERIAL_SAMPLING_2026-10-29.md)、[可选环境GPU](TASK_OPTIONAL_ENV_VULKAN_2026-10-29.md)、[当前待查总表](CURRENT_PENDING.md)。本机证据/提交/PR/CI首查：`D:/AgentGamePipeline/evidence/c4-approach-20261029/delivery.json`。不等CI、不合并、不更新桌面包；下一片优先上游回收状态/路径进度复现，并冻结候选做正式矩阵和普通EXE双入口交付验证。Movement-4未验收/Movement-5冻结、连续人工三图、逐图70%FPS仍待完成。
+
+## 前批：R44 回收任务修复、材质核对与可选入口
+
+基线 `fdba4e3`（#140），分支 `fix/dropped-c4-recovery`。三路并行：回收任务规则修复、Dust遮棚原材质定位、实际标准包可选入口预检。只改AI回收规则及对应测试；地图/导航数据、拾取半径、Current移动、原版资产和正式材质未变，未导出新大包或改桌面入口。
+
+已修复独立可复现的回收任务缺口：近处但图不连通的活T不能再仅凭距离占有任务；旧回收者报告不可达/受阻时允许连通队友接替。保留无导航图/近距原行为，稳定有效任务不重复A*；无候选时由C4共享约0.5秒重试冷却。回收说明改为实际回收C4，避免旧跟随文案。最终fixture在旧AI下两个关键断言失败，在新AI下TacticalBombTests24/24通过，含真实移动拾取，失败日志/源码还原哈希保留。
+
+**纠正R43原事件描述：Mirage是回收延迟约71秒，非全回合无人回收。** 原16620帧剩3.18秒已由T5拾取，随后超时；route_points是巡逻路线，最近T末段实际仍有3个导航节点。此次独立任务修复不等于原事件根因闭环。冻结修复后同地图/CT/1702再跑一整场：14回合含加时、6:8，source+harness/settings身份稳定；新样本最长活局掉弹为50个逐秒样本（第6回合，剩52.38→3.38秒），仍偏长。旧样本71个样本在第3回合，不能把跨回合差异或同seed当完全相同输入的因果证明。R43三图样本属于修复前版本，不计本头正式18场矩阵。
+
+Dust遮棚浅色骨架已由逐材质隐藏截图定位为dust_awning_fabric_frame_01；原PNG是RGB、原VMAT/glTF不透明，运行时transparency0匹配，排除骨架Alpha丢失。原纹理包含锈斑/孔点，不删除原网格或补伪Alpha。共面重复、远距过滤及链网运动/多距离alpha AA仍待验证，未修改正式材质。
+
+R42实际标准EXE用三图绝对bundle路径进入controlled-game，headless短启动退出0、无ERROR，设置保持；隔离挂实际产品主包/附包，用产品输入合同验证三图五类环境输入大小/SHA/VPK/依赖通过。首次作者probe误引Main/autoload失败保留，最终与实际EXE独立证据通过。尚未验GPU上传、角色/第一人称与死亡观战手臂效果，R42包不含本轮AI修复，不能激活为R44新包。
+
+验证：Python582项、原生16套件RUN_ALL_OK、AI定向24项及旧AI最终fixture反证；新增GDS格式/lint通过，既有AI/测试lint差量无新增债务；独立AI增量审查未发现确定阻塞缺陷。全套期间只对新增长行换行，未改行为，无需重复全套。97份旧工具、原有四脏导入、设置与桌面包哈希保持，65份生成作者UID归档。见 [回收修复](TASK_C4_RECOVERY_2026-10-29.md)、[遮棚核对](TASK_DUST_AWNING_2026-10-29.md)、[可选入口](TASK_OPTIONAL_RELEASE_ENTRY_2026-10-29.md)。提交/PR/CI首查：`D:/AgentGamePipeline/evidence/c4-recovery-20261029/delivery.json`。
+
+下一片冻结掉弹末段角色/实际下一节点与路径，对比C4原位置及向上0.82m目标的图投影、胶囊通道/地面与拾取范围，定位长回收延迟；并行继续材质多距离与可选入口Vulkan验收。18场正式矩阵、连续人工三图、逐图70%FPS仍待验；M4未验收/M5冻结，不等CI、不合并、不替换桌面包。
+
+## 前批：R43 材质原通道、交付合同与三图完整样本
+
+基线 `19291ac`（#139），分支 `fix/dust-surface-release-audit`。三路并行完成材质归因、交付范围核对、最新源码整场样本。本批只新增作者工具/测试/文档，生产脚本、配置、Current、原资产及几何未变，未再次导出或替换桌面试玩包。
+
+Dust II右门的点状层已定位到原链网材质，并在Godot内部截图复现，排除Windows截图独有问题。原GLB保存的VMAT启用Alpha Test、阈值0.5、边缘强度1；原RGBA纹理Alpha0–255，运行时裁切阈值同为0.5，但alpha AA关闭。已保留原参数、纹理SHA、Alpha直方图及小图，完成仅链网alpha-to-coverage edge0.25/0.4候选截图。源EdgeStrength不能直接映射到Godot edge；单距离静帧不足选定参数，未启用正式材质。遮棚细点仍待具体材质/重叠面/采样核验。
+
+实际最新生产源码三图各完成一场真实规则自动样本：Dust II T/1701，12回合5:7；Mirage CT/1702，14回合含2加时6:8；Inferno T/1703，8回合1:7，共34回合。源码及实际harness前后指纹、设置哈希保持，暂停恢复/换边/结算门闸通过。另保留120秒未完成样本，未计完整。这里是新增三场，不冒充原固定种子18场矩阵验收；静止人类/headless不替代人工手感或Vulkan帧率。
+
+**P1待复现候选：Mirage第3回合掉弹71秒无人回收。** R44补充：此为当时待核表述，原剩约3秒时已回收；route_points也不是实际导航路径。当前裁定见上方R44。 全段Live，T仍3–4人存活，均非携弹；末最近约2.38m，路线点0，记录无可达路线/局部往返，最终CT TIME。跟随携弹队友的理由也可能是未更新的显示状态，不能单凭该字符串认定实际执行跟随。必须冻结掉弹与角色/碰撞状态，核查真实可达性、回收者租约和路径失败后接替；不以欧氏距离当可达证据。三图钱范围合法不证明无滚雪球；观战Camera3D插值warning及超时比例继续列观察。
+
+交付只读核验：最新标准三件包缺旧可选环境入口、三图candidate-inputs、说明和新元数据，不能直接覆盖旧完整试玩包。新工具逐文件绑定两边哈希，要求EXE/主PCK/雷达PCK三件齐全，缺新主包不能静默沿用旧包；4项门闸测试通过。保守计划44项共5,539,096,805字节，支持载荷1,807,919,675字节；只生成计划，stage_allowed=false，未复制多GB包或变更桌面入口，旧支持文件未当垃圾删除。
+
+Python582项、新Python Ruff F/格式/Pyright、新GDS格式/lint通过；无生产变化，复用R41原生16套件结果。92份旧工具、原有四脏导入、用户设置、桌面包哈希保持，未遗留测试进程。见 [Dust材质归因](TASK_DUST_SURFACE_PIXELS_2026-10-29.md)、[交付范围](TASK_RELEASE_SCOPE_2026-10-29.md)、[三图整场证据](TASK_MATCH_BATCH_READINESS_2026-10-29.md)。提交/PR/CI首查及证据：`D:/AgentGamePipeline/evidence/dust-release-audit-20261029/delivery.json`。
+
+下一片先复现Mirage掉弹回收与路径失败接替，再修具体规则并回归；并行继续链网多距离/运动采样和遮棚定位、可选环境入口新包验收。18场正式矩阵、连续人工三图、逐图70%FPS仍待完成。M4未验收/M5冻结；不等CI、不合并、不更新试玩入口。
+
+## 前批：R42 标准新包、图形边界与碰撞分块评估
+
+基线 `0b98bc9`（#138），分支 `build/standard-release-map-check`。三路并行完成标准导出、图形开局取证与原三角分块实验。本批仅新增作者工具和文档，无生产脚本、配置、地图或资产变更。
+
+一次正常Windows Desktop release导出：EXE109,071,360字节、主PCK3,620,471,578字节、统一雷达/布局资产附包1,634,192字节。未使用诊断主场景或代码覆盖层。实际新PCK的产品RadarAtlas隔离检查三图26切片通过，附包绑定实际compiled collision身份；这不等于正常菜单三图开局通过。用户提供前台时段后，实际标准EXE三图正常菜单→开始→购买→就绪→战斗的六张截图已查看，通过短时开局验收。此前焦点失败保留；Mirage最终图改用自有窗口PrintWindow。桌面试玩包未替换，完整比赛与画质性能尚未放行。
+
+Inferno最大wood碰撞的1,438,118个原三角按重心分13块，索引、绕序及原序位级重建完全一致。64对射线/胶囊布尔查询相同；不证明接缝、法线或实际Player求解等价。最大挂接1682.696→569.549ms，但分桶+创建+挂接合计1994.989ms，高于原1682.696ms，因此不接入正式碰撞。后续若评估预烘焙分块，必须另验缓存身份、总加载与实际玩家接缝路线。
+
+Python575项通过；新Python Ruff F/格式/Pyright、新GDS格式/lint通过；独立只读审查未发现确定阻塞缺陷。生产树未变，复用R41原生16套件RUN_ALL_OK，不重复全套。89份旧工具、四份原有脏导入、设置与桌面包哈希核验保持，61份新生成作者UID已归档。先前清理释放约10GiB，本次仅保留一次新标准导出；当前D盘约9.4GiB可用，新包开局补验后，旧R40大PCK按独立哈希收据清理，原始资产、日志和桌面包保留。
+
+见 [标准导出](TASK_STANDARD_RELEASE_MAP_CHECK_2026-10-29.md)、[图形验收边界](TASK_STANDARD_RELEASE_GRAPHICAL_2026-10-29.md)、[原三角分块](TASK_EXACT_TRIANGLE_SPLIT_2026-10-29.md)。提交/PR/CI首查及产物哈希：本机 `D:/AgentGamePipeline/evidence/standard-release-20261029/delivery.json`。
+
+下一步优先排查Dust II截图细面的点状像素，再完成候选包交付范围核对与替换试玩包；三图完整比赛/人工手感/性能验证继续推进。18场完整比赛、连续人工三图、逐图70%FPS继续待验；M4未验收/M5冻结，Current与原版几何保持。不等CI、不合并、不替换桌面试玩包。
+
+## 前批：R41 导出路网身份修复与release候选开局
+
+基线 `1730994`（#137），分支 `fix/exported-layout-identity`。ClassicMatchLayout原字节存在时继续严格原sha校验，不会因错误而回退；原字节缺失时，新ExportedLayoutIdentity绑定原冻结清单/来源sha/关卡sha、实际remap、导入sidecar和compiled collision字节。input_stamps纳入实际验证文件，原路线/几何/布局内容不改。实际PCK导出身份24检查、原字节严格路径6检查通过，统一固定雷达附包包含三份layout收据及原雷达数据，无产品脚本/碰撞重复。
+
+实际release二进制组装候选三图最终均EXIT0：editor=false、game_started=true、load_failed=false、雷达ready；Dust4.052s/Mirage1.658s/Inferno10.519s。诊断loader在_init先挂实际产品PCK和两个精确身份脚本覆盖层，使用原路径remap解决旧compiled preload缓存；生产bootstrap自动挂统一固定附包，无手工第三layout包或门闸绕过。两份源码sha逐一匹配，用户设置字节未变。此证明实际release引擎+实际旧PCK+本次修复的组装候选；尚非最终重新标准导出/UI/完整比赛验收。初期_enter_tree太晚、release assert剥离及脚本别名缓存失败均保留。
+
+Inferno缓存HIT49的碰撞节点分析：wood_001含1,438,118三角，shape赋值29.22ms，挂接2039.727ms；concrete_002含714,175三角，挂接602.995ms；前两项占全部49mesh挂接3037.099ms的88.5%。另测未缓存wood创建1586.928ms且faces与缓存完全相同，该成本不能加到实际缓存命中路径。测量区间包括树通知和物理注册，未冒称C++内部归因。保留原三角的空间分块仅为后续独立候选提案，未改正式碰撞。
+
+Python575项、原生16套件RUN_ALL_OK、新文件格式/lint及既有ClassicMatchLayout无新增lint债务通过。85份旧工具、四脏导入、设置和旧包保持，生成作者UID归档。见 [导出身份合同](TASK_EXPORTED_LAYOUT_IDENTITY_2026-10-29.md)、[release开局](TASK_EXPORTED_MAIN_ACCEPTANCE_2026-10-29.md)、[mesh耗时](TASK_COLLISION_MESH_COST_2026-10-29.md)。证据/提交/PR/CI首查：本机 `D:/AgentGamePipeline/evidence/exported-layout-20261029/delivery.json`。
+
+下一步最终标准导出三图图形开局与统一附包交付，再独立评估保留原三角的碰撞分块峰值与接缝/支撑语义。18场完整比赛、人工三图和70%FPS继续待验；M4未验收/M5冻结，Current/原资源几何保持，不等CI、不合并、不替换桌面试玩包。
+
+## 前批：R40 自动挂载与真实包开局阻塞
+
+基线 `dea0af0`（#136），分支 `feat/radar-pack-bootstrap`。新增首个autoload，实际导出运行时自动检查EXE旁固定VectorBreach-radar.pck；源码/编辑器跳过，缺失/坏头回退，以replace_files=false禁止覆盖主包已有资源。定向正负与禁止覆盖检查通过；标准产品PCK+附包三图26切片通过。一次新标准release导出已完成；实际release EXE副本配极小诊断主项目证明editor=false、生产autoload自动mounted及三图26切片，最终日志无ERROR。模板禁用路径覆盖，初期--script超时/--main-pack失败及诊断cache缺失错误保留。该诊断启动不等于正常产品Main成功，不更新桌面试玩包。
+
+**发布阻塞P1**：实际产品PCK的三图Main均被ClassicMatchLayout正确拒绝。manifest存在、raw collision GLB缺失，input_stamps对原文件open失败且load_authored原sha为空，不能满足冻结路网身份；compiled remap有效及雷达收据通过不能代替该独立合同。headless按设计隐藏经典选图，探针明确注入完整选项后走真实start，并未绕过布局门闸。三图最终拒绝收据/预期EXIT2已保存，不能宣布新包可玩。
+
+Inferno真实Main加载分段单次11.11秒：visual_scene4.64s、collision_shapes3.78s，约76%；最大单mesh原子碰撞工作1.60s。碰撞缓存已命中，材质修复最高148ms非主要瓶颈。未冒险改原几何或碰撞规则。
+
+完整Python575项、原生16套件RUN_ALL_OK、新GDS格式/lint通过；82份旧工具、四脏导入、用户设置和旧包保持。见 [自动挂载](TASK_RADAR_BOOTSTRAP_2026-10-29.md)、[包内开局阻塞](TASK_PACKAGED_MAIN_2026-10-29.md)、[加载分段](TASK_LOADING_PHASES_2026-10-29.md)。提交/PR/CI首查及产物在本机 `D:/AgentGamePipeline/evidence/radar-bootstrap-20261029/delivery.json`。
+
+下一批P1先为ClassicMatchLayout建立绑定实际导出碰撞字节的身份合同，保留原冻结清单/原路线/原几何和拒绝门闸，再验证真实EXE三图开局；之后再拆解最大碰撞mesh与视觉等待。18完整比赛、人工三图和70%FPS仍待验，M4未验收/M5冻结，不等CI、不合并、不放行候选。
+
+## 前批：R39 标准主PCK、碰撞依赖与Main开局
+
+基线 `98d170c`（#135），分支 `build/radar-final-pack`。本批仅新增三份作者工具及文档，未改运行时/preset/资产。实际标准Windows主PCK为3,620,438,302字节，针对该PCK导出字节生成资产附包1,631,716字节；不重复产品脚本、原GLB或compiled collision。空项目挂载两包，以产品导出的RadarAtlas验证三图26切片通过。EXE自动挂载附包尚未接入，不能算正式发布整合完成。
+
+实际主PCK空项目隔离加载三图碰撞场景，无本地源回退、无缺依赖错误；mesh50/39/49，shape35/39/49，32条射线分别命中32/32/30。按Graybox相同mesh fallback生成碰撞，不替代完整地图导航/全游戏验收。
+
+真实Main正常选图/开始流程三图Vulkan通过，选图均未加载；开局到game_started4570.695/2704.548/10138.460ms，到雷达绘制4582.673/2742.066/10201.704ms（晚11.978/37.518/63.244ms），来源校验在加载期间完成且代次稳定。截图在真实ready关闭购买页后已查看。计时不含引擎启动、本地碰撞缓存存在，非冷启动/GPU时间戳/FPS。未注入失败取消E2E。
+
+Python575项、新GDS格式/lint及保护核验通过；无生产变更，复用R38最终原生16套件结果。79份旧工具、四脏导入、设置和旧包保持，生成UID归档。见 [最终PCK](TASK_RADAR_FINAL_PACK_2026-10-29.md)、[碰撞依赖](TASK_COLLISION_PACK_DEPENDENCIES_2026-10-29.md)、[Main开局](TASK_MAIN_RADAR_STARTUP_2026-10-29.md)。提交/PR/CI首查及产物哈希在本机 `D:/AgentGamePipeline/evidence/radar-final-pack-20261029/delivery.json`。
+
+下一步附包自动挂载、主PCK真实开局及Inferno主要加载阶段分解；实际EXE/人工三图/18完整比赛/70%FPS继续待验。Current/原资产几何保持，M4未验收/M5冻结，不等CI、不合并、不替换桌面包。
+
+## 前批：R38 导出身份、预热与首次落地复核
+
+基线 `e0bd468`（#134），分支 `feat/radar-export-identity`。原GLB存在仍严格核对原sha/import；原字节在导出包缺失时，新增构建收据绑定原来源/import/关卡/atlas、实际remap与compiled collision字节sha。资产构建器不放产品脚本或原GLB；隔离实际PCK三图26切片通过，缺碰撞/缺收据/陈旧compiled哈希均拒绝。包135,447,680字节（此前359,490,460），雷达/收据附加约1.65MB；最终主包应复用已有compiled collision，不能直接再附135MB。完整compiled scene依赖实例化、真实最终导出生成收据及EXE验收仍待完成。
+
+实际开局加载前启动同一RadarDisplay校验，加载完成确认序号，失败取消；选图不触发。根整合审查发现Main加载期间旧快照会覆盖预热的P1，已修复待预热仅接受地图+序号双匹配快照，校验中/ready后/同图旧序号/错图同序号均回归。Inferno独立HUD Vulkan单次配对首次可见730.472→254.639ms，ready710.408→0.822ms；不是完整Main开局/GPU或总启动验收。
+
+按原首落门闸复核三图Current60Hz各一个冻结样本：首落水平误差0.793/1.214/0.277m、支撑射线3/1/4，1.6m半径与0.18m高度容差内通过。纠正R37以180tick末尾位置判断到达的歧义；不替代三方案双频/M4/人工验收。
+
+雷达176项及预热生命周期定向通过，最终Python575项/原生16套件与静态结果、提交/PR/CI首查见本机 `D:/AgentGamePipeline/evidence/radar-export-identity-20261028/delivery.json`。初版原生通过后因修复旧快照生产行为再次执行最终全套，保留两份日志；纯identity函数抽取及早期mutablemanifest回归均记录边界。74份旧工具、四脏导入、设置/旧包保持；test_real_radar属于明确授权更新。
+
+见 [导出身份](TASK_RADAR_EXPORT_IDENTITY_2026-10-28.md)、[预热](TASK_RADAR_PREWARM_2026-10-28.md)、[首次落地](TASK_PLAYER_RADAR_ARRIVAL_2026-10-28.md)。下一步最终主PCK导出/依赖与Main完整开局可见时间验证，随后整场AI/经济/观战回归；18场完整比赛、连续人工三图和70%FPS仍待验。M4未验收/M5冻结，Current/原资产几何不改，不等CI、不合并、不发包。
+
+## 前批：R37 完整玩家楼层、Vulkan延迟与隔离打包
+
+基线 `f8cda2d`（#133），分支 `test/radar-player-package`。本批仅新增作者探针与文档，未修改运行时代码、配置或资产。完整Player沿既有冻结输入获得三图各180帧/共540帧60Hz轨迹，每图一次起跳、最终着地，层号Dust2–3/Mirage4–5/Inferno5–6；末尾水平目标距离1.147/0.450/1.274m，未使用原首落资格门闸，不认定路线到达/M4/人工验收。
+
+实际Vulkan绘制墙钟测量：首次底图164.178/134.445/809.322ms，来源校验139.594/103.435/783.098ms；相邻冷层26.528/29.848/24.075ms，缓存8.226/8.901/4.899ms，最大HUDupdate2.258/3.024/2.683ms。三图最终截图已查看。此为CPU墙钟到frame_post_draw，不是GPU时间戳或70%FPS，探针高度切换不等同实走。
+
+隔离空项目挂载实际诊断PCK，三图26切片通过，缺片负例拒绝；39文件/359,490,460字节主要为原碰撞GLB。诊断包含用于验证的脚本，禁止直接附入正式产品；标准导出仍未证明保留原GLB/PNG/.import字节身份，需正式整合方案，不能只加PNG过滤或重复附加359MB。
+
+Python575项、全部新脚本格式/lint通过；本批无运行时或基础设施配置变更，复用R36原生16套件结果，不重复完整原生。71份旧工具、四脏导入、设置/旧包保持，初始解析/控制未开启与Vulkan低层初轮证据保留。见 [玩家轨迹](TASK_PLAYER_RADAR_ROUTES_2026-10-28.md)、[Vulkan测量](TASK_RADAR_VULKAN_TIMING_2026-10-28.md)、[打包](TASK_RADAR_PACKAGE_2026-10-28.md)。提交/PR/CI首查：本机 `D:/AgentGamePipeline/evidence/radar-player-package-20261028/delivery.json`。
+
+下一步：正式资源包身份/重复原GLB成本方案与首次校验等待优化，复核完整Player的输入/到达门闸。完整三图人工、18场比赛与70%FPS继续待验，M4未验收/M5冻结；Current/原版资产几何不改，不等CI、不合并、不发包。
+
+## 前批：R36 雷达异步切层与低顶/楼层证据
+
+基线 `a1d090d`（#132），分支 `perf/radar-layer-streaming`。PNG读盘/哈希/解码移至单个后台worker；主线程仅创建纹理，保留两张缓存，generation与request serial拒绝过期地图/切片结果。171条原生定向检查通过；三图headless首次请求最高237/96/83µs，主线程poll与纹理创建最高452/489/476µs，缓存最高46/16/11µs；不等同GPU帧预算通过。Mirage Vulkan截图已查看；作者探针修正为同时等待来源与异步纹理就绪。
+
+新增实际低顶物理回归12条，AI合计371检查通过：低顶下拒绝站起并保留限速/脚底，移除后恢复站立。现有实现有效，未修改TacticalActor。三图原碰撞胶囊探针仅4条轨迹：Mirage两条到达，其中一条楼层4→5；Inferno两条阻挡/部分到达，Dust II限定采样无有效边。没有完整Player台阶逻辑，明确不认定三图实走通过。
+
+完整Python575项、静态检查及原生16套件最终记录见本机 `D:/AgentGamePipeline/evidence/radar-layer-streaming-20261028/delivery.json`。68份旧工具、四脏导入、设置和旧包保持；两份原雷达作者工具是明确授权的异步合同适配。见 [异步切层](TASK_RADAR_STREAM_2026-10-28.md)、[楼层探针](TASK_RADAR_FLOOR_ROUTES_2026-10-28.md)、[低顶回归](TASK_AI_LOWTOP_2026-10-28.md)。不等CI、不合并、不发包。
+
+下一步：使用完整Player与冻结有效路线补Dust/Inferno楼层证据，验证真实GPU切层帧时间、首次可见延迟及打包PNG；人工手感、AI复杂路线/难度、18场完整比赛、连续人工三图及逐图70%FPS继续待验。Current参数/原资产几何保持，M4未验收/M5冻结。
+
+## 前批：R35 雷达重载、AI蹲姿交战与跳高归因
+
+基线 `eda13b6`（#131），分支 `fix/radar-ai-transition`。真实地图加载序号接入雷达，同ID重载清空纹理/楼层并重新校验，generation隔离旧异步证明；133条定向检查通过，Mirage Vulkan HUD截图已查看。26张底图headless冷切层最高Dust II48.426ms/Mirage14.713ms/Inferno19.109ms，缓存命中最高38/17/17µs；同步冷解码仍有卡顿风险，不能算GPU帧预算或70%FPS验收。
+
+AI真实夹具复现4条失败后修复路线蹲姿残留：在战斗计时器更新后、移动之前同步姿态，保留显式战斗蹲；359条定向检查和TacticalBot35项通过。12条既有真实跳跃轨迹的离线分析，预测双频普通跳高差21.4028/28.5739/32.4556mm，与实测差异不足0.002mm；主要来自现有起跳/重力离散积分顺序。下降贴地捷径单列，未改Player/参数或启用新候选。
+
+完整Python575项及静态检查通过；原生16套件最终状态、提交/PR/精确HEAD CI首查见本机 `D:/AgentGamePipeline/evidence/radar-ai-transition-20261028/delivery.json`。旧工具、四份脏导入、用户设置和旧包保留。见 [雷达重载](TASK_RADAR_CACHE_2026-10-28.md)、[AI蹲姿](TASK_AI_CROUCH_TRANSITION_2026-10-28.md)、[跳高归因](TASK_JUMP_RATE_ANALYSIS_2026-10-28.md)。不等CI、不合并、不发包。
+
+下一步：优先处理雷达冷解码卡顿并实走楼层边界；AI低顶站起/复杂路线仍待验。人工评分、Movement-4验收/Movement-5、最新头18场完整比赛、连续三图与逐图70%FPS继续待验，正式Current与原版资产几何保持。
+
+## 前批：R34 玩家实测、三图真实雷达、AI共享限速
+
+基线 `4bd2291`（#130），分支 `feat/movement-radar-ai`。三路独立实现：真实Player/WeaponSystem完成三方案×九动作×60/120Hz的54份测量；三图从原碰撞几何生成26张1536²高度切片，v4保留低亮全高度道路参照、突出当前层，脚底校准/空中保持起跳层/缺失回退；AI接入共用枪型、姿态、镜态限速与受击/水域修正，并修复quiet路线进入交战后的静步状态残留。正式Current、Player参数、原版地图几何与旧包保持。
+
+完整普通Python **575项**、静态检查通过；原生16套件前9套落盘通过，中断后仅补跑后7套，最终结果见本机交付收据。定向AI351、雷达116检查通过；Mirage/Inferno v4 Vulkan HUD截图已人工查看。60份旧工具、四份既有脏导入、用户设置和试玩包哈希保护。证据及PR/精确HEAD CI首查记录：`D:/AgentGamePipeline/evidence/movement-three-lanes-20261028/delivery.json`，不等CI、不合并、不发包。
+
+见 [玩家实测](TASK_MOVEMENT_FEEL_MEASURE_2026-10-28.md)、[真实雷达](TASK_REAL_RADAR_2026-10-28.md)、[AI共享限速](TASK_AI_SHARED_MOVEMENT_2026-10-28.md)。60/120Hz普通跳高仍差21–33mm，不能视为频率等价验收；人工评分、雷达三图实走/切层性能、AI完整运动/难度及旧蹲姿路线状态调查仍待完成。Movement-4未验收、Movement-5冻结；最新头18场完整比赛、连续人工三图和70%FPS仍待验。下一批先做雷达实走与切层预算、AI蹲姿转换复现，玩家参数留待人工裁定。
+
+## 前批：Movement-4 R33 真实武器上下文与双频采样
+
+基线 `2e2d804`（#129），分支 `audit/movement-weapon-observation`。新增独立作者武器观察入口，复用真实WeaponSystem/TacticalEquipment，记录AWP镜/非镜、AK、刀、最终限速、FOV和实际速度；Current保持原样，不修改正式参数或几何。严格收据审核补齐全会话帧序、时钟、重试/切点和频率。
+
+审计补跑旧入口15份收据，6份60Hz通过、9份120Hz含启动60Hz样本被拒绝；旧宽门闸结果不算严格双频通过。新入口在创建玩家前完成3个稳定物理tick预热，运行中频率不符立即退出。新包三图×三方案×60/120Hz共**18场技术冒烟**全部通过，含真实移动/起跳、6种AWP镜/姿态组合及AWP→AK→刀→AWP；这不是18场比赛。
+
+完整普通Python **559项**、原生全套 `RUN_ALL_OK`、真实武器188检查及静态检查通过；Mirage Modern/120Hz Vulkan原图窗口与公共启动器通过，截图已查看。53份旧工具、四脏导入、设置和包保持；本机 `movement-weapon-observation-20261028/` 保存失败、新矩阵和最终交付。导入新生成UID独立归档，不混入提交。
+
+见 [R33结果与入口](TASK_MOVEMENT_WEAPON_OBSERVATION_2026-10-28.md)。新入口提供S4真实上下文，但九格人工仍pending；旧移动入口S4仍blocked。**Movement-4未验收、Movement-5冻结。** 下一步九格人工对照并记录偏好；AI/最新头18场比赛/连续人工三图/70%FPS仍待验。原图/正式Current/包不改，不等CI、不合并、不发包。
+
+## 前批：Movement-4 R32 最新资格与人工观察入口
+
+基线 `666fb39`（#128），分支 `audit/movement-current-acceptance`。重新执行原来源验证器，冻结15个三图类别/45份正式方案参考，另保留1个历史站点：动作15/15，9类跳跃通路、6类走路对照；不是整图覆盖率。修复 native/queued 同轨迹对照混用歧义和空首落证据门闸，保留原输入与旧失败。
+
+新增作者人工观察入口和九份冻结地图/方案清单，启动前复算来源；方案固定，采集实际位置/速度，人工评分全待填，开镜另受完整武器场景阻塞。完整普通Python **537项**及新文件静态检查通过。原生运行结果、提交/PR/CI首查见本机 `movement-current-acceptance-20261028/`。47份旧工具、四脏导入、设置和旧包保留。
+
+见 [本批合同与边界](TASK_MOVEMENT_CURRENT_REGISTRY_2026-10-28.md)、[观察入口](TASK_MOVEMENT_CURRENT_OBSERVATION_2026-10-27.md)、[人工评分合同](TASK_MOVEMENT_HUMAN_ACCEPTANCE_2026-10-27.md)。**Movement-4未验收、Movement-5冻结。** 下一步按九场合同实际试玩，不再重复已闭环助跑搜索。正式Current/原图/包不改，不等CI、不合并、不发包；人工/AI/18场/连续三图/70%FPS待验。
+
+## 前批：Movement-4 R31 Inferno三方案通路与支撑边界
+
+基线 `a0c40e6`（#127），分支 `audit/movement-clear-boundary`。并行完成Inferno原rise_03/04有界输入和作者候选物理边界。93次有效回放后，rise_03同原起点/目标/几何的Legacy、Modern、Current均取得双频真实助跑/首次落地/身体通道/配对控制资格，动作15/15、通路8/15→9/15。Current按序选择0.25s反向制动，不改原半径、正式参数或旧失败。
+
+真实陡面、低顶台沿姿态/失支撑、开关与环境回退124条原生断言通过；完整Python **516项**、Python格式/F/Pyright零错误及GDScript检查通过。新增测试接入现有CI发现模式；派生收据误入来源哈希的问题已修复，原资格与回放保持。四脏导入/设置/39份旧来源/包保持。见 [R31结果与后续](TASK_MOVEMENT_CLEAR_BOUNDARY_2026-10-27.md)；最终提交/PR/CI首查见本机`movement-clear-boundary-20261027/delivery.json`。
+
+**Movement-4未验收、Movement-5冻结。** 下一片汇总最新有效三图选点/输入/资格和人工观察入口，不再重复已闭环助跑搜索。正式默认/原图/旧失败/试玩包不改；原机人工手感、候选更广接触、AI/18场/连续三图/70%FPS待验，不等CI、不合并、不发包。
+
+## 前批：Movement-4 R30 原目标新输入与实际链身体查询
+
+基线 `11b2362`（#126），分支 `audit/movement-support-input-chain`。并行完成Mirage真实支撑候选的新输入18次回放和Inferno完整胶囊链查询。Mirage三种预声明时序6/6首次支撑落入原目标，12控制均未到，最小新输入余量约179mm；与旧Dust II/Inferno组合的新版本6/6，原冻结输入4/6失败及采用NO-GO保持，正式默认不改。
+
+Inferno78条实际段+70比较弦最终748查询（另748格式化前证据保留），57实际段清空、21重叠，两路线仍unproven；内部转向未消除旧非清空帧，停止重复这两条接触路径。完整Python **497项**、新原生8断言、Python格式/F/Pyright零错误、三份GDScript检查通过；四脏导入/设置/32份旧来源/包保持。见 [R30整合结果](TASK_MOVEMENT_SUPPORT_INPUT_CHAIN_2026-10-27.md)；最终提交/PR/CI首查见本机`movement-support-input-chain-20261027/delivery.json`。
+
+**Movement-4未验收、Movement-5冻结。** 动作15/15、通路8/15保持；下一片对原已有清楚通道的Inferno rise_03/04冻结有界三方案输入，不改目标或原图。新作者输入集通过不等于全局采用，原机/人工、AI/18场/连续三图/70%FPS待验；不等CI、不合并、不发包。
+
+## 前批：Movement-4 R29 真实贴地支撑、Legacy助跑与滑动链
+
+基线 `4e9152b`（#125），分支 `audit/movement-snap-support-slide`。并行完成真实引擎支撑作者修复、Legacy提前起跳、Inferno内部滑动记录，共53次玩法回放。支撑/落地事件同帧一致，Mirage双频首落差21.677→0.00382mm、Inferno15.587→0.11446mm；但Mirage原输入两频首落超原半径约24.54mm，候选4/6首落，正式采用仍NO-GO。原输入/目标/正式参数均不改。
+
+Legacy0.15s起跳双频动作/通道/首落/控制通过，复算同几何Current+Modern报告后Mirage助跑三方案闭环，动作15/15、通路7/15→8/15。Inferno两条新回放与原轨迹相同，起跳至首落70/70帧API位移链闭合，未获得完整几何资格。完整Python **485项**、新原生夹具36断言、Python格式/F/Pyright零错误、七份GDScript检查通过；四脏导入/设置/旧来源/包保持。见 [R29整合结果](TASK_MOVEMENT_SNAP_SUPPORT_SLIDE_2026-10-27.md)；最终提交/PR/CI首查见本机`movement-snap-support-slide-20261027/delivery.json`。
+
+**Movement-4未验收、Movement-5冻结。** 下一片为真实支撑后的Mirage单列原目标新输入版本，Inferno检查已闭合空中链的完整身体与恢复范围；Legacy助跑不再列缺项。正式默认/原图不改，不等CI、不合并、不发包；原机/人工、AI/18场/连续三图/70%FPS待验。
+
+## 前批：Movement-4 R28 贴地状态、实际通道与分方案助跑
+
+基线 `602e0bc`（#124），分支 `audit/movement-contact-observed-routes`。三线并行：Mirage新8组有效查询定位同刻custom snap后grounded到下一物理帧才更新，解释首落1/120s记录差，未改正式snap或原半径；Inferno两条实际阶段折线76段、233次完整胶囊查询仍未证明清空。原始重叠查询和计数修正前证据保留，不把查询算比赛或玩法通过。
+
+新增33次有效助跑回放，Mirage Modern新输入两频满足动作/通道/首落/控制；同路线已有Current+Modern通过，Legacy仍失败，延后起跳在约0.216667s先碰台阶而失速。动作15/15、通路7/15保持，垂直候选采用仍NO-GO。完整Python **466项**、格式/F/Pyright零错误、四份GDScript检查通过；四脏导入、设置、旧来源和包保持。见 [R28结果与待修](TASK_MOVEMENT_CONTACT_OBSERVED_ROUTES_2026-10-27.md)；最终PR/提交/CI首查见本机`movement-contact-observed-routes-20261027/delivery.json`。
+
+**Movement-4未验收、Movement-5冻结。** 下一片做独立作者snap支撑/落地事件一致性候选，Legacy验证碰台阶前起跳窗口，Inferno补内部滑动路径证据，不再重复同一查询矩阵。正式Current/Modern和原图不改；不等CI、不合并、不发包，人工/原机、AI/18场/连续三图/70%FPS待验。
+
+## 前批：Movement-4 R27 垂直积分候选与真实助跑路线
+
+基线 `3caa475e`（#123），分支 `audit/movement-vertical-runup`。并行实现独立Modern垂直kick/drift/kick作者候选、36次三图双频对照与54次有效助跑回放。26原生断言通过，18条baseline物理/输入轨迹保持；共时刻自由飞行高度差由约25mm降到约0.05mm，三图首落差均缩小，但Mirage120目标首落失败，候选仅5/6首落，采用NO-GO。正式Current/Modern与原图不改。
+
+Mirage新路线Current双频真实助跑/通道/目标首落及配对控制通过，Legacy/Modern失败；Inferno无合格选择。动作15/15、通路7/15保持。首版18次缺timeline的无效尝试保留，新v2结果不覆盖。完整Python **445项**、Python格式/F和Pyright零错误、四份GDScript格式/lint通过；四脏导入、设置、旧探针和包保持。见 [R27结果与限制](TASK_MOVEMENT_VERTICAL_RUNUP_2026-10-27.md)；最终提交/PR/CI首查见本机`movement-vertical-runup-20261027/delivery.json`。
+
+**Movement-4未验收、Movement-5冻结。** 下一片聚焦Mirage120首落回归与Inferno实际轨迹身体扫掠，再分解Mirage两候选方案助跑失败；不以自由飞行改善放行地图。人工/原机、AI/18场/连续三图/70%FPS待验；不等CI、不合并、不发包。
+
+## 前批：Movement-4 R26 候选生命周期、跨类别和助跑验证
+
+基线 `628a9908`（#122），分支 `audit/movement-parallel-followthrough`。并行完成120次跨类别和90次两图助跑回放；V2修复作者候选开关/方案切换等生命周期缓存，原生22断言通过，原R25探针保留。三图10点候选20/20起跳和首落，双频落点差6点改善、4点相同、0点增大；60条baseline逐值保持，控制仍22/40到达。残余蹲跳水平差主要随离散垂直/贴地导致的首落时间差，未改跳跃/重力。
+
+两图6个助跑动作组通过双频门槛，动作覆盖15/15；Mirage路线仍未证明、Inferno直路仍被墙阻挡，必须跳跃通路仍7/15。复核补来源地图绑定和双频助跑路线资格撤权。最终Python **426项**、Python格式/F及Pyright零错误、四份GDScript格式/lint通过。四份原脏导入、设置、原证据及现有包保持。见 [R26整合结果](TASK_MOVEMENT_PARALLEL_FOLLOWTHROUGH_2026-10-27.md)；最终提交/PR/CI首查见本机`movement-parallel-followthrough-20261027/delivery.json`。
+
+**Movement-4未验收、Movement-5冻结。** 下一批补真实可行的两图助跑路线，并单列垂直积分候选合同，不重复已闭环动作矩阵。Current/正式Modern/原图不改，不等CI、不合并、不发包；人工/原机/完整路线、AI/18场/连续三图/70%FPS待验。
+
+## 前批：Movement-4 R25 并行候选、边缘闭环和CI修复
+
+基线 `ef5427c`（#121），分支 `audit/movement-parallel-completion`。本轮并行三条结果线：Modern作者候选、三图边缘缺项、CI发现修复；原生因内存峰值错峰。新增90次作者玩法回放、8项水平/高度因素查询和原生7断言。定位起跳前约14.11mm水平差，独立Modern地面积分候选使首落差Inferno **0.511456→0.046539m**、Dust II **0.076008→0.061895m**、Mirage **0.173328→0.086705m**；候选6/6首落、12控制均未到，18基线逐值不变。候选有碰撞改速缓存作废保护，只在作者runner启用，正式Current/Modern不替换。
+
+边缘54次补齐配对控制及6份当前几何身体通道，18跳跃基线逐值不变；no_jump18/18、站立walk4/18到达，9组walk_only。现有14点/42组归为24qualified+18walk_only、无未分类组，仍动作13/15、通路7/15，不把已选语料当完整地图验收。CI纯重命名接入此前漏掉12项。统一Python **402**（新增17）、静态/Pyright 0错误、GDScript格式/lint/原生夹具通过，原证据/四个脏导入/设置/包保持。见 [本批整合结果](TASK_MOVEMENT_PARALLEL_COMPLETION_2026-10-27.md)；最终提交/PR/CI首查见本机`movement-parallel-completion-20261027/delivery.json`。
+
+**Movement-4未验收、Movement-5冻结。** 下一批两线并行：Modern候选跨其他合格类别和残余落点差复核；Mirage/Inferno助跑类别补齐。三图边缘控制/新通道、CI发现缺口已关闭，不再反复列待补。正式默认/原图不改、不等CI、不合并、不发包；人工/原机/完整路线、AI/18场/连续三图/70%FPS待验。
+
+## 前批：Movement-4 R24 共时刻状态和步长交叉查询
+
+基线 `3bc2c2d`（#120），分支 `audit/crouch-motion-factorial`。固定7/60s碰前状态，位置来源×速度来源×单1/60或双1/120共8格：60Hz位置4格都命中，120Hz位置4格都未命中；该窗口内仅细分步长不能消除接触。约14.32mm位置差是当前关键状态因素，水平/高度分量尚未拆开。查询为空中1.2m capsule自由飞行、首次接触即停，不算玩法/路线通过。
+
+绑定原碰撞组shape0及19242三角形数组哈希，接触邻域有18737/18741两个相互垂直候选面，距边缘约0.0268mm；Jolt ray face_index=-1，未冒充唯一face。R23“斜面”应收窄为斜向接触法线，当前候选是竖直/水平面边缘邻域。补几何观测前后同8格命中/比例一致，共16项查询执行、0场玩法回放。Python **385**（新增11）、静态/Pyright 0错误、GDScript格式/lint/运行、原来源/四个脏导入/设置/包保持通过。见 [R24方法与限制](TASK_CROUCH_MOTION_FACTORIAL_2026-10-27.md)，提交/PR/CI首查在本机`crouch-motion-factorial-20261027/delivery.json`。
+
+**Movement-4未验收、Movement-5冻结，碰撞未修。** 下一片交叉位置水平/高度因素，并回算起跑/起跳共时刻位置差来源，再评估独立Modern离散步进候选；Current/原图不改，不等CI、不合并、不发包。覆盖13/15动作、7/15通路保持，其余地图/AI/整场/原机人工/精度/70%FPS门槛仍待完成。
+
+## 前批：Movement-4 R23 Inferno Modern早期侧碰归因
+
+基线 `aa36df2`（#119），分支 `audit/crouch-frequency-contact`。定位R22约0.5115m首落差：60Hz在0.116667–0.133333s物理区间接触原npcclip/playerclip碰撞组近竖直斜面，水平1.856740→0.917110m/s，120Hz同空中段无该侧碰；接触平面水平投影误差约6.52e-8m/s。按物理步结束时刻对齐，主要速度分叉前已有约14mm位置离散差，不声称此前全轨迹相同。碰后速度高于Modern空气投影上限0.762m/s，现有规则不再补速，记录吻合。
+
+冻结四阶段对照双档8次，baseline完整物理/输入与R22相同；no_pre/no_try仍差0.511456m，no_snap反增至0.589565m且早期侧碰保留，排除自定义台阶/贴地是唯一原因。两档原首落同组同高度，但具体三角面及入射状态/步长各自贡献仍未知，碰撞未修。Python **374**（新增11）、静态/Pyright 0错误、原来源/四个脏导入/设置/包保持通过。详见 [R23归因与限制](TASK_CROUCH_FREQUENCY_CONTACT_2026-10-27.md)，最终提交/PR/CI首查在本机`crouch-frequency-contact-20261027/delivery.json`。
+
+**Movement-4未验收、Movement-5冻结。** 下一片从冻结碰前状态对同一原碰撞做1/60与两次1/120有界查询，绑定shape/face并拆开入射状态和步长因素；先证明来源，再评估独立修复候选。Current/原图不改，不等CI、不合并、不发包。覆盖13/15动作、7/15通路保持，边缘/两图助跑、原机/人工/精度/完整路线、AI/18场/三图/70%FPS仍待完成。
+
+## 前批：Movement-4 R22 三图预排队蹲跳和站立对照
+
+基线 `22f63ca`（#118），分支 `audit/queued-crouch-three-map`。沿用R4原几何/三方案有效输入，先冻结27条jump/no_jump/站立walk时间线再跑双档54次：18/18实际起跳、空中蹲伏和首落通过，36次控制均未到；站立walk全程1.8m。完整InputMap、预排队实际帧步进、姿态/胶囊和原几何身份均核对。合并R21后动作13/15、必须跳跃脚本通路7/15，剩余动作类别为Mirage/Inferno run_up。
+
+首落位置仍有频率差，Inferno Modern为约0.5115m，不能用18/18通过代替精度等价。固定1.2m通道也不证明必须蹲伏或完整姿态转换扫掠。Python **363**（新增12）、静态/Pyright 0错误、双档回算及原文件/四个脏导入/设置/包保持通过。见 [R22结果与限制](TASK_QUEUED_CROUCH_THREE_MAP_2026-10-27.md)，最终提交/PR/CI首查在本机`queued-crouch-three-map-20261027/delivery.json`。
+
+**Movement-4未验收、Movement-5冻结。** 下一片先用本次接触/支撑/阶段轨迹定位Inferno Modern约0.512m首落差，再补边缘配对控制/两图新通道和Mirage/Inferno助跑。Current/原图不改，不等CI、不合并、不发包；原机/人工、精度/完整路线、AI/18场/连续三图/70%FPS仍待完成。
+
+## 前批：Movement-4 R21 身体通道回接与早期蹲跳核查
+
+基线 `9dffb7e`（#117），分支 `audit/movement-corridor-provenance`。重验R20的528条记录、R1的30份逐点通道及R4的48条旧试验；三图普通点9组回接完整通道并改判walk_only，Mirage边缘3组补回通道但制动控制不配对，Dust II/Inferno边缘6组因几何不同拒绝借用。11点/33组现为15 qualified_jump、9 walk_only、9 route_unproven；动作10/15、必须跳跃通路4/15不变。
+
+早期三图蹲跳确有18/18首落、Dust II助跑6/6首落和24条无跳未到记录；缺当前预排队时序/帧步进证据与站立walk，不计当前类别覆盖。普通Python **351**（新增13）、静态检查/Pyright 0错误、冻结回算及原来源/四个脏导入/设置/包保持通过。原R20索引/人工入口不回写。详见 [R21通道与历史核查](TASK_MOVEMENT_CORRIDOR_PROVENANCE_2026-10-26.md)，最终提交/PR/CI首查在本机`movement-corridor-provenance-20261026/delivery.json`。
+
+**Movement-4未验收、Movement-5冻结。** 下一片沿用R4原几何/各方案有效输入补三图蹲跳的当前预排队jump/no_jump/站立walk双档证据，先冻结矩阵再跑；不调Current、不改原图、不等CI、不合并、不发包。边缘配对控制/两图新通道、Mirage/Inferno助跑、精度/原机/完整路线、AI/18场/人工三图/70%FPS仍待完成。
+
+## 前批：Movement-4 R20 逐点资格、类别覆盖与人工观察
+
+基线 `1d83166`（#116），分支 `audit/movement-evidence-coverage`。复核16组来源/48份清单报告的 **528条旧试验**，整理11点、33组三方案记录；同一冻结点/目标才能合并覆盖，源和控制独立绑定SHA。当前索引 **动作10/15、必须跳跃的脚本通路4/15**，5点/15组三方案脚本通路门槛通过。普通/边缘18组不借摘要补资格；边缘原不跳走落已观察，但旧向前控制与新制动输入不配对，保持route_unproven。缺本索引有效组合的是三图蹲跳和Mirage/Inferno助跑，不把旧实验或Ctrl键重命名凑覆盖。
+
+已生成三图原生作者窗口入口、11点人工观察清单及33行反馈模板，最终本机索引`movement-evidence-bank-20261026/v2/`。观察器仅补蹲伏/静步/前后支撑/胶囊高度只读采样，smoke专用Ctrl/Shift自动验证；三图逻辑+Mirage Vulkan窗口通过，4次自动会话均human_review=pending，人工评分未填。普通Python **338**（新增13）、格式/lint/编译、Pyright 0错误、索引回算和原来源/四个脏导入/设置/试玩包保持通过。仅作者工具/测试/文档，正式玩法/参数/原图/资产/UI/包不改。详见 [R20索引与缺口](TASK_MOVEMENT_EVIDENCE_BANK_2026-10-26.md)；最终提交/PR/CI首查在本机`movement-evidence-bank-20261026/delivery.json`。
+
+**Movement-4未验收、Movement-5冻结。** 下一片先回接普通/边缘原资格通道凭据，核对剩余蹲跳/助跑类别，真实缺项才补试验；人工窗口已准备。精度/频率差异、完整通路、原机/人工、AI规则/难度、18场、连续三图和70%FPS继续待验。Current默认及10月26日整合包保持，不等CI、不合并、不发包。
+
+## 前批：Movement-4 R19 Modern短制动与碰撞组
+
+基线 `5310bbb`（#115），分支 `audit/modern-short-brake-window`。冻结Modern反向16.7/33.3/50/66.7/83.3ms及原向前/0.1s两控制，三图双档 **42次真实起跳、16次新首落**；33.3ms和50ms各 **6/6** 落入原1.6m半径/0.18m高度范围，不算精度或稳定停住通过。12条旧控制轨迹/碰撞组与R18一致，42条改变前含起跳前缀与基线一致，全矩阵先锁定，不作选择/保留样本声明。
+
+较高面已绑定到原RuntimeCollision组/法线/高度：旧0.1s反向的Dust II/Inferno接触高度近初始支撑，Mirage为高约0.10m的plaster碰撞组；具体视觉道具/三角面身份未确认。Inferno16.7ms与66.7ms仍有双档首落差异，完整保留。普通Python **325**（新增13）、格式/lint/编译、Pyright 0错误、R18全部旧结果及源证据/四个脏导入/设置/试玩EXE/PCK保持通过。仅作者Python/测试/文档，不改正式参数/原图/资产/UI或包。详见 [R19结果与限制](TASK_MODERN_SHORT_BRAKE_2026-10-26.md)，交付/PR/CI首查见本机`modern-short-brake-window-20261026/delivery.json`。
+
+**Movement-4未验收、Movement-5冻结。** 下一片汇总三方案有效输入及类别覆盖，回接逐点动作/通路资格，准备原生窗口人工观察；复用现有矩阵。精度/频率差异、完整通路、原机/人工、AI规则/难度、18场、连续三图和70%FPS继续待验。Current默认及10月26日整合包保持，不等CI、不合并、不发包。
+
+## 前批：Movement-4 R18 起跳后制动与原目标首落
+
+基线 `eef7ad0`（#114），分支 `audit/edge-landing-controls`。三图原R17锚点同刻起跳后1/60秒才改按键，冻结原向前/松键/反向0.1s/反向0.3s/持续反向五输入，三方案双档 **90次实图、90次真实起跳**；全部改变前前缀含起跳与基线一致，18条完整基线与R17逐值相同。Current持续反向与Legacy反向0.1s各三图双档 **6/6首落**，合计12次；原目标半径1.6m/高度容差0.18m不变，不算精度/稳定停住/必须跳跃通路验收。
+
+松键0/18；Modern全部0/30，反向输入落在比目标高0.631–0.859m的接触面，身份及细时长待核对。保留全部失败和R17原0/58，不调正式参数。普通Python **312**（新增14）、格式/lint/编译、Pyright 0错误、原R17结果/四个脏导入/设置及现有试玩EXE/PCK保持通过。仅作者Python/测试/文档，不更新试玩包或重跑完整原生/比赛/渲染。详见 [R18结果与范围](TASK_EDGE_LANDING_CONTROLS_2026-10-26.md)，最终提交/PR/CI首查在本机`edge-landing-controls-20261026/delivery.json`。
+
+**Movement-4未验收、Movement-5冻结。** 下一片冻结Modern小于0.1s的反向制动窗口并核对接触面；Current正式默认及10月26日整合包保持。原机/人工、精度/完整通路、AI共享规则/难度、18场、连续三图和70%FPS继续待验。不等CI、不合并、不发包。
+
+## 前批：2026-10-26 整合试玩候选与旧包清理
+
+分支 `integrate/playtest-20261026`，运行时固定 `c9b6d86`（#113，main `598cde1` 后43次提交）。远端main实查仍为598cde1；本轮开始时33个PR在审，不等待CI、不合并或关闭在审分支。当前普通/环境桌面入口已切换到 `D:/VectorBreach/releases/VectorBreach-playtest-20261026-candidate/`。独立干净副本构建，四个原用户脏导入不参与打包；正式Current保持，Movement-5不增菜单，环境仍显式可选。
+
+完整原生16套件 **RUN_ALL_OK**（224项及15组移动检查）、Python **298**、GdUnit **2/2**、四类资源检查通过。实PCK三图双入口 **6个Vulkan流程/126 PNG**、碰撞缓存命中、普通Current断言及实际EXE普通/环境GUI与headless启动退出通过。74个变化GDScript相对main无新增lint/格式债务；已有1006条lint诊断和16个格式债务保留。本批只更新文档/交付证据，不重跑已通过整套。
+
+新包 **5.153GiB**，旧包 **5.155GiB**，小约1.74MB。PCK3.368GiB、可选环境输入1.032GiB、旁置原地图/碰撞校验资源0.652GiB、EXE0.102GiB。旧5.15GiB包和约10GiB临时构建副本已删除，旧版本元数据/入口备份留档；主仓库、原版资源、审计证据、四个脏导入及用户设置保持。详见 [发布/清理说明](RELEASE_PLAYTEST_2026-10-26.md)、[待修清单](CURRENT_PENDING.md)、[无坐标交付摘要](evidence/playtest-integration-20261026/summary.json)；最终提交/PR/CI首查见本机 `playable-integration-20261026/delivery.json`。
+
+**这是未合并的本地整合试玩候选。Movement-4未验收、Movement-5冻结。** 下一片仍先核对三图0/58首落偏移与减速/停止对照，再接AI共用规则/拥堵/难度。冷加载/角色效果/地图环境另一线继续；最新头18场、连续人工三图和逐图70%FPS尚未完成。
+
+## 前批：Movement-4 R17 三图台沿起跳采样边界
+
+基线 `30bf0ef`（#112），分支 `audit/three-map-edge-lip-window`。使用三图已证实走落的原点，以各方案原60Hz首次支撑终止为锚点，冻结-2/-1/0/+1/+2参考帧起跳及共享不跳/静步控制，总锁后回放 **126次**。三图/三方案/双档 **18/18组夹住起跳/拒绝边界**：58次有支撑起跳、32次空中请求被拒；90条请求前轨迹与同档控制、18条60Hz控制与原报告逐值一致。四组120Hz最后成功请求比60Hz晚16.7ms，保留差异，未判等价。
+
+**起跳58次的原目标合格首落/受支撑到达均0/58**；32次到达全来自请求被拒后的走落。原目标是走落低处点，本轮向前输入不能算跳跃通路通过。仅局部采样边界观察，不升级正式资格。普通Python **298**（新增13）、格式/lint/编译、Pyright 0错误、实图及R16旧结果/源证据/四个脏导入/设置保持通过。只改作者Python/测试/文档，正式移动/原图/资产/UI/探针不改。详见 [R17分维结果](TASK_THREE_MAP_EDGE_LIP_2026-10-26.md)；提交/PR/CI首查见本机`three-map-edge-lip-window-20261026/delivery.json`。不等CI、不合并/发包。
+
+**Movement-4未验收、Movement-5冻结。** 下一片核对真实首落偏移并冻结原低处目标的减速/停止输入对照，区分走落终点与有效跳跃落点；新落点另起版本，不回写0/58。完整出生点通路、原机/人工、更细台沿窗口、精度门槛、18场、连续三图和70%FPS继续待验。
+
+## 前批：Movement-4 R16 地面接近余量与新输入
+
+基线 `d8a87c0`（#111），分支 `audit/navigation-ingress-margin`。独立冻结“经过地面检查区到真实起跳至少0.05s、其间持续有支撑”的作者路线准则，复用R15原90次60Hz探索、不重跑；排除已进入旧120Hz的九个输入，只以60Hz按序选择新路线并锁定v2。三方案/双档 **18次新回放，6/6连续接近+余量+稳定登台通过，控制到达0/12**。实测60/120余量：Current83.3/66.7ms、Legacy66.7/58.3ms、Modern66.7/50.0ms；Modern120恰好达到门槛，未验更广窗口。九条新60Hz轨迹与原探索逐值一致，旧R15全部结果重新验证逐值不变、整体门闸仍false。
+
+普通Python **285**（新增13）、格式/lint/编译、Pyright 0错误、实图回放及原证据/四个脏导入/设置保持通过。只改作者Python/测试/文档，不改正式移动/原图/资产/UI/探针。详见 [R16策略与结果](TASK_NAVIGATION_INGRESS_MARGIN_2026-10-26.md)；提交/PR/CI首查见本机`navigation-ingress-margin-20261026/delivery.json`。不等CI、不合并/发包。
+
+**Movement-4未验收、Movement-5冻结。** 下一片冻结三图台沿前后起跳时间线及负对照，按真实支撑/起跳/首落/到达分维验；本批局部地面余量不替代台沿窗口、完整出生点通路或原版手感。原机/人工、精度门槛、18场、连续三图和70%FPS继续待验。
+
+## 前批：Movement-4 R15 Dust II 导航接近与连续登台
+
+基线 `f452f31`（#110），分支 `audit/dust2-navigation-ingress`。从原导航点2947（旧起点后约1.2m）连续前进、通过旧起点0.12m地面检查区并登台，同一角色不中途放置。三方案有限输入与三模式 **90次60Hz探索**，按序选择/锁定后 **18次双档回放**。上表面稳定到达6/6、控制到达0/12，但**连续接近+登台只有5/6，三方案整体门闸false**：Modern/120起跳前最后地面样本距检查点0.148451m，进入0.12m范围时已经起跳；Current/Legacy双档均通过。保留失败，不放宽门槛/重选已见120Hz结果。
+
+九条所选60Hz轨迹与探索逐值一致。修复作者验证器将接近扫掠误绑定上表面的问题，原报告复用；普通Python **272**（新增12）、格式/lint/编译、Pyright 0错误、实图执行及R14原证据/四个脏导入/设置保持通过。只改作者工具/测试/文档，正式移动/原图/资产/UI不改。详见 [R15结果与Modern失败](TASK_DUST2_NAVIGATION_INGRESS_2026-10-26.md)；提交/PR/CI首查见本机`dust2-navigation-ingress-20261026/delivery.json`。不等CI、不合并/发包。
+
+**Movement-4未验收、Movement-5冻结。** 下一片先冻结接近完成至起跳的最小时间余量，使用60Hz证据产生新版本选择并回放新输入；原Modern失败保持。出生点完整通路、三图台沿窗口、原机/人工、精度门槛、18场、连续三图和70%FPS继续待验。
+
+## 前批：Movement-4 R14 Dust II 局部登台路线
+
+基线 `b7bf28e`（#109），分支 `audit/dust2-surface-ingress`。冻结从R13原低处走落点回到原上表面的路线，身体通道/目标容差保持；三方案、起跳/前进/姿态有限网格及三模式 **108次探索**。12次第0帧跳跃延迟到tick1，按原严格时序门槛拒绝并保留；其余96次有效，不重跑整批。只用60Hz按序选路、锁定后回放三方案/双档 **18次**，**6/6跳跃有支撑到达并稳定停住至少0.1s，12次控制均未到**；九条60Hz输入/物理轨迹与探索逐值一致。
+
+仅证明冻结低处起点到表面的局部登台，出生点/完整导航接近仍`unproven`，正式通路未重验，不回写R13的旧资格。普通Python **260**（新增13）、格式/lint/编译、Pyright 0错误、实图执行及旧证据/四个脏导入/设置保持通过。只改作者工具/测试/文档，不改正式移动/原图/资产/UI，不重复完整原生/比赛/渲染。详见 [R14结果与拒绝记录](TASK_DUST2_SURFACE_INGRESS_2026-10-26.md)；提交/PR/CI首查见本机`dust2-surface-ingress-20261026/delivery.json`。不等CI、不合并/发包。
+
+**Movement-4未验收、Movement-5冻结。** 下一片从已有导航点冻结接近低处起点并衔接登台，再补三图台沿时机窗口；原机/人工、精度门槛、18场、连续三图和70%FPS继续待验。
+
+## 前批：Movement-4 R13 Dust II 表面种子与走落实测
+
+基线 `8f62f46`（#108），分支 `audit/dust2-surface-edge-seeds`。新增作者几何探针，按目标点/旧调查锚点周围固定偏移投射线，并把低处目标射线起点设为表面上方0.15m；原站立胶囊/水平通道门槛不变。**20列采样得到8个几何候选**，冻结后Current/60三个模式 **24次探索**均有起跳与走落上下文，按原序选`drop_00`并锁定，再三方案/两档 **18次回放，6/6起跳与走落通过**。Current/60三模式轨迹与探索一致，R12旧60次结果除验证器源码SHA外逐值保持。
+
+此证据从候选表面放置角色开始，**正常路线登台可达性仍为unproven**；不据此宣称道具身份、正式跳点/通路、台沿时机或原版手感通过。普通Python **247**（新增7）、格式/lint/编译、Pyright 0错误、新GDScript实图执行及旧证据/四个脏导入/用户设置保持通过。原移动参数/地图/资产/UI不改，不重复完整原生/比赛/渲染。详见 [R13结果](TASK_DUST2_SURFACE_EDGES_2026-10-26.md)；提交/PR/CI首查见本机 `dust2-surface-edge-seeds-20261026/delivery.json`。不等CI、不合并/发包。
+
+**Movement-4未验收、Movement-5冻结。** 下一片先证明Dust II新表面的正常登台路线：冻结邻近地面起点、身体通道及原生输入，再看三方案/双档；可达后再补三图真实台沿时机窗口。原机/人工、残差门槛、18场、连续三图和70%FPS继续待验。
+
+## 前批：Movement-4 R12 边缘候选替换与失败保留
+
+基线 `08e7ec6`（#107），分支 `audit/edge-drop-candidate-revision`。从原调查冻结 Dust II 6、Inferno 8 条不同起点/方向候选，Current/60 跳跃、不跳、静步 **42次探索**，按原顺序选择首个实际走落且起跳成立者。两图选择/未选择一并锁定后，Inferno `drop_02` 的三方案/两档 **18次回放**，**6/6动作与走落上下文通过**；Current/60三个模式完整物理轨迹与探索保持。不改正式玩家/原几何，不回写旧记录。
+
+Dust II 六条候选均不成立，明确锁定空选择，未生成120Hz通过记录。另加几何探针在 **1012个导航采样点**检查水平站立胶囊通道：913处起点有空间、3个低处候选、水平通道全阻断，0个新候选；仅有界搜索失败，不代表整图无边缘。普通 Python **240**（新增9）、格式/lint/编译、Pyright 0错误和R11原证据/脏导入/设置保持通过。详见 [R12结果](TASK_EDGE_DROP_REVISION_2026-10-26.md)；提交/PR/CI首查见本机 `edge-drop-candidate-revision-20261026/delivery.json`。不等CI、不合并/发包。
+
+**Movement-4未验收、Movement-5冻结。** Inferno与前批Mirage现有走落上下文仍不等于台沿时机或通路资格。下一片优先从Dust II可达高台/道具表面附近补充几何采样种子，避免仅靠导航点与旧候选；找到真实走落后再冻台沿时间线。原机/人工、精度门槛、18场和70%FPS继续待验。
+
+## 前批：Movement-4 R11 普通/边缘动作实图矩阵
+
+基线 `f3d27e3`（#106），分支 `audit/ordinary-edge-action-matrix`。冻结早期三图原普通/边缘点，原坐标/几何/目标不改，原地跳及原边缘输入经受控原生前置队列，三方案/双档与不跳/静步配对 **108 次**。真实起跳 **36/36**，普通原地双档动作 **9/9 组**；边缘走落上下文只有 Mirage **3/9 组**成立。Dust II/Inferno 不跳对照全程有支撑，保留为边缘覆盖缺口，不能用起跳成功补数。Mirage Current 控制离地约0.25/0.267s，跳跃在0.1s；**未验收台沿起跳时机窗口**，也不更新原通路资格。
+
+补普通原地的阳性对照时修复作者 `outcomes()` 将 `walk` 误按跳跃评分的问题，`walk`/`no_jump` 同按非跳控制重算；正式玩家不变。普通 Python **231**（新增9）、原R9 **144次结果逐值不变**、格式/Ruff F/编译、Pyright 0错误及原证据/四个脏导入/设置保持通过。无生产/地图/UI改动，不重复完整原生、比赛或渲染。详见 [R11 结果与失败](TASK_ORDINARY_EDGE_ACTIONS_2026-10-26.md)；提交/PR/CI首查见本机 `ordinary-edge-action-matrix-20261026/delivery.json`。不等CI、不合并/发包。
+
+**Movement-4 未验收、Movement-5 冻结。** 下一片为 Dust II/Inferno 找到可实际走落的边界候选，保留旧候选和失败；再冻结接近真实台沿的起跳时间线，区分边缘上下文与时机窗口。原机/人工、残差裁定、18场及70%FPS继续待验。
+
+## 前批：Movement-4 R10 动作与通路分维门闸
+
+基线 `bbc8b9e`（#105），分支 `audit/movement-action-route-gates`。新增独立证据验证器，将真实起跳/原生输入消费与身体通道/首落/走路对照分开输出；从原始轨迹重算，不相信到达总数或类别名。复核 R9 原 **144 次**，四条路线/三方案的 **24 次动作检查通过、12/12 双档通路通过**；未新增实图运行。实际引擎计数、无效/非有限轨迹、跳跃污染走路对照均有拒绝检查。
+
+四点全部属于 `critical_landing`，只覆盖三图 **3/15 类别**；普通/边缘动作仍缺专门输入与实测，不能用这四点补数。普通 Python **222**（新增14）、格式/Ruff F/编译、Pyright 0错误及原证据/四个脏导入/设置保持通过。只改作者 Python、测试和文档，不重复完整原生/比赛/渲染。直接 unittest 全发现曾误载 Blender 专用 `bpy` 脚本，失败日志保留；改按既有普通 Python 范围排除该独立 Blender 脚本后全通过。详见 [R10 结果](TASK_MOVEMENT_DIMENSION_GATES_2026-10-26.md)；精确提交/PR/CI 首查见本机 `movement-action-route-gates-20261026/delivery.json`。不等CI、不合并/发包。
+
+**Movement-4 未验收、Movement-5 冻结。** 下一片冻结普通原地和边缘起跳的专用输入，使用现有受控前置队列采集三图/三方案/双档动作证据，独立保留路线资格；不改原地图几何和正式手感。残差允许范围、原机/人工、18场与70%FPS继续待验。
+
+## 前批：Movement-4 R9 三图前置输入与比例边界
+
+基线 `13d4663`（#104），分支 `audit/queued-input-three-map-boundary`。R5/R6 四条三图目标路线按原输入扩前置原生队列，三方案/两档 **24/24 首落**、走路对照48次未到；配对历史入口72条完整轨迹逐值保持，共144次。实际过程/物理计数证明同频率采样无内联回退，残余首落差0.0068–0.1179m、时刻最大差0.0417s，未判等价。见 [R9 边界与结果](TASK_QUEUED_THREE_MAP_BOUNDARY_2026-10-26.md)。
+
+平地五组循环比率验证60/60、120/120支持，30/60、120/60、60/120不支持。高处理比率有诊断位移记录覆盖（原生事件未丢），低处理比率有未准备物理步；严格实图模式依实际计数写拒绝凭据并退出2，不生成完整报告。普通Python **208**（新增12）、五组边界CI接线、格式/静态/导入/YAML及保持检查通过。未改正式玩家/规则/地图/UI，不重复完整原生/比赛/渲染；精确头CI首查见本机 `queued-input-three-map-boundary-20261026/delivery.json`，不等CI、不合并/发包。
+
+**Movement-4未验收、Movement-5冻结**。下一片以已固定口径接回动作与通路两个维度的门闸，普通/边缘起跳和身体通路分开验；允许误差、原机/人工、18场及70%FPS继续待验。
+
+## 前批：Movement-4 R8 阶段诊断与输入投递相位
+
+基线 `38831db`（#103），分支 `audit/landing-stage-causality`。只读分阶段插桩和关闭对照表明，预/后抬阶不改变本轮首落，关闭贴地仍有 1.096m 差异。00 在首次贴地前已分歧；原物理内投递导致两档实际起跳不同。新增立即消费反事实及物理前真实 InputMap 队列，4 条完整轨迹交叉吻合，00 首落差 **1.022→0.070m**，01 **0.256→0.179m**，证明输入投递相位是重要因素。见 [R8 因果范围与限制](TASK_LANDING_STAGE_CAUSALITY_2026-10-26.md)。
+
+三套探针 **128 次**、108 条基线与 R7 逐值一致；普通 Python **196**（新增18）、格式/lint/静态/导入和保持检查通过。新队列仅为固定循环比例的受控诊断，未替换旧入口或正式玩家，残差未判等价。未改规则/参数/地图/UI，不重复完整原生/比赛/渲染，精确头 CI 首查见本机 `landing-stage-causality-20261026/delivery.json`；不等 CI、不合并/发包。
+
+**Movement-4 未验收、Movement-5 冻结**。下一片以独立前置原生队列扩三图点位复核，明确不同处理/物理循环比例边界，再接普通/边缘起跳与通路门闸；原机/人工、18 场及 70% FPS 仍待验。
+
+## 前批：Movement-4 R7 Inferno 首落与冻结输入对照
+
+基线 `190f04d`（#102），分支 `audit/inferno-runup-landing-controls`。Vulkan 实景与轨迹定位：原 Modern Inferno 首落越过喷泉池沿，落在池内低约 0.22m 的面；原容差 0.18m 不改。冻结三种新输入与原基线，24 次 60 Hz 后按顺序选择，原已知分歧基线不可选；00 用空中反向减速，01 用提前起跳，再验证新输入 120 Hz。所选三方案共 **36 次、12/12 首落**、走路 24 次未到，Current/Legacy 与 R6 逐值一致；旧失败不回写。见 [R7 结果与限制](TASK_INFERNO_RUNUP_CONTROLS_2026-10-26.md)。
+
+**到达不等于频率一致性。** Modern 00 两档首落相差 **1.022m / 0.125s**，接触法线为斜面/平面，继续列为碰撞/离散步进待验；不是算法修复。普通 Python **178**（新增14）、格式/静态/身份与字节保持通过，未改玩家/参数/原图/UI，不重复完整原生或比赛。精确提交/PR/CI 首查见本机 `inferno-runup-landing-controls-20261026/delivery.json`；不等 CI、不合并/发包。
+
+**Movement-4 未验收、Movement-5 冻结**。下一片核对 00 的真实斜面接触、贴地/台阶及输入消费；保留差异，不靠容差/几何凑通过。边缘覆盖、正式门闸、人工/原机、18 场与 70% FPS 仍待验。
+
+## 前批：Movement-4 R6 三方案矩阵与助跑差异
+
+基线 `99c49f4`（#101），分支 `audit/tactical-jump-profile-matrix`。R5 四条新路线补齐三方案/两档：**24/24 首落**、走路对照 48 次未到，Current 轨迹与 R5 逐值一致。为 Mirage/Inferno 另冻 3 条后移 1.2m 的助跑起点，重新计算身体通道，三方案 **15/18 首落**：Current/Legacy 各 6/6、Modern 3/6，走路对照 36 次未到。详见 [R6 结果与失败线索](TASK_TACTICAL_JUMP_PROFILE_MATRIX_2026-10-25.md)。
+
+Modern 三次 Inferno 失败均为首落脚底低于目标约 0.221–0.222m，超过原 0.18m 门槛，后续也未到；一条有 60 成功/120 失败。起跳后蹲伏的实际消费间隔为 16.7/25.0ms，最高点足够高，下一片核对台沿/较低落面与输入时序，不据此直接认定算法缺陷。原四点及新助跑各自的 Current 参考轨迹保持；不同起点不混比。
+
+最终矩阵 **126 次**，另列 Current 助跑参考 18 和几何控制 12；普通 Python **164**、新增 11 项、格式/静态/身份保持通过。正式规则/参数/原图/UI 不改，不重复完整原生/比赛/渲染；CI 首查见本机 `tactical-jump-profile-matrix-20261025/delivery.json`。不等 CI、不合并/发包。**Movement-4 未验收、Movement-5 冻结**；Modern 阻塞、边缘覆盖、人工/原机、18 场及 70% FPS 继续待验。
+
+## 前批：Movement-4 R5 类别覆盖、新候选与窗口观察
+
+基线 `3a421bd`（#100），分支 `audit/tactical-jump-coverage`。原普通/关键点均为 walk_only，边缘点为隔墙或可走下，不能按类别名宣称跳跃能力通过。本轮基于原几何补目标附近 **4 条不同路线**（Dust II 1、Mirage 1、Inferno 2），Current 参考两档 **8/8 首落**，无跳/站立静步 **16 次均未到**，身体胶囊通道通过；总 **24 次**。新点的 Legacy/Modern 尚待验证，不回写旧凭据或正式门闸。详见 [R5 覆盖与操作说明](TASK_TACTICAL_JUMP_COVERAGE_2026-10-25.md)。
+
+每图目标附近 128 节点的有界搜索未找到符合规则的跨缺口候选，保留为缺口；不宣称整图不存在。新增独立窗口观察入口，加载原地图、显示无碰撞目标标记，支持重试/切点/切方案/保存；逻辑冒烟及 Mirage A 区 Vulkan/Forward+ 图已核看，输出始终 human_review=pending。普通 Python **153**、新增策略回归 **11**、格式/lint/静态/导入及保持检查通过；正式规则/参数/资产不改，不重跑完整原生/比赛。CI 首查见本机 `tactical-jump-coverage-20261025/delivery.json`，不等 CI、不合并/发包。
+
+**Movement-4 未验收、Movement-5 冻结**。下一片补四条新路线另外两方案矩阵，再定位真正的边缘/助跑替代候选；原生窗口人工、原机、最新头 18 场、连续人工三图及逐图 70% FPS 仍待完成。
+
+## 前批：Movement-4 R4 合法助跑与三图首落输入
+
+基线 `41225db`（#99），分支 `audit/native-jump-candidates`。四个原合格点的新冻结键输入，三方案/两档 **24/24 精确首落通过**，另 **24 次配对无跳均未到**。Mirage 原起点紧靠台沿，延长预蹲 W 不能有效助跑；保留 v1 失败，另冻后退 0.15s/前进 0.20s 后起跳蹲伏的合法路线，原目标、半径、碰撞不改。只用 60 Hz 选择，冻结全图选择锁后再做未参与选择的 120 Hz 回放。详见 [R4 记录](TASK_NATIVE_JUMP_CANDIDATES_2026-10-25.md)。
+
+探索含失败共 **66 次**，所选验证 **48 次**；旧 20/24 与 R3 2/12 不回写，不同输入不能横向当作手感调优成绩。修复作者工具对 Dust II 缺省导航清单的访问，沿用已有默认路径及冻结哈希；正式玩家/三方案规则参数/原图不变。普通 Python **142**（新增拒绝证据 13）、格式/lint/静态/实图身份和保持检查通过；工具范围不重跑完整原生。PR/精确头 CI 首查见本机 `native-jump-candidates-20261025/delivery.json`，不等 CI、不合并/发包。
+
+**Movement-4 未验收、Movement-5 冻结**。下一片列三图关键跳点类别缺口，基于真实原几何补候选及身体通道/走路资格，准备原生窗口和人工观察；四点通过不能代替完整三图或原版手感验收。
+
+## 前批：Movement-4 R3 各方案路线与键鼠事件
+
+基线 `1e8d345`（#98），分支 `audit/native-route-keyboard`。作者工具经真实 InputMap 的键/鼠标事件进入现有玩家处理与采样；分别为三方案发现并冻结路线，关闭反馈后，60/120 Hz 的无跳/静步对照 **12/12** 受原碰撞支撑到达。另有 12 次原跳跃输入、6 次按键合同，共 **30 次**；15 次 60 Hz 重复的输入/物理轨迹逐值一致。详见 [R3 输入证据](TASK_NATIVE_ROUTE_KEYBOARD_2026-10-25.md)。
+
+修正了 headless 测试窗口将鼠标位移放大 25 倍的夹具问题，未改正式配置；空格边沿下一 tick 消费的 **16.7/8.3 ms** 延迟显式保留。Mirage 两点原生键输入的首落点 **2/12**，后续到达 12/12；该子集和输入层不同，不与旧三图 20/24 比较或回写。实际事件仍为合成，不能视为 OS/真人验收。普通 Python **129**、新增拒绝证据 **15**、60/120 Hz 平地输入合同、格式/lint/静态/导入通过；生产代码未改，不重复完整原生。既有四个脏导入及设置保持。
+
+新 PR/精确头 CI 首查见本机 `native-route-keyboard-20261025/delivery.json`；不等 CI、不合并/发包。**Movement-4 未验收、Movement-5 冻结**。下一片分开 Mirage 精确首落与平台进位目标，冻结合法输入候选，再扩到另两图和原生窗口/人工复核。
+
+## 前批：Movement-4 R2 Mirage 通路与 Modern 起步修复
+
+基线 `f73eda69`（#96），分支 `audit/mirage-route-input-diagnostics`。只修 Modern 可选候选地面加速参考，不改其速度上限/摩擦数值、Current 默认和参数或 Legacy 模型；原地图资产不变。找到确定的 Modern 蹲行停滞：姿态后的加速约 10.2121 小于停止摩擦 10.5664，60/120 Hz 困在 0.1702/0.0851 m/s。分离武器加速参考后两档均可达原上限 **1.85674 m/s**，开镜/受击/水体限速仍保留。详见 [R2 归因与证据](TASK_MIRAGE_ROUTE_INPUTS_2026-10-25.md)。
+
+Mirage 阶梯绕行的 Current 录制输入经冻结、关闭反馈后双档不跳回放到达；原直跳也能首落后走入目标，不能再把圈外首落点一概叫“通路不存在”。修复前后 **72 次**输入/姿态对照与三图 **24 次**合格子集回放通过记录校验；所测 Current/Legacy 完整轨迹逐值保持，三图原首落点成绩仍 **20/24**，不以“后来到达”回写旧 52/90 或 20/24。输入夹具不等于原生键鼠/人工试玩，研究 schema 3 不放行正式门闸。
+
+完整原生 **224 + 15 组**、60/120 Hz 定向各 15 组、Python **114**、GdUnit **2/2**、资源合同/格式/无新增 lint 与保持检查通过；只跑一次完整原生。新 PR/精确头 CI 首查见本机 `mirage-route-inputs-20261025/delivery.json`；不等待 CI、不提前合并/发包。**Movement-4 未验收、Movement-5 继续冻结**；下一片分开精确首落与平台进位目标，补各候选有效操控、三图覆盖和原生键鼠/真人复核。
+
+## 前批：Movement-4 R1 点位资格与逐点门闸
+
+增量 `c65649d0` → 本批（仍在 #96 分支 `audit/three-map-movement-points`，PR 基线仍为 #95 的 `b0378218`）。两条 P1 的修复已实现：完整身体胶囊通道扫掠；schema-2 逐点哈希/状态/证据/对照校验，禁止 complete 布尔放行。原 15 候选经 **80 次新对照**分为 **4 qualified_jump / 7 walk_only / 3 blocked_direct_route / 1 route_unproven**。旧 90 次保留；4 个合格点另冻 v2，三方案/两档新跑 **24 次、20 次到目标**，其余 4 次为 Mirage 预蹲的 Legacy/Modern。见 [R1 修复与证据](TASK_MOVEMENT_4_R1_2026-10-25.md)。Current 参数、正式代码与原图资产未改。
+
+门闸专项 **25**、普通 Python **105**、三个身体通道反例、格式/lint/导入及保持检查通过；真实语料因 blocked/unproven 和未达标项正确拒绝放行。#95 精确 `b0378218` 的 Tests **40189968249**、Windows **40189968302** 已成功（临时 CI 草稿 #97 已关闭未合并），#95 仍待审。#96 新头 CI 首查和两个评论线程待复核状态见本机 `movement-4-r1-20261025/delivery.json`；不等待 CI、不代审查者关闭线程。**Movement-4 尚未验收、Movement-5 继续冻结**。下一片先证实 Mirage 助跑的合法路线，再归因合格预蹲点候选差异，不调默认/改图凑通过。
+
+## 前批：Movement-4 三图冻结跳点首轮采样
+
+基线 `b0378218b9ee1a8e51b609bf8e200b9f058a5502`（#95），分支 `audit/three-map-movement-points`。仅添加只读作者工具及证据，不改正式玩家、方案参数、原版资产或地图几何。三图各 5 类候选，三方案 × 60/120 Hz 共 **90 次**，起点均有效且真正离地，**52/90** 到冻结目标；三图每档分别 **11/15、7/15、8/15**。达标/未达标跨频率无变化，Inferno Modern 助跑有一项失败原因分类变化。完整轨迹、原碰撞支撑、冻结身份与 **3 次 Vulkan / 30 PNG** 已核对，见 [本批记录](TASK_THREE_MAP_MOVEMENT_POINTS_2026-10-25.md)。坐标/派生布局留在本机证据，不提交 Git。
+
+**Movement-4 尚未通过**：截图确认 Dust II/Inferno 边界候选朝向墙面，落差射线不能证明通道成立；Mirage 助跑也需不跳跃对照。38 次未到目标不能全部算移动缺陷。下一片先补点位通道资格、走路/不跳对照，再归因真实碰撞/输入/候选模型问题，保留本清单并另建有版本对照；不改图或正式默认参数凑通过。Movement-5 不提前发包，最新头 18 场、人工连续三图与逐图 70% FPS 继续待验。作者工具用实图矩阵、重复与身份拒绝检查，不重复未变生产基线的完整套件；最终验证/提交/PR/CI 首查与保持见本机 `three-map-movement-points-20261025/delivery.json`。
+
+## 前批：Movement-1～3 经典移动规则重建
+
+基线 `71b3a8d638de875d51dfc6a7a71e7ae7a2abb6e3`（#94），分支 `feature/classic-movement-models`。按用户裁定建立 Current / Legacy 1.6 / Modern CS 三方案 API；Current 仍为默认，现有数值不调，修复蹲行 tagging 绕过及起跳帧继续地面摩擦两个规则问题。统一实际枪型/镜头/姿态/受击/水体速度入口，识别刀/手雷/C4 与收起枪械的状态差异；候选 ground/air 分开，空中限制方向投影。GO 与 CS2 只共享已核实武器参考，Modern 跳跃明确采用 CS2 快照，不能声称 GO/subtick/疲劳等价。见 [实施合同与证据](TASK_CLASSIC_MOVEMENT_1_3_2026-10-25.md)。
+
+60/120 Hz 每档 13 组定向检查、7 对时间线与 9 对响应轨迹比较及重复 60 Hz 逐值复现通过；原生事件的一个 tick 缓冲与求解分开记录，允许离散误差和实际差值公开保留。最终完整原生 **224 + 新增 13 组移动检查**（含原移动 7/7）、Python **80**、GdUnit **2/2**、新文件格式/lint、既有文件无新增 lint 与资源合同通过；四个脏导入和用户设置字节保持。提交/PR/CI 首查见本机 `classic-movement-models-20261025/delivery.json`。不等待 CI，不提前合并/发包。下一片 Movement-4 冻结三图真实跳点坐标、输入、落点和碰撞证据；通过后才进入 Movement-5 可切换试玩。原图/原材质资产硬约束与最新头 18 场/人工连续三图/逐图 70% FPS 均保留。
+
+## 前批：玩家手感复核与多版本基线
+
+工作分支 `audit/player-movement-baselines`，基于 `6855feed4f52bfae03a9a06ff7b449a8fd123cb2`（#93）。按用户决定先分别调研 CS 1.6 / CS:GO / CS2，由后续实测选择，**未改正式玩家/AI 参数**。真实 Player + Jolt 60/120 Hz 测量与既有移动定向回归 **7/7** 通过；60 Hz 手枪/主武器/刀约 **6.20 / 5.828 / 6.448 m/s**，站跳升高 **1.3706 m**、指令至落地 **1.000 秒**。发现武器仅按槽位限速、缺开镜差异、蹲行绕过受击减速、空中限速与跳跃时序不等价；旧测试通过不能称经典实现等价。详见 [实测、版本数据与下一片](PLAYER_MOVEMENT_AUDIT_2026-10-25.md) 和 [待完成总表](CURRENT_PENDING.md)。审计工具/文档变更只做定向与格式检查，不重复完整游戏套件。
+
+2026-10-25 本次查询：main 仍为 `598cde1`，#93 OPEN；最后试玩包仍为 2026-10-24 包。最新头 18 场、连续人工三图、逐图 70% FPS 仍未完成。下一片先消除输入采样相位歧义并补武器/姿态与跳点夹具，再准备可回退手感候选；不等待 CI，不提前选定默认、合并或更新包。
+
+## 前批：AI 路线速度与交火机动节奏
+
+基线 `1ee029f197efc27de0c574421813411da72c9647`（#92），分支 `feature/bot-motion-pace`。默认移动基速 4.35 → 5.4 m/s；精确路径仍保留 0.72 倍，目标最高 4.0 m/s（默认约 3.89），蹲行目标最高 2.2，交火横移目标最高 2.6。默认横移间隔 0.9 → 1.8 秒，首次横移按各机器人随机流错开；仍保留横移、停步射击与墙体阻挡。三图全部 SourceNav 链接都带 precise，因此保留节点到达精度并重新核对路径速度上限，不改冻结地图/导航数据。详见 [本批记录](TASK_BOT_MOTION_PACE_2026-10-25.md)。不等待新 CI，不提前合并或更新试玩包；复杂拥堵/守点扫描、统一武器/姿态规则、难度分级、最新头整场/人工三图/70% FPS 继续待验。
+
+最终候选完整原生 **224**、Python **80**、GdUnit **2/2**、资源合同/格式/无新增 lint、三图 **3 次 Vulkan / 12 PNG** 与运动数据通过。平地两秒位移约 **8.21 → 10.04 m**；固定八秒交火横移 **6 → 4**、反向 **5 → 3**。三图隔离运动水平峰值约 **3.92 / 4.04 / 4.00 m/s**，不是稳态 FPS 或完整比赛结论。初次完整通过日志保留，修正真实精确路径策略后完整重验；未为仅修断言重跑整套。原资产、四个脏导入与设置保持。提交/PR/CI 首查见本机 `bot-motion-pace-20261025/delivery.json`；下一片检查拥堵/转角与武器姿态速度，再接难度配置。
+
+## 前批：死亡观战面板与队友列表
+
+基线 `2580d4ba0626eff7bc0e8ec351f9c54b413e6aab`（#91），分支 `feature/spectator-panel-roster`。底部观战面板分层显示当前目标/视角、血甲/武器/弹药、存活队友及选中态；数字键 1–4 直接切换当前列表，保留鼠标/滚轮/括号与空格。列表沿用同队、同视口、未死亡/未退役过滤，不采集敌人；仅补名称/血量，避免为列表重复构造 AI 完整调试快照。残局、C4 等待、普通回合与末局赛果提示分开，观战时隐藏旧的重复目标大字；暂停与帮助页禁切。详见 [本批记录](TASK_SPECTATOR_PANEL_ROSTER_2026-10-25.md)。不等待新 CI，不提前合并或更新试玩包；真实死亡等待/人工验收、AI 运动与难度、最新头整场及 70% FPS 仍待完成。
+
+最终候选完整原生 **223**、Python **80**、GdUnit **2/2**、资源合同/格式/无新增 lint 与三图 **3 次 Vulkan / 24 PNG** 通过，包含 720p 长名/独立血量、残局、无队友和普通/末局/摘要。首轮完整通过后，截图发现实际零宽血量列及旧末局脚注冲突，修复真实显示逻辑后重验最终候选；两次完整日志均保留，未因仅修改断言重复完整套件。原资产、四个脏导入和用户设置保持。提交/PR/CI 首查见本机 `spectator-panel-roster-20261025/delivery.json`；下一片量化并修复 AI 运动摆动与移速。
+
+## 前批：C4 世界爆炸与结算顺序
+
+基线 `b8c4f1ee168129d0e15db702de5144880e6af1ef`（#90），分支 `feature/c4-explosion-presentation`。补爆点火光、软边烟尘、短时照明与程序空间爆炸音效，停止旧蜂鸣并隐藏消耗后的 C4。引爆先锁定回合胜利，再对玩家与机器人处理原范围/遮挡公式的伤害，最后发布回合结算，避免爆炸伤亡触发的歼灭覆盖胜负或被末局记录漏掉。结果面板延后 1.25 秒，原五秒回合结束间隔保留；效果随回合/离开地图释放。详见 [本批记录](TASK_C4_EXPLOSION_PRESENTATION_2026-10-25.md)。不等待 CI，不提前合并或更新试玩包；专用安装播报、原版效果/声学等价、观战界面、最新头整场/人工三图/70% FPS 仍单列。
+
+最终本机完整原生 **222**（只跑一次，`RUN_ALL_OK`）、Python **80**、GdUnit **2/2**、资源合同/格式/无新增 lint 通过；最终三图 **3 次 Vulkan / 30 PNG** 与实际生成 WAV 数值检查通过。音频 30,869 个样本中 1 个峰值限幅（约 0.0032%），真实试听和原版等价仍待验。原资产、四个脏导入和用户设置保持。提交/PR/CI 首查见本机 `c4-explosion-presentation-20261025/delivery.json`；下一片接死亡观战信息层级与队友列表。
+
+## 前批：C4 安装成功提示
+
+基线 `552fcfd253ca2083c7393f1a7dbfc6e3c9e845d0`（#89），分支 `feature/c4-planted-announcement`。安装真正完成后由 RoundManager 发出携带回合序号的单次事件；双方存活玩家和死亡观战共用顶部短时横幅，分别提示保护/拆除 C4。未完成、取消、重复安装和暂停恢复不误报/重播；横幅消退后保留原持续 C4 状态，结算、热身、重建清除。详见 [本批记录](TASK_C4_PLANTED_ANNOUNCEMENT_2026-10-25.md)。不等待新 CI，不提前合并或更新试玩包；音效、爆炸表现、观战面板和整场/人工三图/70% FPS 仍待验。
+
+最终本机完整原生 **219**（只跑一次，`RUN_ALL_OK`）、Python **80**、GdUnit **2/2**、资源合同/格式/无新增 lint 通过；三图 **3 次 Vulkan / 18 PNG** 覆盖双方存活/观战及横幅消退，720p 与顶部计时不重叠。原脏导入与用户设置保持；提交/PR/CI 首查见本机 `c4-planted-announcement-20261025/delivery.json`。下一片接 C4 世界爆炸效果和末局结算时序，再整理观战面板。
+
+## 前批：加载阶段与失败反馈
+
+基线 `0b46ebcd990c40f199d93314734e21e5c0255cc9`（#88；Tests `40116863338`、Windows 导出/冒烟 `40116863269` 已成功），分支 `feature/loading-progress-feedback`。现有菜单增加五阶段状态与真实场景/队伍计数；成功清除，失败提供地图/对局数据恢复建议及重试，换图不留旧错误。无估算百分比；场景阶段先让出首帧并保留代次检查。详见 [本批记录](TASK_LOADING_PROGRESS_FEEDBACK_2026-10-25.md) 和本机 `loading-progress-feedback-20261025/audit.json` / `delivery.json`。冷 Jolt、整场/人工三图/70% FPS 仍单列，试玩包未覆盖；下一片接 C4 全员/观战安装成功提示与取消边界。
+
+最终原生 **217**、Python **80**、GdUnit **2/2**、格式/无新增 lint/资源合同、三图双入口 **6 次 Vulkan / 144 PNG** 通过；三图均捕获五个真实阶段。另两次 UI 探针补实际对局数据失败分支与 **1280×720** 状态检查，**10 PNG**，总计 **154 PNG**。原生完整只跑一次，原有四个脏导入和用户设置字节保持。
+
+## 前批：冻结路网后台校验
+
+基线 `1fc63bc80e055522c9db32349379714510b3d244`（#87），分支 `feature/background-layout-verification`。前头 Windows 导出/冒烟 `40114441378` 已成功，Tests `40114441372` 首查仍运行，未等待。冻结路网每次仍独立核对碰撞/关卡 SHA，把文件与 JSON 工作放到现有串行工作池，交接复核文件状态；Main 增加 load_count 边界，防止新加载尚未完成时旧布局结果被发布。详见 [本批记录](TASK_BACKGROUND_LAYOUT_VERIFICATION_2026-10-25.md) 和本机 `background-layout-verification-20261025/audit.json` / `delivery.json`。不改变冻结路网、几何、物理设置或已验收试玩包。
+
+最终原生 **217**、Python **80**、GdUnit **2/2**、格式/无新增 lint/资源合同、普通/候选 **6 次成功 Vulkan / 129 PNG**、最小 PCK 输入校验探针通过。Inferno 普通入口后台核验约 **724–739 ms**，等待期主循环最大间隔约 **5.5–5.9 ms**，不代表整场最长帧或总加载提速。候选首轮探针错过短暂上传窗口，改为准备回调内确认上传并立即切图后，仅重跑候选三图；完整原生和普通三图结果保留。原脏导入与用户设置保持。下一片先收口冷加载阶段进度/失败提示；冷 Jolt、整场/人工三图/70% FPS 仍待验。
+
+## 前批：主视觉源场景存活期
+
+基线 `4b26440e67304e7b80b25ce53a8f011a816005e0`（#86；Tests `40099809465`、Windows 导出/冒烟 `40099809455` 已成功），分支 `feature/map-visual-scene-lifetime`。主视觉实例持有其原 PackedScene；同图替换时用局部引用跨过旧节点销毁与后台读取，新实例接管后释放临时引用。切图不保留旧图源场景，专用碰撞源不增加保留，原节点/材质仍逐实例创建。详见 [本批记录](TASK_MAP_VISUAL_LIFETIME_2026-10-25.md) 和本机 `map-visual-lifetime-20261025/audit.json` / `delivery.json`。冷加载、最长帧与内存/显存仍待验；试玩包未覆盖。
+
+最终原生 **217**、Python **80**、GdUnit **2/2**、格式/无新增 lint/资源合同、普通/候选 **6 次 Vulkan / 129 PNG** 通过。三图菜单暖重开约 **1.36 / 0.76 / 3.04 秒**，主视觉源读取命中缓存、同源引用与切图释放验证通过；这些不是冷加载或稳态 FPS 结论。四个既有脏导入与用户设置字节保持。下一片核对碰撞/布局重复校验的边界与可安全复用数据，保留原始输入重新校验；最新头整场/人工三图/70% FPS 继续待验。
+
+## 前批：同图重开复用原碰撞形状
+
+基线 `5432c8ba5cc858cc09a88719cd163863ea4d44f6`（#85；Tests `40096863660`、Windows 导出/冒烟 `40096863676` 已成功），分支 `feature/warm-collision-shape-lease`。仅当前关卡持有已验证形状，同图异步重开复用其已构建的 Jolt 几何；每次文件校验、身份/节点/变换检查继续执行。形状修改失效，实际切图、同步加载和退出释放。详见 [本批记录](TASK_WARM_COLLISION_LEASE_2026-10-24.md)，最终验证/提交/PR/CI 见本机 `warm-collision-reuse-20261024/audit.json` / `delivery.json`。首次冷加载仍阻塞，试玩包未覆盖。
+
+最终本机原生 **217**、Python **80**、GdUnit **2/2**、格式/无新增 lint/资源合同、三图真实物理 **123 形状 / 3,265,932 三角面 / 11,725 射线 / 1,467 胶囊**、双入口 **6 次 Vulkan / 129 PNG** 通过。三图实际菜单暖重开和切图清理通过；Inferno 物理探针注册工作量约 **3,174 → 3.38 ms**，只覆盖同图注册；完整暖开局仍约 **8.59 秒**，主视觉资源等待约 **5.03 秒**，下一片先查其存活期与复用。原资产、四个脏导入和用户设置保持；最新头整场/人工试玩/70% FPS 仍待验。
+
+## 前批：碰撞文件后台校验与 Jolt 定位
+
+基线已提交 `5ef3d32d72b07df05496dea107aea05788effc44`（#84；Tests `40092648783`、Windows 导出/冒烟 `40092648780` 全成功），分支 `feature/background-collision-verification`。分段探针确认大网格耗时在 Jolt 接入形状，树外组装仅转移耗时，未作为优化发布。本片把独立文件哈希移到后台工作池；每次加载重新校验原源、导入、缓存字节身份，主线程消费前复核文件状态及缓存/导入哈希，节点/变换/形状仍按原规则验证。未改变物理线程设置、几何或资源。取消结果丢弃，任务由会话拥有者完成回收。详见 [本批记录](TASK_BACKGROUND_COLLISION_VERIFICATION_2026-10-24.md)，最终验证/提交/PR/CI 见本机 `collision-backend-preparation-20261024/delivery.json`。试玩包未覆盖，Jolt 单网格约两秒的阻塞仍单列。
+
+最终本机验证：原生 **216**、Python **80**、GdUnit **2/2**、格式/无新增 lint/资源合同通过；真实三图 **123 形状、3,265,932 三角面、11,725 射线、1,467 胶囊** 一致，普通/候选 **6 次 Vulkan、126 PNG** 通过。Inferno 文件校验后台约 699 ms、等待最大主循环间隔约 11.5 ms；主线程缓存消费约 244 ms、单网格约 1.5 秒仍未解决。四个脏导入及用户设置逐字节保持。
+
+## 前批：专用碰撞层分帧注册
+
+基于已提交 `767f7d32a8e9e52f76a2dff5fd23341bd8b67051`（#83；Tests `40081728126`、Windows 导出/冒烟 `40081728141` 全成功），分支 `feature/staged-collision-registration`。仅异步开局的专用碰撞层按原网格逐个注册、让出主循环帧，缓存验证和形状不改；同步 API 与视觉层自建碰撞路径保持同步。缓存校验/读取与单个大网格仍可能阻塞，不宣称总加载或最长帧达标。主视觉后台读取须等专用碰撞全部完成，过期代次/销毁停止旧注册。工作与验证见 [本批记录](TASK_STAGED_COLLISION_REGISTRATION_2026-10-24.md)，最终提交、PR/CI 见本机 `staged-collision-registration-20261024/delivery.json`。现有试玩包未覆盖。
+
+本机最终验证：原生 **215**、Python **80**、GdUnit **2/2**、格式/无新增 lint/资源合同通过；真实三图 **123 形状、3,265,932 三角面、11,725 射线、1,467 胶囊** 对照一致，双入口 **6 次 Vulkan、126 PNG** 通过。注册窗口最大采样间隔约 Dust II 306 ms、Mirage 80 ms、Inferno 1,918 ms；大网格和校验仍阻塞，整体加载/FPS 未验收。
+
+## 前批：地图视觉资源后台读取
+
+基线已提交 `1c7be484198c8dd24706f9d64387064cdc658ce7`（#82；Tests `40077149926`、Windows 导出/冒烟 `40077149929` 全成功），分支 `feature/threaded-map-visual-read`。仅点击开始后，先执行原碰撞构建/释放网格，再后台读取主视觉场景；实例化、材质和覆盖层仍在主线程。串行服务合并同路径请求、排空已销毁调用者的请求，过期代次不能覆盖新地图；同步 load_level API 保留。等待期间 Warmup、game_started=false。三图读取期最大主循环采样间隔约 16–69 ms，不覆盖其他阻塞阶段。详见 [本批记录](TASK_THREADED_MAP_VISUAL_READ_2026-10-24.md)；最终验证、提交、PR/CI 见本机 `threaded-map-visual-read-20261024/delivery.json`。试玩包未覆盖，整体最长帧与 70% FPS 未验收。
+
+本机最终验证：完整原生 **214**、Python **80**、GdUnit **2/2**、格式/无新增 lint/资源合同通过；三图普通/候选 **6 次 Vulkan、126 PNG** 通过，失败收尾修复未改变成功路径，复用其画面检查。原生失败令牌释放/同路径重试聚焦通过，四个既有脏导入与用户设置逐字节保持。
+
+## 前批：外观场景存活期
+
+基于已提交 `75dda9d3cf3f5b47d9f1761d2e8346b7248d97ab`（#81；Tests `40074824735` 和手动完整 Windows 导出/冒烟 `40074878721` 已成功；普通 PR Windows 曾跳过，不算该项通过证据），分支 `feature/appearance-scene-lifetime`。实测六角色专用材质暖处理约 1 ms，资源读取才是主要部分，未按最初假设修改 shader。角色/第一人称手臂与原版装备实例持有自己的源 PackedScene，旧阵容源资源仅临时保留到新阵容就绪，最后持有者销毁后释放，无应用级常驻缓存。最终原生 213、Python 80、GdUnit 2/2、格式/无新增 lint/资源合同和三图双入口 6 次 Vulkan（126 PNG）通过，独立工厂后续 16/16 次缓存命中及参数隔离通过。工作范围、回归/交付头与 CI 首次快照见 [本批记录](TASK_APPEARANCE_SCENE_LIFETIME_2026-10-24.md) 和本机 `appearance-scene-lifetime-20261024/delivery.json`。试玩包仍为 main `598cde1` 的已验收版本；本片未覆盖。冷读、上传及整体加载/帧率仍待验。
+
+## 前批：角色路网准备复用
+
+基于已提交 `eca9a6d7ed5f027e10cadf413e0c464af31effc7`（#80，当前 Tests `40073238664`、Windows `40073238667` 已成功；本批不等待远端审查或 CI），分支 `feature/actor-navigation-preparation`。每次阵容准备只解析/归一化一次路网，拓扑逐层只读，AI 分别拥有 AStar、封路与动态危险状态。无跨地图静态缓存，不共用可变寻路实例。此前单角色测量中，外观安装暖态约 125–141 ms，其余配置约 54–60 ms，本片先消除重复路网解析。完整原生 212、Python 80、GdUnit 2/2、格式/无新增 lint/资源合同、三图双入口 6 次 Vulkan（126 PNG）已通过。验证、提交、PR/CI 及限制见本机 `actor-navigation-preparation-20261024/delivery.json` 与 [本批记录](TASK_ACTOR_NAVIGATION_PREPARATION_2026-10-24.md)。试玩包仍为 main `598cde1` 的已验收版本。
+
+## 前批：开局角色分帧生成
+
+基线 main `598cde156cf9de6a99e88045d5f71849e06f906c`（#79 已合并，main push Tests `40071323710` 已成功）。分支 `feature/staged-opening-actors`。开始后按角色让出帧，完整阵容前停用 AI/动画；轮次重置和训练补员保留同步行为。增加生成工作量、单角色最大工作时间与让帧数，旧加载被替换后拒绝继续发布。完整原生 211、Python 80、GdUnit 2/2、三图普通/候选六次 Vulkan（126 PNG）及格式/无新增 lint/资源合同通过。验证、交付头及 CI 首次快照见本机 `staged-opening-actors-20261024/delivery.json`，详见 [本批记录](TASK_STAGED_OPENING_ACTORS_2026-10-24.md)。地图资源/碰撞/材质同步阶段、单角色实例化以及候选包上传仍会阻塞；未宣称最长帧或总加载时间达标。
+
+当时已验证试玩版为 `D:/VectorBreach/releases/VectorBreach-playtest-20261024/`，源码组合等同 main `598cde1`；普通入口和显式角色环境入口均已发布，完整原生 211、实包三图双入口与实际 EXE 已通过。四个原有脏导入保留。该旧包已在2026-10-26整合候选通过后清理；当前入口以本文顶部为准。下面整合阶段记载为历史过程，最终发布结果见 `playable-cleanup-20261024/delivery.json`。
+
+## 历史：2026-10-24 main、PR 与试玩包整合
 
 - **本片整理仓库并整合新试玩版**：基线 main `bbfd904fd26636106acc1de4c43c7d7fab69eb70`，整合 #75 / #77 / #78 的已提交头，分支 `integrate/playable-cleanup-20261024`。最终 PR/main 头、实际发布状态及验证见本机 `D:/AgentGamePipeline/evidence/playable-cleanup-20261024/delivery.json` / `audit.json`，详见 [发布说明](RELEASE_PLAYTEST_2026-10-24.md)。不在候选阶段预写已合并。
 - 新目标包 `D:/VectorBreach/releases/VectorBreach-playtest-20261024/`：普通 Main 与独立 `角色环境候选.cmd` 双入口；前者保持正常对局，后者按图接全身和玩家/观战手臂环境。源码组合、实包与实际 EXE 验证后才更新桌面入口；旧 #63 包保留到新包通过。包的完整目录、候选输入与缓存须一起保留，正式画质/70% FPS 未验收。
@@ -80,13 +694,13 @@
 
 ## 当前开发与待修顺序
 
-完整可执行清单见 [当前待修项](CURRENT_PENDING.md)。
+完整清单见 [当前待修项](CURRENT_PENDING.md)，当前包见 [2026-10-26整合试玩](RELEASE_PLAYTEST_2026-10-26.md)。
 
-1. #65–#74 已恢复三图原反射/SH/BRDF、全身候选、绑定级关闭、Godot 法线帧、SSAO/子视口生命周期和完整输入包；本片接显式候选游戏入口、地图/角色重建及菜单/购买/观战输入，见 [本片记录](TASK_CONTROLLED_GAME_VIEWPORT_2026-10-23.md)。下一片处理选卡零整图加载及开始只加载最终地图一次，并测冷启动/加载分段；候选仍需第一人称手臂环境效果、相机/画质/最小化边界与正式启用验收。Source 2 原切线/蒙皮、对象遮挡与真实 per-view、眼球时序、原雾/平均色及性能继续保留。C4/观战视觉与 AI 运动/难度顺序不变。
-2. 启动/选图加载策略与分段耗时；用户明确允许选卡只更新静态真实地图预览，不在后台加载比赛地图。
-3. C4 成功提示/爆炸与结算、死亡观战视觉、AI 摇摆/速度与后续难度策略。C4 已有小型指挥完成消息，需改善醒目程度与观战覆盖，不是完全没有事件。
-4. 真实底图雷达、天空/高抛投掷边界、闪光 AI/玩家一致性、共享烟雾/环境光/体积雾；光追保持独立研究项。
-5. 三图逐区可玩验收、当前头 18 场回归、连续人工比赛及逐图 70% FPS；不得先宣称关闭。
+1. 玩家Movement-4首落/通路与原机/人工手感，保持Current默认；Movement-5冻结。
+2. AI共用移动/武器/姿态规则、拥堵/转角和难度，验证经济、拆弹、死亡等待。加载、C4全员提示/爆炸与观战面板已实现并进候选包，继续真实比赛体验验收。
+3. 画质性能线：冷加载最长帧/峰值内存，角色与手臂/眼球/发丝/法线的原引擎对照，三图材质/天空/雾；环境仍显式可选。
+4. 真实底图雷达、天空/高抛投掷边界、闪光AI/玩家一致性、共享烟雾与体积雾。RT保持最后的独立研究项。
+5. 最新头18场、三图连续人工比赛及逐图70%FPS，未通过前不宣称复刻或正式发布完成。
 
 ## 前序片段历史证据（下列包/PR 状态仅对应当时）
 

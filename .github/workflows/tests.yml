@@ -1,10 +1,17 @@
 name: Tests
 
+# Trigger scope note (R52, 2026-12-11):
+# `pull_request.branches` matches the PR *target* branch. The previous filter
+# (main / feature/** / audit/**) silently skipped every stacked PR whose base
+# was a working branch such as fix/** or test/**, which is how PR #147 and #148
+# ended up with "no checks reported". The target filter is therefore removed:
+# every pull request now runs this workflow regardless of its base branch.
+# `push` stays limited to main so branch pushes with an open PR do not run twice.
 on:
   push:
     branches: [main]
   pull_request:
-    branches: [main]
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -15,11 +22,10 @@ concurrency:
 
 jobs:
   tests:
+    name: tests
     runs-on: ubuntu-latest
     timeout-minutes: 45
     env:
-      BLENDER_VERSION: 5.2.1
-      BLENDER_DIR: .tools/blender
       GODOT_RELEASE: 4.7.1-stable
       GODOT_DIR: .tools/godot
       GODOT_BIN: .tools/godot/Godot_v4.7.1-stable_linux.x86_64
@@ -29,30 +35,53 @@ jobs:
           lfs: true
           fetch-depth: 0
 
-      - name: Detect Blender validation surface
-        id: surface
+      - name: Report changed-path scope
         shell: bash
         env:
+          EVENT_NAME: ${{ github.event_name }}
           PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PUSH_BEFORE_SHA: ${{ github.event.before }}
         run: |
-          set -euo pipefail
-          blender=false
-
-          if [[ "${GITHUB_EVENT_NAME}" != "pull_request" ]]; then
-            blender=true
-          else
-            while IFS= read -r path; do
-              case "$path" in
-                .gitattributes|assets/*|assets-source/*|data/*|tools/blender/*|tools/tests/test_official_cs_mesh_transform.py|tools/check_asset_layers.py|tools/check_asset_metadata.py|tools/check_runtime_asset_contracts.py|tools/validate_runtime_assets.py|.github/workflows/tests.yml)
-                  blender=true
-                  break
-                  ;;
-              esac
-            done < <(git diff --no-renames --name-only "${PR_BASE_SHA}"...HEAD)
+          # Diagnostic only. Never fails the job and never decides what runs:
+          # every step below still executes in full. The table exists so that
+          # runtime / authoring / docs-only / asset changes can be compared
+          # before path tiering is switched on (see docs/TAKEOVER_2026-12-11.md).
+          set +e
+          base="${PR_BASE_SHA:-}"
+          if [[ -z "${base}" || "${base}" =~ ^0+$ ]]; then base="${PUSH_BEFORE_SHA:-}"; fi
+          if [[ -z "${base}" ]] || ! git rev-parse --verify --quiet "${base}^{commit}" >/dev/null; then
+            echo "No comparable base commit; changed-path scope not reported." >> "${GITHUB_STEP_SUMMARY}"
+            exit 0
           fi
-
-          echo "blender=${blender}" >> "${GITHUB_OUTPUT}"
-          echo "Blender validation required: ${blender}"
+          mapfile -t changed < <(git diff --no-renames --name-only "${base}...HEAD")
+          runtime=0; authoring=0; docs=0; assets=0; tests=0; ci=0; other=0
+          for p in ${changed[@]+"${changed[@]}"}; do
+            case "$p" in
+              docs/*|*.md) docs=$((docs+1)) ;;
+              assets/*|assets-source/*|data/*) assets=$((assets+1)) ;;
+              scripts/*|scenes/*|project.godot|export_presets.cfg) runtime=$((runtime+1)) ;;
+              tools/authoring/*) authoring=$((authoring+1)) ;;
+              tools/tests/*) tests=$((tests+1)) ;;
+              .github/*) ci=$((ci+1)) ;;
+              *) other=$((other+1)) ;;
+            esac
+          done
+          {
+            echo "### Changed-path scope (diagnostic)"
+            echo ""
+            echo "| class | files |"
+            echo "| --- | --- |"
+            echo "| runtime (scripts/, scenes/, project.godot) | ${runtime} |"
+            echo "| authoring tools (tools/authoring/) | ${authoring} |"
+            echo "| tests (tools/tests/) | ${tests} |"
+            echo "| assets (assets/, assets-source/, data/) | ${assets} |"
+            echo "| docs / markdown | ${docs} |"
+            echo "| ci (.github/) | ${ci} |"
+            echo "| other | ${other} |"
+            echo ""
+            echo "Informational only. No step is skipped based on this table."
+          } >> "${GITHUB_STEP_SUMMARY}"
+          echo "changed files: ${#changed[@]} (runtime ${runtime}, authoring ${authoring}, tests ${tests}, assets ${assets}, docs ${docs}, ci ${ci}, other ${other})"
 
       - name: Asset layer policy
         run: python tools/check_asset_layers.py
@@ -87,6 +116,123 @@ jobs:
           set -euo pipefail
           chmod +x "${GODOT_BIN}"
           "${GODOT_BIN}" --version
+
+      - name: Asset runtime validation
+        run: python tools/validate_runtime_assets.py
+
+      - name: Import project resources
+        run: |
+          "./${GODOT_BIN}" --headless --path . --import
+
+      - name: Movement qualification gate regressions
+        run: python -X utf8 -m unittest discover -s tools/tests -p 'test_m*.py' -v
+
+      - name: Native keyboard and mouse input regressions
+        shell: bash
+        run: |
+          set -euo pipefail
+          for hz in 60 120; do
+            probe_log="$(mktemp)"
+            "./${GODOT_BIN}" --headless --path . --fixed-fps "$hz" --quit-after 480 \
+              -s tools/authoring/test_native_route_input.gd -- "$hz" >"${probe_log}" 2>&1
+            cat "${probe_log}"
+            if grep -Eq 'SCRIPT ERROR:|^ERROR:' "${probe_log}" || \
+               ! grep -q "NATIVE_ROUTE_INPUT_OK rate=$hz" "${probe_log}"; then
+              exit 1
+            fi
+          done
+
+      - name: Queued input cadence boundaries
+        shell: bash
+        run: |
+          set -euo pipefail
+          for spec in '60 60' '120 120' '30 60' '120 60' '60 120'; do
+            read -r process_hz physics_hz <<< "$spec"
+            probe_log="$(mktemp)"
+            receipt="$(mktemp)"
+            "./${GODOT_BIN}" --headless --path . --fixed-fps "$process_hz" --quit-after 1200 \
+              -s tools/authoring/test_queued_cadence.gd -- "$physics_hz" "$process_hz" "$receipt" >"${probe_log}" 2>&1
+            cat "${probe_log}"
+            if grep -Eq 'SCRIPT ERROR:|^ERROR:' "${probe_log}" || \
+               ! grep -q 'QUEUED_CADENCE_OBSERVATION_OK' "${probe_log}"; then
+              exit 1
+            fi
+          done
+
+      - name: Body corridor counterexamples
+        shell: bash
+        run: |
+          set -euo pipefail
+          probe_log="$(mktemp)"
+          "./${GODOT_BIN}" --headless --path . --fixed-fps 60 --quit-after 120 \
+            -s tools/authoring/test_jump_corridor.gd >"${probe_log}" 2>&1
+          cat "${probe_log}"
+          if grep -Eq 'SCRIPT ERROR:|^ERROR:' "${probe_log}" || \
+             ! grep -q 'JUMP_CORRIDOR_REGRESSIONS_OK' "${probe_log}"; then
+            exit 1
+          fi
+
+      - name: GdUnit4 CLI tests
+        run: >
+          "./${GODOT_BIN}" --headless --path .
+          -s -d res://addons/gdUnit4/bin/GdUnitCmdTool.gd -a test
+          --ignoreHeadlessMode
+
+      - name: Native test suites
+        run: bash ./tools/run_godot_tests.sh "./${GODOT_BIN}"
+
+      - name: Upload test reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: gdunit4-reports
+          path: reports/
+          if-no-files-found: ignore
+          retention-days: 7
+
+  # Asset validation is split into its own job so that a Blender download or
+  # Blender-side failure cannot hide the runtime gate. On 2026-12-11 the first
+  # real run of this workflow failed at "Install Blender" with HTTP 403 from
+  # download.blender.org and skipped 14 downstream steps. The split changes no
+  # assertion: the job still fails the workflow when Blender is required and
+  # cannot be installed or validated.
+  asset-validation:
+    name: asset-validation
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      BLENDER_VERSION: 5.2.1
+      BLENDER_DIR: .tools/blender
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          lfs: true
+          fetch-depth: 0
+
+      - name: Detect Blender validation surface
+        id: surface
+        shell: bash
+        env:
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          set -euo pipefail
+          blender=false
+
+          if [[ "${GITHUB_EVENT_NAME}" != "pull_request" ]]; then
+            blender=true
+          else
+            while IFS= read -r path; do
+              case "$path" in
+                .gitattributes|assets/*|assets-source/*|data/*|tools/blender/*|tools/tests/test_official_cs_mesh_transform.py|tools/check_asset_layers.py|tools/check_asset_metadata.py|tools/check_runtime_asset_contracts.py|tools/validate_runtime_assets.py|.github/workflows/tests.yml)
+                  blender=true
+                  break
+                  ;;
+              esac
+            done < <(git diff --no-renames --name-only "${PR_BASE_SHA}"...HEAD)
+          fi
+
+          echo "blender=${blender}" >> "${GITHUB_OUTPUT}"
+          echo "Blender validation required: ${blender}"
 
       - name: Install Blender runtime dependency
         if: steps.surface.outputs.blender == 'true'
@@ -148,28 +294,3 @@ jobs:
         shell: bash
         run: |
           "./${BLENDER_DIR}/blender" --background --python-exit-code 1 --python tools/tests/test_official_cs_mesh_transform.py
-
-      - name: Asset runtime validation
-        run: python tools/validate_runtime_assets.py
-
-      - name: Import project resources
-        run: |
-          "./${GODOT_BIN}" --headless --path . --import
-
-      - name: GdUnit4 CLI tests
-        run: >
-          "./${GODOT_BIN}" --headless --path .
-          -s -d res://addons/gdUnit4/bin/GdUnitCmdTool.gd -a test
-          --ignoreHeadlessMode
-
-      - name: Native test suites
-        run: bash ./tools/run_godot_tests.sh "./${GODOT_BIN}"
-
-      - name: Upload test reports
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: gdunit4-reports
-          path: reports/
-          if-no-files-found: ignore
-          retention-days: 7
