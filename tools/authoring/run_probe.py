@@ -104,8 +104,13 @@ class PROCESSENTRY32W(ctypes.Structure):
     ]
 
 
-def godot_processes() -> list[dict]:
-    """Every live Godot process, including console-wrapper children."""
+def godot_processes(parent_pid: int | None = None) -> list[dict]:
+    """Live Godot processes, optionally only this wrapper's own process tree.
+
+    Other agents on this machine also run Godot probes; unscoped sampling both
+    inflates the memory numbers and would make the wrapper kill somebody else's
+    work. With `parent_pid`, only that process and its direct children count.
+    """
     TH32CS_SNAPPROCESS = 0x00000002
     snapshot = ctypes.windll.kernel32.CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0)
     if snapshot == -1:
@@ -118,15 +123,18 @@ def godot_processes() -> list[dict]:
             return []
         while True:
             name = str(entry.szExeFile)
-            if name.lower().startswith("godot"):
+            pid = int(entry.th32ProcessID)
+            parent = int(entry.th32ParentProcessID)
+            owned = parent_pid is None or pid == parent_pid or parent == parent_pid
+            if owned and name.lower().startswith("godot"):
                 handle = ctypes.windll.kernel32.OpenProcess(
-                    0x0400 | 0x0010, False, entry.th32ProcessID
+                    0x0400 | 0x0010, False, pid
                 )
                 if handle:
                     memory = process_memory(handle)
                     ctypes.windll.kernel32.CloseHandle(handle)
                     if memory:
-                        found.append({"pid": int(entry.th32ProcessID), **memory})
+                        found.append({"pid": pid, **memory})
             if not ctypes.windll.kernel32.Process32NextW(snapshot, ctypes.byref(entry)):
                 break
     finally:
@@ -175,9 +183,9 @@ def main() -> int:
                 )
                 break
             if sample % 10 == 0:
-                # The console launcher forks the real engine, so read every
-                # Godot process and keep the largest private commit.
-                procs = godot_processes()
+                # The console launcher forks the real engine; only this wrapper's
+                # own tree is sampled, never another agent's probe.
+                procs = godot_processes(process.pid)
                 system = system_commit()
                 if procs:
                     private = max(p["private_mb"] for p in procs)
@@ -194,9 +202,17 @@ def main() -> int:
         code = process.wait(timeout=30) if not killed else -9
         if handle:
             ctypes.windll.kernel32.CloseHandle(handle)
-        # Anything still alive after the run is a leftover the wrapper must report.
+        # quit(0) does not always end the engine process (pending resources), so
+        # kill whatever is left of *this* tree; never touch other Godot runs.
         time.sleep(1.0)
-        leftovers = godot_processes()
+        leftovers = godot_processes(process.pid)
+        for entry in leftovers:
+            subprocess.run(
+                ["taskkill", "/T", "/F", "/PID", str(entry["pid"])],
+                capture_output=True,
+            )
+        time.sleep(0.5)
+        still_alive = godot_processes(process.pid)
 
     after = system_commit()
     report = {
@@ -210,13 +226,14 @@ def main() -> int:
         "system_commit_after_exit_mb": after.get("commit_mb"),
         "commit_limit_mb": after.get("commit_limit_mb"),
         "leftover_godot_processes": leftovers,
+        "still_alive_after_cleanup": still_alive,
         "samples": timeline[:: max(1, len(timeline) // 40)],
     }
     Path(args.json).write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
     print(
         f"PROBE_RUN exit={code} killed={killed} wall={report['wall_s']}s "
         f"peak_private={peak_private}MB peak_commit={report['peak_system_commit_mb']}MB "
-        f"leftovers={len(leftovers)}"
+        f"leftovers={len(leftovers)} alive_after={len(still_alive)}"
     )
     return 0 if code == 0 else 1
 
