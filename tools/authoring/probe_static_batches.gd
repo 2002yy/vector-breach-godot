@@ -22,9 +22,9 @@ extends SceneTree
 ##     "screenshots": true
 ##   }
 ##
-## The manifest files must already have `static_batch_cell_m` set to 0 when this
-## starts; the caller restores them afterwards. The probe reports the observed
-## production value so a silent override cannot go unnoticed.
+## The probe disables the built-in production batch cells in-process, then applies
+## and reverts `SourceStaticBatches._batch` so every cell size sees an unbatched
+## scene. It no longer needs the caller to rewrite asset manifests.
 
 const WINDOW_SIZE := Vector2i(1600, 900)
 const Batcher = preload("res://scripts/level/SourceStaticBatches.gd")
@@ -57,6 +57,9 @@ func _run() -> void:
 
 	var game := root.get_node("GameState")
 	var round_manager := root.get_node("RoundManager")
+	# Load with production batching off so every measured cell starts from the
+	# same unbatched scene.
+	OS.set_environment(Batcher.ENV_DISABLE, "0")
 	var main: Node3D = load("res://scenes/Main.tscn").instantiate()
 	root.add_child(main)
 	current_scene = main
