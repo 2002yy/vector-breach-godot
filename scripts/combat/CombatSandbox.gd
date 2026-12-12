@@ -9,6 +9,7 @@ signal ai_footstep(world_position: Vector3, surface: String, quiet: bool)
 signal radio_report(caller: String, message: String)
 
 const Navigation = preload("res://scripts/ai/BotNavigationModel.gd")
+const TeamBrain = preload("res://scripts/ai/TeamBrain.gd")
 
 @export var dummy_scene: PackedScene
 @export var use_spawn_points: bool = true
@@ -228,24 +229,54 @@ func _assign_bomb_roles(level_data: Dictionary) -> void:
 	var secondary_target := Vector3(float(secondary_objective.get("x", 0.0)), float(secondary_objective.get("y", 1.15)), float(secondary_objective.get("z", 0.0)))
 	var secondary_site := "A" if String(secondary_objective.get("id", "")).to_lower().contains("a") else "B"
 	var t_carrier_enabled := GameState.player_team != "T" and not t_actors.is_empty()
+	# R59-A: one team plan decides the T site and the CT split when the switch is
+	# on; with it off the original fixed assignment below is used unchanged.
+	var attack_site := primary_site
+	var attack_target := primary_target
+	var other_site := secondary_site
+	var other_target := secondary_target
+	if GameState.team_brain_enabled and secondary_site != primary_site and not t_actors.is_empty():
+		var costs := {"A": 0.0, "B": 0.0}
+		costs[primary_site] = TeamBrain.route_seconds(
+			t_actors[0].get_node_or_null("TacticalBotBrain").get("_navigation") if t_actors[0].has_node("TacticalBotBrain") else null,
+			t_actors[0].global_position, primary_target
+		)
+		costs[secondary_site] = TeamBrain.route_seconds(
+			t_actors[0].get_node_or_null("TacticalBotBrain").get("_navigation") if t_actors[0].has_node("TacticalBotBrain") else null,
+			t_actors[0].global_position, secondary_target
+		)
+		var rng := RandomNumberGenerator.new()
+		rng.seed = GameState.match_serial * 7919 + t_actors.size()
+		var chosen := TeamBrain.choose_attack_site_by_cost(costs, rng)
+		if chosen == secondary_site:
+			attack_site = secondary_site
+			attack_target = secondary_target
+			other_site = primary_site
+			other_target = primary_target
+		GameState.team_plan_travel_seconds = {
+			"site": attack_site,
+			"seconds": costs.get(attack_site, 0.0),
+			"other_seconds": costs.get(other_site, 0.0),
+			"version": GameState.team_plan_version + 1,
+		}
+		GameState.team_plan_version += 1
 	for index in range(t_actors.size()):
 		var actor := t_actors[index]
 		actor.set_meta("squad_role_index", index)
 		var role := "plant" if index == 0 else ("support" if index == 1 else "diversion")
-		var objective := primary_objective if index < 2 else secondary_objective
-		var site_target := Vector3(float(objective.get("x", 0.0)), float(objective.get("y", 1.15)), float(objective.get("z", 0.0)))
-		var site_label := "A" if String(objective.get("id", "")).to_lower().contains("a") else "B"
+		var objective := attack_target if index < 2 else other_target
+		var site_label := attack_site if index < 2 else other_site
 		if actor.has_node("TacticalBotBrain"):
 			actor.get_node("TacticalBotBrain").set(
-				"alternate_site_target", secondary_target if index < 2 else primary_target
+				"alternate_site_target", other_target if index < 2 else attack_target
 			)
 			actor.get_node("TacticalBotBrain").set(
-				"alternate_site_label", secondary_site if index < 2 else primary_site
+				"alternate_site_label", other_site if index < 2 else attack_site
 			)
 			actor.get_node("TacticalBotBrain").call(
 				"configure_objective",
 				role,
-				site_target,
+				objective,
 				site_label,
 				t_carrier_enabled and index == 0
 			)
@@ -260,6 +291,12 @@ func _assign_bomb_roles(level_data: Dictionary) -> void:
 		var objective := objectives[objective_index] as Dictionary if not objectives.is_empty() else primary_objective
 		var site_target := Vector3(float(objective.get("x", 0.0)), float(objective.get("y", 1.15)), float(objective.get("z", 0.0)))
 		var site_label := "A" if String(objective.get("id", "")).to_lower().contains("a") else "B"
+		if GameState.team_brain_enabled and secondary_site != primary_site and not ct_actors.is_empty():
+			var focus := TeamBrain.choose_defence_focus(GameState.match_serial)
+			var labels: Array = TeamBrain.split_defenders(ct_actors.size(), focus)
+			var wanted := String(labels[index])
+			site_label = wanted
+			site_target = primary_target if wanted == primary_site else secondary_target
 		if actor.has_node("TacticalBotBrain"):
 			actor.get_node("TacticalBotBrain").call("configure_objective", "defend_site", site_target, site_label)
 		if index == 0 and not _competitive_hard_reset_pending:

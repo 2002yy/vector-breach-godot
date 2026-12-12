@@ -12,7 +12,72 @@ extends RefCounted
 const ROTATE_MARGIN_S := 3.0
 const PRESSURE_WEIGHT := 12.0
 const ROUTE_WEIGHT := 0.1
+const ROUTE_SECONDS_WEIGHT := 1.2
+const JITTER_SCORE := 3.0
 const JITTER_M := 4.0
+
+
+static func route_seconds(navigation, from: Vector3, to: Vector3, move_speed: float = 5.5) -> float:
+	"""Estimated seconds to walk from `from` to `to` along the actor's own graph.
+
+	Straight-line distance is only the fallback: walls and ramps are exactly what
+	made the historical retake fail, so the utility must use path cost.
+	"""
+	if move_speed <= 0.01:
+		return INF
+	if navigation == null or not navigation.has_method("find_path"):
+		return from.distance_to(to) / move_speed
+	var start: int = int(navigation.call("nearest_index", from))
+	var goal: int = int(navigation.call("nearest_index", to))
+	if start < 0 or goal < 0:
+		return from.distance_to(to) / move_speed
+	var path: Array = navigation.call("find_path", start, goal, [] as Array[Dictionary])
+	if path.is_empty():
+		return INF
+	var points: Array = navigation.get("points")
+	var total := 0.0
+	var previous := from
+	for index in path:
+		var point: Vector3 = points[int(index)]
+		total += previous.distance_to(point)
+		previous = point
+	total += previous.distance_to(to)
+	return total / move_speed
+
+
+static func choose_attack_site_by_cost(
+	costs: Dictionary, rng: RandomNumberGenerator, pressure: Dictionary = {}
+) -> String:
+	"""Same utility as `choose_attack_site`, but driven by travel seconds."""
+	var labels: Array = []
+	for label in ["A", "B"]:
+		if costs.has(label):
+			labels.append(label)
+	if labels.is_empty():
+		return ""
+	if labels.size() == 1:
+		return String(labels[0])
+	var best := String(labels[0])
+	var best_score := -INF
+	for label in labels:
+		var seconds := float(costs[label])
+		if not is_finite(seconds):
+			seconds = 600.0
+		var score := (
+			-seconds * ROUTE_SECONDS_WEIGHT
+			- float(pressure.get(label, 0)) * PRESSURE_WEIGHT
+			+ rng.randf_range(0.0, JITTER_SCORE)
+		)
+		if score > best_score:
+			best_score = score
+			best = String(label)
+	return best
+
+
+static func choose_defence_focus(match_serial: int) -> String:
+	"""Defenders cannot see the attackers' plan, so their focus is their own
+	seeded choice, never the T site."""
+	return "A" if posmod(match_serial, 2) == 0 else "B"
 
 
 static func choose_attack_site(
