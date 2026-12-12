@@ -1,8 +1,22 @@
 # Vector Breach 当前状态
 
-更新：2026-11-01。此文件为当前实现、优先级和交付状态的权威入口；旧任务文档及历史截图中的“当前版本/尚未实现”只对应当时提交。
+更新：2026-12-12。此文件为当前实现、优先级和交付状态的权威入口；旧任务文档及历史截图中的“当前版本/尚未实现”只对应当时提交。
 
 空间清理（2026-10-29）：两次清理共删除10个被替代的导出/负测PCK，逻辑合计约13.55GiB；实际空间以清理收据的时间快照为准。原版资产、活动缓存、最新基线与桌面试玩包及所有日志收据保留；历史证据路径中的旧PCK可能需重建。见 [清理与保护核验](REPOSITORY_CLEANUP_2026-10-29.md)。清理后已恢复开发；旧章节中的可用空间为当时快照。
+
+## 当前批：R56 原版机制研究、客观验收与单版本交付（2026-12-12）
+
+基线 `7a45a30dd0fe9ce5221f60f602a445e1c2033113`。当前唯一试玩包 `D:\VectorBreach\releases\VectorBreach-playtest-20261212-candidate\candidate\VectorBreach.exe`；桌面普通/环境入口与 `current-playable.json` 已指向它，`activation_allowed=false`。
+
+R55 导出附包存在身份缺陷：收据 `shipped_import_sha256` 绑定作者冻结 `.import`，不是主 PCK 的 remap stub，三图 derived radar 实际 `source_identity_mismatch`。已按 R49 的 `build_shipped_radar_receipts.gd` 从实际主 PCK 重建附包（`f7c1b039…`），三图 `ready`、26 切片通过；主 PCK/EXE 未变。详见 `R55I_IDENTITY_2026-12-12.md`。
+
+20261031 旧包已按单版本策略回收；逻辑 5.16 GiB，D 实测 +4.53 GB（9.39 → 13.92）；收据/哈希/说明归档在 `releases\_archive\VectorBreach-playtest-20261031-retired-20261212\`。回退按 Git `0a2968a` 重建，不保证二进制逐字节相同。
+
+R56 固定视角性能基线（实际发布 PCK，Godot 4.7.1/Vulkan/RTX 5060 Laptop，1600×900，冻结阶段）：Dust 出生 386 FPS / A 点 98；Mirage 出生 144 / A 点 208；Inferno 出生 70 / A 点 305。帧时间与 draw calls/objects 同向，GPU 利用率约 21–43%，瓶颈方向是 CPU 提交/可见性，不是 GPU 光栅。历史 16 m 合批实验（2026-10-18）Inferno 83.83→119.58、Mirage 进攻 95.29→154.63，是下一批首选优化候选，但需重新验证自定义通道兼容性与显存/图元代价。
+
+已知限制：PresentMon 逐帧采集需管理员；真实 EXE 的 1% low/CPU/GPU 帧时间尚未采集。R55 的 C4 安装/拆除、AI 闪光、雷达楼层、死亡观战、设置/帮助、可选环境入口、连续三图仍待人工验收；未归因的 `-1` 退出仍开放。
+
+完整报告：[R56 研究与性能](R56_RESEARCH_2026-12-12.md)、[R55-I 身份审计](R55I_IDENTITY_2026-12-12.md)。下一片：先做 16 m 合批的当前头复验（含 1% low、显存、三图多视角），再决定是否进入生产；随后移动盲测 A/B 与动态 AI 难度实验。
 
 ## 当前批：R51 交互归属、UI输入及雷达修复
 
