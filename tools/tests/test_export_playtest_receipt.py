@@ -77,6 +77,23 @@ class ExportReceiptTests(unittest.TestCase):
         self.assertIn("--main-pack", result["commands"][-1])
         self.assertIn("build_shipped_radar_receipts.gd", result["commands"][4][5])
 
+    def test_shipped_receipts_read_the_sidecar_that_layout_built(self):
+        # The mounted build must consume the sidecar the layout step wrote. A
+        # missing input makes the script assert before it can rebuild anything.
+        destination = self.root / "new-export"
+        with patch.object(MODULE, "snapshot", return_value=self.before):
+            result = MODULE.export(self.root / "repo", Path("godot"), destination, True)
+        layout = result["commands"][3]
+        layout_args = layout[layout.index("--") + 1 :]
+        self.assertEqual(layout_args[0], "build")
+        sidecar = layout_args[2]
+        mounted = result["commands"][4]
+        build_args = mounted[mounted.index("--") + 1 :]
+        self.assertEqual(build_args[0], "build")
+        self.assertEqual(build_args[1], sidecar)
+        self.assertEqual(build_args[2], str(destination / "radar-shipped.pck"))
+        self.assertTrue(sidecar.endswith("VectorBreach-radar.pck"))
+
     def test_existing_destination_rejected(self):
         with self.assertRaisesRegex(ValueError, "fresh directory"):
             MODULE.export(self.root / "repo", Path("godot"), self.root, True)

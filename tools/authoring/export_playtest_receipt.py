@@ -92,7 +92,7 @@ def export(repo: Path, godot: Path, destination: Path, dry_run: bool = False) ->
     candidate = destination / "candidate"
     raw_radar = destination / "radar-only.pck"
     descriptor = destination / "layout-source.json"
-    interim = destination / "radar-interim.pck"
+    sidecar = candidate / "VectorBreach-radar.pck"
     shipped = destination / "radar-shipped.pck"
     authoring = repo / "tools/authoring"
     commands = [
@@ -153,7 +153,7 @@ def export(repo: Path, godot: Path, destination: Path, dry_run: bool = False) ->
             str(authoring / "build_shipped_radar_receipts.gd"),
             "--",
             "build",
-            str(interim),
+            str(sidecar),
             str(shipped),
         ],
         # Mount main pack + corrected sidecar and require every map to reach
