@@ -126,6 +126,9 @@ Current 1.3695 / 1.3483、Legacy 1.1998 / 1.1714、Modern 1.5115 / 1.4796，与�
 
 ### 3.2 已设计、本批未执行（需要真实地图/目标物）
 
+下表四项**行为本身已有单元级断言覆盖**（见 §3.3），缺的是“能给出连续数值、可做改前/
+改后比较”的实验形式；本批没有把它们跑成指标。
+
 | 实验 | 设置 | 指标 | 区分力对照 |
 | --- | --- | --- | --- |
 | 攻防（attack/hold） | 三图真实出生点，T 进攻 A/B 点，固定 AI 配置 | 下包率、首次交火时间、回合时长 | 同一参数跑两次应与自身一致；把反应时间改 4× 应改变下包率 |
@@ -136,6 +139,22 @@ Current 1.3695 / 1.3483、Legacy 1.1998 / 1.1714、Modern 1.5115 / 1.4796，与�
 
 未执行的原因：这四项都要真实地图导航、目标物或 5v5 编排，成本远高于本批的本地
 平地实验；先把“指标会动”这件事钉死，再决定是否值得投入。**在它们跑通之前不动 AI 参数。**
+
+### 3.3 这些行为已有的断言级覆盖（2026-12-12 编辑器宿主实跑）
+
+`TacticalBombTestRunner` 29 项、`MatchLifecycleTestRunner` 12 项、`MainStateFlowTestRunner`
+52 项全部 PASS，其中直接相关的：
+
+| 能力 | 通过的断言 |
+| --- | --- |
+| 攻防 | `bot_carries_plants_c4_at_objective`、`combat_sandbox_splits_t_roles_between_sites` |
+| 队友支援 | `teammate_report_shared_to_same_team`、`refrag_report_goes_to_nearest_teammate` |
+| 回防拆包 | `ct_bot_defuses_planted_bomb`、`reported_support_rotation_and_impossible_defuse` |
+| C4 掉落回收 | `c4_drop_pickup_transfers_carrier`、`distant_c4_drop_assigns_one_recoverer`、`dead_c4_recoverer_is_reassigned`、`unreachable_c4_recoverer_yields_to_connected_survivor` |
+| 闪光 | `flash_shared_rules_and_ai_recovery`、`bot_uses_flash_in_combat` |
+
+断言覆盖回答的是“行为存在且不退化”，不回答“这个 AI 比那个强”。这正是 §3.1 与
+§3.2 的分工，两者不能互相替代。
 
 ## 4. 建议（本批产出的判断）
 
@@ -154,7 +173,8 @@ Current 1.3695 / 1.3483、Legacy 1.1998 / 1.1714、Modern 1.5115 / 1.4796，与�
   当前字节重跑。
 - 碰撞/台阶处理代码与方案无关（同一 `Player`、同一 `move_and_slide`、同一
   `_try_step_up`），差异只来自速度、重力与起跳冲量；本批未在真实地图上复测。
-- AI 的四项目标实验（攻防/支援/回防/掉落）只有设计，没有运行证据。
+- AI 的四项目标实验（攻防/支援/回防/掉落）只有设计，没有“连续指标”形式的运行证据；
+  它们的行为存在性由 `TacticalBombTestRunner` 等断言覆盖（§3.3），两者不能互相替代。
 - 平地夹具不是三图，也不是原版客户端；所有数字都是“本实现内部可比”，不是“与原版等价”。
 
 ## 6. 空间账
