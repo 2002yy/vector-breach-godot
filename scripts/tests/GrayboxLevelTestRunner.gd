@@ -73,6 +73,10 @@ func _run_all_tests() -> void:
 		_test_source_helper_faces_preserve_real_surfaces_and_children
 	)
 	await _run_test("static_batches_preserve_attributes_and_exclude_special_surfaces", _test_static_batches_preserve_attributes_and_exclude_special_surfaces)
+	await _run_test(
+		"static_batches_merge_while_level_is_hidden_and_accept_32m",
+		_test_static_batches_merge_while_level_is_hidden_and_accept_32m
+	)
 	await _run_test("released_collision_mesh_keeps_physics_and_visuals", _test_released_collision_mesh_keeps_physics_and_visuals)
 	await _run_test(
 		"collision_cache_preserves_shapes_and_rejects_stale_inputs", _test_collision_cache
@@ -298,6 +302,65 @@ func _test_static_batches_preserve_attributes_and_exclude_special_surfaces() -> 
 		node.mesh = null
 	batch.mesh = null
 	holder.free()
+
+func _test_static_batches_merge_while_level_is_hidden_and_accept_32m() -> void:
+	var Batcher = preload("res://scripts/level/SourceStaticBatches.gd")
+	var shell := Node3D.new()
+	# `Main.gd` keeps the level invisible while it loads; every mesh then reports
+	# `is_visible_in_tree() == false` even though it is meant to be merged.
+	shell.visible = false
+	add_child(shell)
+	var holder := Node3D.new()
+	holder.position = Vector3(5, 0, 10)
+	shell.add_child(holder)
+	var material := StandardMaterial3D.new()
+	var tool := SurfaceTool.new()
+	tool.begin(Mesh.PRIMITIVE_TRIANGLES)
+	tool.set_material(material)
+	for vertex in [Vector3.ZERO, Vector3.RIGHT, Vector3.UP]:
+		tool.set_normal(Vector3.FORWARD)
+		tool.set_uv(Vector2(vertex.x, vertex.y))
+		tool.add_vertex(vertex)
+	var original := tool.commit()
+	var nodes: Array[MeshInstance3D] = []
+	for x in [1, 2]:
+		var node := MeshInstance3D.new()
+		node.mesh = original
+		node.position = Vector3(x, 0, 1)
+		holder.add_child(node)
+		nodes.append(node)
+	# A group hidden by gameplay code (not by the loading phase) must stay out
+	# of the batch even though the level root itself is invisible during load.
+	var hidden_group := Node3D.new()
+	hidden_group.visible = false
+	holder.add_child(hidden_group)
+	for x in [3, 4]:
+		var node := MeshInstance3D.new()
+		node.mesh = original
+		node.position = Vector3(x, 0, 1)
+		hidden_group.add_child(node)
+		nodes.append(node)
+	var manifest_path := "user://test-static-batch-32.json"
+	var manifest := FileAccess.open(manifest_path, FileAccess.WRITE)
+	manifest.store_string(JSON.stringify({"schema": 1, "exporter": "Source2Viewer-CLI 20.1", "static_batch_cell_m": 32}))
+	manifest.close()
+	var result: Dictionary = Batcher.apply(holder, manifest_path)
+	_assert_equal(result.groups, 1, "32 m is an accepted batch cell")
+	_assert_equal(result.source_instances, 2, "hidden level still merges opaque surfaces")
+	_assert_true(not nodes[0].visible and not nodes[1].visible, "hidden-level sources are merged, not skipped")
+	_assert_true(nodes[2].visible and nodes[3].visible, "hidden sub-group is not merged")
+	_assert_equal(int(result.skipped.get("hidden", 0)), 2, "hidden sub-group is reported")
+	var batch := holder.get_node_or_null("StaticBatch0") as MeshInstance3D
+	_assert_true(
+		batch != null and batch.mesh.surface_get_arrays(0)[Mesh.ARRAY_VERTEX].size() == 6,
+		"merged geometry retained"
+	)
+	DirAccess.remove_absolute(ProjectSettings.globalize_path(manifest_path))
+	for node in nodes:
+		node.mesh = null
+	if batch != null:
+		batch.mesh = null
+	shell.free()
 
 func _test_render_profile_restores_viewport_and_sun() -> void:
 	var holder := Node3D.new()
