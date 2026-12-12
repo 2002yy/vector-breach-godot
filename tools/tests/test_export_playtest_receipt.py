@@ -32,7 +32,9 @@ class ExportReceiptTests(unittest.TestCase):
         for name in MODULE.ARTIFACTS:
             (self.root / name).write_bytes(name.encode())
         self.before = {"runtime_source_head": "a" * 40}
-        self.steps = [{"exit_code": 0}] * 4
+        self.steps = [{"exit_code": 0} for _ in range(6)]
+        self.steps[4]["marker"] = "SHIPPED_RADAR_RECEIPTS_OK"
+        self.steps[5]["marker"] = "SHIPPED_RADAR_READY slices=26"
 
     def test_three_artifacts_bound(self):
         result = MODULE.collect(self.root, self.before, self.before, self.steps)
@@ -45,7 +47,17 @@ class ExportReceiptTests(unittest.TestCase):
 
     def test_incomplete_steps_rejected(self):
         with self.assertRaisesRegex(ValueError, "Incomplete"):
-            MODULE.collect(self.root, self.before, self.before, self.steps[:3])
+            MODULE.collect(self.root, self.before, self.before, self.steps[:5])
+
+    def test_missing_shipped_receipt_step_rejected(self):
+        self.steps[4] = {"exit_code": 0}
+        with self.assertRaisesRegex(ValueError, "not rebuilt from the shipped pack"):
+            MODULE.collect(self.root, self.before, self.before, self.steps)
+
+    def test_missing_mounted_radar_check_rejected(self):
+        self.steps[5] = {"exit_code": 0, "marker": "SHIPPED_RADAR_READY slices=25"}
+        with self.assertRaisesRegex(ValueError, "not mounted and verified"):
+            MODULE.collect(self.root, self.before, self.before, self.steps)
 
     def test_missing_or_empty_artifact_rejected(self):
         (self.root / "VectorBreach.pck").unlink()
@@ -61,8 +73,9 @@ class ExportReceiptTests(unittest.TestCase):
             result = MODULE.export(self.root / "repo", Path("godot"), destination, True)
         self.assertFalse(destination.exists())
         self.assertFalse(result["executed"])
-        self.assertEqual(len(result["commands"]), 4)
+        self.assertEqual(len(result["commands"]), 6)
         self.assertIn("--main-pack", result["commands"][-1])
+        self.assertIn("build_shipped_radar_receipts.gd", result["commands"][4][5])
 
     def test_existing_destination_rejected(self):
         with self.assertRaisesRegex(ValueError, "fresh directory"):

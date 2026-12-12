@@ -10,7 +10,16 @@ import json
 import subprocess
 from pathlib import Path
 
+from pck_read import PackArchive
 from plan_playtest_delivery import payload
+
+RADAR_LEVELS = (
+    "dustline-depths-original-local",
+    "mirage-classic-local",
+    "inferno-classic-local",
+)
+RADAR_SLICES = {"dustline-depths-original-local": 8, "mirage-classic-local": 9, "inferno-classic-local": 9}
+RADAR_SLICE_TOTAL = 26
 
 
 def source_manifest(repo: Path) -> dict:
@@ -78,6 +87,71 @@ def manifest_hash(files: dict) -> str:
     ).hexdigest()
 
 
+def verify_radar_identity(main, side) -> dict:
+    """Bind radar receipts to the bytes actually inside the shipped packs.
+
+    The author-side `.import` and the exported `.import` are different files:
+    export writes a ~178-byte remap stub, while the checked-in file is the full
+    author import. A receipt built from the author file therefore claims an
+    identity that does not exist in the main pack, which is exactly the R55
+    regression this gate must keep red.
+    """
+    summary = {}
+    total = 0
+    for level in RADAR_LEVELS:
+        base = f"assets/local_reference/radar/{level}/v4/"
+        if main.has(base + "export_identity.json"):
+            raise ValueError(f"Main pack must not own radar identity: {level}")
+        for name in ("export_identity.json", "atlas.json"):
+            if not side.has(base + name):
+                raise ValueError(f"Missing radar sidecar member: {base}{name}")
+        identity = json.loads(side.read(base + "export_identity.json", limit=1 << 16))
+        atlas = json.loads(side.read(base + "atlas.json", limit=1 << 20))
+        # The level is bound by the directory it was read from; the shipped
+        # receipt schema carries no level field of its own.
+        if identity.get("schema") != 1:
+            raise ValueError(f"Radar identity header: {level}")
+        if identity.get("atlas_sha256") != side.sha256(base + "atlas.json"):
+            raise ValueError(f"Radar atlas hash mismatch: {level}")
+        source = str(identity.get("source", ""))
+        if not source.startswith("res://"):
+            raise ValueError(f"Radar source is not a resource path: {level}")
+        source = source[len("res://"):]
+        if not main.has(source + ".import"):
+            raise ValueError(f"Radar source import is not shipped: {level}")
+        shipped = main.sha256(source + ".import")
+        if shipped != identity.get("shipped_import_sha256"):
+            raise ValueError(f"Radar receipt is not the exported .import: {level}")
+        compiled = str(identity.get("compiled", ""))
+        if not compiled.startswith("res://") or not main.has(compiled[len("res://"):]):
+            raise ValueError(f"Radar compiled resource is not shipped: {level}")
+        if main.sha256(compiled[len("res://"):]) != identity.get("compiled_sha256"):
+            raise ValueError(f"Radar compiled hash mismatch: {level}")
+        level_path = f"data/levels/{level}.json"
+        if not main.has(level_path):
+            raise ValueError(f"Level data is not shipped: {level}")
+        if main.sha256(level_path) != identity.get("level_sha256"):
+            raise ValueError(f"Radar level hash mismatch: {level}")
+        if identity.get("source_import_sha256") != atlas.get("source_import_sha256"):
+            raise ValueError(f"Radar frozen source identity drift: {level}")
+        layers = atlas.get("layers")
+        if not isinstance(layers, list) or len(layers) != RADAR_SLICES[level]:
+            raise ValueError(f"Radar slice count: {level}")
+        for layer in layers:
+            name = base + str(layer.get("texture", ""))
+            if not layer.get("texture") or not side.has(name):
+                raise ValueError(f"Radar slice texture missing: {name}")
+        total += len(layers)
+        summary[level] = {
+            "slices": len(layers),
+            "shipped_import_sha256": shipped,
+            "compiled_sha256": identity["compiled_sha256"],
+        }
+    if total != RADAR_SLICE_TOTAL:
+        raise ValueError(f"Radar slices total {total} != {RADAR_SLICE_TOTAL}")
+    return summary
+
+
 def verify(
     root: Path, repo: Path, plan: dict, export: dict, expected_head: str
 ) -> dict:
@@ -123,6 +197,10 @@ def verify(
         raise ValueError("Plan must not inherit old build-info")
     if info.get("files") != expected:
         raise ValueError("Candidate file manifest differs from frozen plan")
+    radar = verify_radar_identity(
+        PackArchive(root / "VectorBreach.pck"),
+        PackArchive(root / "VectorBreach-radar.pck"),
+    )
     for name, row in expected.items():
         payload(root, name, row)
     actual = set()
@@ -149,6 +227,8 @@ def verify(
         "runtime_source_head": head,
         "runtime_source_sha256": fingerprint,
         "file_count": len(expected),
+        "radar_slices": sum(row["slices"] for row in radar.values()),
+        "radar_levels": radar,
         "activation_allowed": False,
         "limits": "Does not attest export provenance, PCK semantics, CI or actual EXE playability",
     }
