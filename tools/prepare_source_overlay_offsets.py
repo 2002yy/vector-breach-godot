@@ -20,7 +20,7 @@ def is_overlay(vmat):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--visual", type=Path, required=True)
-    parser.add_argument("--static-batch-cell", type=int, choices=[0, 8, 16], default=0)
+    parser.add_argument("--static-batch-cell", type=int, choices=[0, 8, 16, 32], default=0)
     args = parser.parse_args()
     repo = Path(__file__).resolve().parents[1]
     visual = args.visual.resolve()
