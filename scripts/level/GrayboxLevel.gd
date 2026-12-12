@@ -272,9 +272,10 @@ func _finish_visual_scene(
 		if bool(level_data.get("runtime_collision_from_visual", false)):
 			_build_runtime_collision(visual_instance, emit_errors)
 		phase = _finish_visual_phase("visual_collision_shapes", phase)
-		var batch_manifest := String(level_data.get("visual_scene", "")).get_base_dir().path_join("source-overlay-offset.json")
 		if visual_instance is Node3D:
-			preload("res://scripts/level/SourceStaticBatches.gd").apply(visual_instance, batch_manifest)
+			preload("res://scripts/level/SourceStaticBatches.gd").apply(
+				visual_instance, String(level_data.get("id", ""))
+			)
 		phase = _finish_visual_phase("static_batches", phase)
 
 	var overlay_instance := _instantiate_visual_resource(

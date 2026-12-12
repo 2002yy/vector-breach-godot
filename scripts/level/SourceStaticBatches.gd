@@ -1,16 +1,29 @@
 extends RefCounted
 
+# Measured production batch cells (R57, 2026-12-12): 3 interleaved reps per
+# viewpoint, 10 viewpoints per map, cells 0/16/32 on the source project. Dustline
+# keeps 16 m because 32 m changes 0.13-0.27% of pixels around coplanar shutters and
+# palm shadows, while 16 m stays within 0.03%. A map absent here stays unbatched.
+const LEVEL_CELLS := {
+	"inferno-classic-local": 32.0,
+	"mirage-classic-local": 32.0,
+	"dustline-depths-original-local": 16.0,
+}
+# Experiments need the scene exactly as it loads before batching; the R57 probe
+# sets this to 0 in the child process instead of rewriting asset manifests.
+const ENV_DISABLE := "VB_STATIC_BATCHES"
+
+
 # Optional Source2Viewer visuals only. Keep original resources and independent
 # physics; group nearby compatible opaque surfaces to reduce CPU draw submission.
-static func apply(root: Node3D, manifest_path: String) -> Dictionary:
+static func apply(root: Node3D, level_id: String, override_cell: Variant = null) -> Dictionary:
 	if root.has_meta("source_static_batches"):
 		return root.get_meta("source_static_batches")
-	if not FileAccess.file_exists(manifest_path):
-		return {}
-	var data: Variant = JSON.parse_string(FileAccess.get_file_as_string(manifest_path))
-	if not data is Dictionary or data.get("schema") != 1 or data.get("exporter") != "Source2Viewer-CLI 20.1":
-		return {}
-	var raw_cell: Variant = data.get("static_batch_cell_m", 0.0)
+	var raw_cell: Variant = override_cell
+	if not (raw_cell is int or raw_cell is float):
+		raw_cell = LEVEL_CELLS.get(level_id, 0.0)
+		if OS.get_environment(ENV_DISABLE) == "0":
+			raw_cell = 0.0
 	if not (raw_cell is int or raw_cell is float):
 		return {}
 	var cell := float(raw_cell)
