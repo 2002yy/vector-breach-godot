@@ -42,16 +42,22 @@ func _ready() -> void:
 
 
 func _run_all() -> void:
+	# Each scenario runs twice with the same explicit RNG seed. The brain
+	# otherwise seeds itself from the actor instance id, which changes per run and
+	# would turn dodge/crouch/pick randomness into unexplained variance.
 	for reaction in [0.05, 0.34, 1.20]:
-		await _scenario("duel_stationary", reaction, false, 0.0)
+		for repeat in 2:
+			await _scenario("duel_stationary", reaction, false, 0.0, repeat)
 	for reaction in [0.05, 0.34, 1.20]:
-		await _scenario("duel_moving", reaction, false, 3.0)
+		for repeat in 2:
+			await _scenario("duel_moving", reaction, false, 3.0, repeat)
 	for flash in [false, true]:
-		await _scenario("post_flash", 0.34, flash, 0.0)
+		for repeat in 2:
+			await _scenario("post_flash", 0.34, flash, 0.0, repeat)
 	_save()
 
 
-func _scenario(kind: String, reaction: float, flash: bool, speed: float) -> void:
+func _scenario(kind: String, reaction: float, flash: bool, speed: float, repeat: int) -> void:
 	var fixture := await _make_fixture()
 	var player: CharacterBody3D = fixture.player
 	var actor: CharacterBody3D = fixture.actor
@@ -66,6 +72,9 @@ func _scenario(kind: String, reaction: float, flash: bool, speed: float) -> void
 			"aiDamage": 1,
 		}
 	)
+	var rng: RandomNumberGenerator = actor.get_node("TacticalBotBrain").get("_rng")
+	var seed_value := 1701 + int(round(reaction * 100.0)) + (1000 if flash else 0) + int(speed)
+	rng.seed = seed_value
 	RoundManager.set_live()
 	var first_shot := -1
 	var last_shot := -1
@@ -109,6 +118,8 @@ func _scenario(kind: String, reaction: float, flash: bool, speed: float) -> void
 			"reaction_s": reaction,
 			"flash": flash,
 			"target_speed_mps": speed,
+			"repeat": repeat,
+			"rng_seed": seed_value,
 			"first_shot_frame": first_shot,
 			"first_shot_latency_s": (first_shot - 0) / float(FRAMES) if first_shot >= 0 else -1.0,
 			"shots_total": shots,
