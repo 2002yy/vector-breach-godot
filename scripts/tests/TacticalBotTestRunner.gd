@@ -46,6 +46,7 @@ func _ready() -> void:
 	await _run_test("local_character_rig_and_fallback", _test_character_rig)
 	await _run_test("visual_actor_keeps_collision_and_hit_model_independent", _test_visual_actor_keeps_collision_and_hit_model_independent)
 	await _run_test("bot_motion_pace_and_bounded_combat_shuffle", _test_motion_pace)
+	await _run_test("team_brain_site_choice_and_defender_split", _test_team_brain)
 	if _failures.is_empty():
 		print("[TacticalBotTests] PASS (%d tests)" % _passes)
 		get_tree().quit(0)
@@ -99,6 +100,30 @@ func _run_test(test_name: String, callable: Callable) -> void:
 	if _failures.size() == before:
 		_passes += 1
 		print("[TacticalBotTests] PASS %s" % test_name)
+
+func _test_team_brain() -> void:
+	var TeamBrain = preload("res://scripts/ai/TeamBrain.gd")
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 11
+	var sites := {"A": Vector3(0, 0, 10), "B": Vector3(0, 0, 90)}
+	var close := TeamBrain.choose_attack_site(Vector3.ZERO, sites, rng)
+	_assert_equal(close, "A", "with no enemy information the shorter approach wins")
+	rng.seed = 11
+	var pressured := TeamBrain.choose_attack_site(
+		Vector3.ZERO, sites, rng, {"A": 4, "B": 0}
+	)
+	_assert_equal(pressured, "B", "a heavily known site is avoided")
+	rng.seed = 11
+	var one_site := TeamBrain.choose_attack_site(Vector3.ZERO, {"A": Vector3.ZERO}, rng)
+	_assert_equal(one_site, "A", "single-site maps stay on that site")
+	_assert_equal(TeamBrain.support_site("A"), "B", "the support pair widens to the other site")
+	_assert_equal(TeamBrain.split_defenders(5, "A"), ["A", "B", "A", "B", "A"], "5 defenders keep both sites manned")
+	_assert_equal(TeamBrain.split_defenders(4, "B"), ["B", "A", "B", "A"], "the focus site gets no more than one extra body")
+	_assert_true(TeamBrain.split_defenders(0, "A").is_empty(), "no defenders means no assignments")
+	_assert_true(TeamBrain.should_rotate("B", "A", 40.0, 8.0, false), "rotate when travel plus a full defuse fits")
+	_assert_true(not TeamBrain.should_rotate("B", "A", 12.0, 8.0, false), "do not rotate when the defuse would not fit")
+	_assert_true(not TeamBrain.should_rotate("B", "B", 40.0, 2.0, true), "no rotation to the site already held")
+	_assert_true(TeamBrain.should_rotate("B", "A", 30.0, 8.0, true), "a kit shortens the requirement")
 
 func _test_shared_movement() -> void:
 	var result: Dictionary = await preload("res://scripts/tests/AISharedMovementTests.gd").run(self)

@@ -7,6 +7,9 @@ const WeaponCatalog = preload("res://scripts/combat/WeaponCatalog.gd")
 
 var current_level_id: String = "depot"
 var current_level_name: String = "\u4ed3\u5e93\u7ad9"
+## R59-A switch: keep the original fixed assignment when false so old and new
+## AI can be compared in the same build.
+var team_brain_enabled: bool = false
 var player_spawn: Vector3 = Vector3.ZERO
 var player_spawn_yaw_radians: float = 0.0
 
