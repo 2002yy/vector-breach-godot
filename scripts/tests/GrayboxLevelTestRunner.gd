@@ -1,4 +1,4 @@
-extends Node
+﻿extends Node
 
 const SourceMaterialFixtures = preload("res://scripts/tests/SourceMaterialFixtures.gd")
 const GRAYBOX_LEVEL_SCENE = preload("res://scenes/level/GrayboxLevel.tscn")
@@ -76,6 +76,10 @@ func _run_all_tests() -> void:
 	await _run_test(
 		"static_batches_merge_while_level_is_hidden_and_accept_32m",
 		_test_static_batches_merge_while_level_is_hidden_and_accept_32m
+	)
+	await _run_test(
+		"static_batches_use_builtin_cell_table_and_env_switch",
+		_test_static_batches_use_builtin_cell_table_and_env_switch
 	)
 	await _run_test("released_collision_mesh_keeps_physics_and_visuals", _test_released_collision_mesh_keeps_physics_and_visuals)
 	await _run_test(
@@ -271,16 +275,9 @@ func _test_static_batches_preserve_attributes_and_exclude_special_surfaces() -> 
 	shape.shape = BoxShape3D.new()
 	body.add_child(shape)
 	holder.add_child(body)
-	_assert_true(Batcher.apply(holder, "user://absent-static-batch.json").is_empty(), "batching requires explicit private opt-in")
-	var manifest_path := "user://test-static-batch.json"
-	var manifest := FileAccess.open(manifest_path, FileAccess.WRITE)
-	manifest.store_string(JSON.stringify({"schema": 1, "exporter": "Source2Viewer-CLI 20.1", "static_batch_cell_m": []}))
-	manifest.close()
-	_assert_true(Batcher.apply(holder, manifest_path).is_empty(), "malformed optional batching settings leave fallback intact")
-	manifest = FileAccess.open(manifest_path, FileAccess.WRITE)
-	manifest.store_string(JSON.stringify({"schema": 1, "exporter": "Source2Viewer-CLI 20.1", "static_batch_cell_m": 16}))
-	manifest.close()
-	var result: Dictionary = Batcher.apply(holder, manifest_path)
+	_assert_true(Batcher.apply(holder, "not-a-configured-map").is_empty(), "unconfigured levels stay unbatched")
+	_assert_true(Batcher.apply(holder, "not-a-configured-map", []).is_empty(), "malformed cell override leaves fallback intact")
+	var result: Dictionary = Batcher.apply(holder, "", 16)
 	_assert_equal(result.source_instances, 2, "only nearby compatible opaque surfaces combined")
 	_assert_equal(result.groups, 1, "one material and spatial batch")
 	var batch := holder.get_node("StaticBatch0") as MeshInstance3D
@@ -296,8 +293,7 @@ func _test_static_batches_preserve_attributes_and_exclude_special_surfaces() -> 
 	_assert_true(not nodes[0].visible and not nodes[1].visible, "source instances hidden after successful merge")
 	_assert_true(nodes[2].visible and nodes[3].visible and nodes[4].visible and nodes[5].visible and nodes[6].visible and nodes[7].visible and nodes[8].visible and nodes[9].visible, "distant mirrored transparent variant decal nonuniform parent and byte-channel objects preserved")
 	_assert_true(shape.get_parent() == body and shape.shape is BoxShape3D, "independent physics untouched")
-	_assert_equal(Batcher.apply(holder, manifest_path).groups, 1, "repeat apply does not rebatch its output")
-	DirAccess.remove_absolute(ProjectSettings.globalize_path(manifest_path))
+	_assert_equal(Batcher.apply(holder, "", 16).groups, 1, "repeat apply does not rebatch its output")
 	for node in nodes:
 		node.mesh = null
 	batch.mesh = null
@@ -340,11 +336,7 @@ func _test_static_batches_merge_while_level_is_hidden_and_accept_32m() -> void:
 		node.position = Vector3(x, 0, 1)
 		hidden_group.add_child(node)
 		nodes.append(node)
-	var manifest_path := "user://test-static-batch-32.json"
-	var manifest := FileAccess.open(manifest_path, FileAccess.WRITE)
-	manifest.store_string(JSON.stringify({"schema": 1, "exporter": "Source2Viewer-CLI 20.1", "static_batch_cell_m": 32}))
-	manifest.close()
-	var result: Dictionary = Batcher.apply(holder, manifest_path)
+	var result: Dictionary = Batcher.apply(holder, "", 32)
 	_assert_equal(result.groups, 1, "32 m is an accepted batch cell")
 	_assert_equal(result.source_instances, 2, "hidden level still merges opaque surfaces")
 	_assert_true(not nodes[0].visible and not nodes[1].visible, "hidden-level sources are merged, not skipped")
@@ -355,12 +347,56 @@ func _test_static_batches_merge_while_level_is_hidden_and_accept_32m() -> void:
 		batch != null and batch.mesh.surface_get_arrays(0)[Mesh.ARRAY_VERTEX].size() == 6,
 		"merged geometry retained"
 	)
-	DirAccess.remove_absolute(ProjectSettings.globalize_path(manifest_path))
 	for node in nodes:
 		node.mesh = null
 	if batch != null:
 		batch.mesh = null
 	shell.free()
+
+func _test_static_batches_use_builtin_cell_table_and_env_switch() -> void:
+	# Dustline's visual is a baked .glb with no Source2Viewer overlay manifest, so
+	# the measured cell comes from the built-in per-level table instead. The env
+	# switch must still give an experiment a pristine, unbatched scene.
+	var Batcher = preload("res://scripts/level/SourceStaticBatches.gd")
+	var make_holder := func() -> Dictionary:
+		var holder := Node3D.new()
+		add_child(holder)
+		var material := StandardMaterial3D.new()
+		var tool := SurfaceTool.new()
+		tool.begin(Mesh.PRIMITIVE_TRIANGLES)
+		tool.set_material(material)
+		for vertex in [Vector3.ZERO, Vector3.RIGHT, Vector3.UP]:
+			tool.set_normal(Vector3.FORWARD)
+			tool.set_uv(Vector2(vertex.x, vertex.y))
+			tool.add_vertex(vertex)
+		var original := tool.commit()
+		var nodes: Array[MeshInstance3D] = []
+		for x in [1, 2]:
+			var node := MeshInstance3D.new()
+			node.mesh = original
+			node.position = Vector3(x, 0, 1)
+			holder.add_child(node)
+			nodes.append(node)
+		return {"holder": holder, "nodes": nodes}
+	var built: Dictionary = make_holder.call()
+	var result: Dictionary = Batcher.apply(built.holder, "dustline-depths-original-local")
+	_assert_equal(result.groups, 1, "built-in table batches a map without an overlay manifest")
+	_assert_equal(result.cell_size, 16.0, "Dustline keeps the conservative 16 m cell")
+	for node in built.nodes:
+		node.mesh = null
+	built.holder.free()
+	OS.set_environment(Batcher.ENV_DISABLE, "0")
+	var pristine: Dictionary = make_holder.call()
+	_assert_true(Batcher.apply(pristine.holder, "inferno-classic-local").is_empty(), "env switch keeps the scene unbatched")
+	OS.set_environment(Batcher.ENV_DISABLE, "")
+	for node in pristine.nodes:
+		node.mesh = null
+	pristine.holder.free()
+	var configured: Dictionary = make_holder.call()
+	_assert_equal(Batcher.apply(configured.holder, "inferno-classic-local").cell_size, 32.0, "Inferno uses the measured 32 m cell")
+	for node in configured.nodes:
+		node.mesh = null
+	configured.holder.free()
 
 func _test_render_profile_restores_viewport_and_sun() -> void:
 	var holder := Node3D.new()
