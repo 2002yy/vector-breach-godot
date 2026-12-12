@@ -58,8 +58,12 @@ def snapshot(repo: Path) -> dict:
 def collect(candidate: Path, before: dict, after: dict, steps: list) -> dict:
     if before != after:
         raise ValueError("Source changed during export")
-    if len(steps) != 4 or any(row["exit_code"] != 0 for row in steps):
+    if len(steps) != 6 or any(row["exit_code"] != 0 for row in steps):
         raise ValueError("Incomplete export commands")
+    if steps[4].get("marker") != "SHIPPED_RADAR_RECEIPTS_OK":
+        raise ValueError("Radar receipts were not rebuilt from the shipped pack")
+    if steps[5].get("marker") != "SHIPPED_RADAR_READY slices=26":
+        raise ValueError("Radar sidecar was not mounted and verified")
     artifacts = {}
     for name in ARTIFACTS:
         path = candidate / name
@@ -88,6 +92,8 @@ def export(repo: Path, godot: Path, destination: Path, dry_run: bool = False) ->
     candidate = destination / "candidate"
     raw_radar = destination / "radar-only.pck"
     descriptor = destination / "layout-source.json"
+    interim = destination / "radar-interim.pck"
+    shipped = destination / "radar-shipped.pck"
     authoring = repo / "tools/authoring"
     commands = [
         [
@@ -135,6 +141,36 @@ def export(repo: Path, godot: Path, destination: Path, dry_run: bool = False) ->
             str(candidate / "VectorBreach-radar.pck"),
             str(raw_radar),
         ],
+        # Mandatory correction: receipts must be rebuilt from the .import bytes
+        # that the export actually wrote into the main pack. Building them from
+        # the author-side .import produced receipts that no shipped file matches.
+        [
+            str(godot),
+            "--headless",
+            "--main-pack",
+            str(candidate / "VectorBreach.pck"),
+            "--script",
+            str(authoring / "build_shipped_radar_receipts.gd"),
+            "--",
+            "build",
+            str(interim),
+            str(shipped),
+        ],
+        # Mount main pack + corrected sidecar and require every map to reach
+        # `ready` with all 26 slices before the sidecar may be shipped. The
+        # second path only hosts the inspection dump, never the package.
+        [
+            str(godot),
+            "--headless",
+            "--main-pack",
+            str(candidate / "VectorBreach.pck"),
+            "--script",
+            str(authoring / "build_shipped_radar_receipts.gd"),
+            "--",
+            "check",
+            str(candidate / "VectorBreach-radar.pck"),
+            str(destination / "shipped-check"),
+        ],
     ]
     if dry_run:
         return dict(before, commands=commands, executed=False, activation_allowed=False)
@@ -144,14 +180,29 @@ def export(repo: Path, godot: Path, destination: Path, dry_run: bool = False) ->
     (destination / "export-start.json").write_text(
         json.dumps(dict(before, commands=commands), indent=2) + "\n", encoding="utf8"
     )
+    markers = {
+        4: "SHIPPED_RADAR_RECEIPTS_OK",
+        5: "SHIPPED_RADAR_READY slices=26",
+    }
     steps = []
     for index, args in enumerate(commands):
         log = destination / f"step-{index}.log"
-        code = run_step(args, host if index == 3 else repo, log)
+        code = run_step(args, host if "--main-pack" in args else repo, log)
         text = log.read_text(encoding="utf8", errors="replace")
-        steps.append(dict(args=args, exit_code=code, log=log.name))
+        step = dict(args=args, exit_code=code, log=log.name)
+        if index in markers:
+            if markers[index] not in text:
+                raise RuntimeError(
+                    f"Export step {index} did not print {markers[index]}; preserved {log}"
+                )
+            step["marker"] = markers[index]
+        steps.append(step)
         if code or "SCRIPT ERROR:" in text or "\nERROR:" in text:
             raise RuntimeError(f"Export step failed; preserved {log}")
+        if index == 4:
+            # Replace the author-receipt sidecar with the one built from the
+            # shipped main pack only after its build succeeded.
+            os.replace(shipped, candidate / "VectorBreach-radar.pck")
     receipt = collect(candidate, before, snapshot(repo), steps)
     (destination / "export-receipt.json").write_text(
         json.dumps(receipt, indent=2) + "\n", encoding="utf8"
