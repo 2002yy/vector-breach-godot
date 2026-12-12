@@ -120,6 +120,17 @@ class OverlayInstallTests(unittest.TestCase):
             (self.visual.parent / "source-overlay-offset.json").read_text()
         )
         self.assertEqual(result["static_batch_cell_m"], 16)
+        # R57 measured 32 m as the fast cell on Inferno/Mirage, so the
+        # manifest builder must accept it; the runtime whitelist is tested in
+        # GrayboxLevelTestRunner.
+        (self.visual.parent / "source-overlay-offset.json").unlink()
+        self.install(["--static-batch-cell", "32"])
+        result = json.loads(
+            (self.visual.parent / "source-overlay-offset.json").read_text()
+        )
+        self.assertEqual(result["static_batch_cell_m"], 32)
+        with self.assertRaises(SystemExit):
+            self.install(["--static-batch-cell", "20"])
 
 
 if __name__ == "__main__":
