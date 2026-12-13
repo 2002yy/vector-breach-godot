@@ -21,8 +21,14 @@ func _run() -> void:
 	_game = root.get_node("GameState")
 	_round = root.get_node("RoundManager")
 	var args := OS.get_cmdline_user_args()
-	assert(args.size() == 4, "map, side, seed and output directory required")
+	assert(args.size() >= 4, "map, side, seed and output directory required")
 	_seed = int(args[2])
+	var t_on := args.size() > 4 and args[4] == "t_on"
+	var ct_on := args.size() > 5 and args[5] == "ct_on"
+	_game.set("match_serial", _seed - 1)
+	_game.set("team_brain_enabled", t_on or ct_on)
+	_game.set("team_brain_t_enabled", t_on)
+	_game.set("team_brain_ct_enabled", ct_on)
 	DirAccess.make_dir_recursive_absolute(args[3])
 	_trace = FileAccess.open(args[3] + "/trace.jsonl", FileAccess.WRITE)
 	_main = load("res://scenes/Main.tscn").instantiate()
