@@ -22,7 +22,9 @@ R58 后续：`R58_D_FIREFIGHT_RETAKE_2026-12-13.md`（2v2 交火回防，CT 胜 
 `R58_E_C4_RECOVERY_2026-12-13.md`（掉落真实触发，另一名 T 队员 22.82 s 回收）、
 `R58_F_SUPPORT_LATENCY_2026-12-13.md`（旧支援 20 s 内从未接敌）。
 
-未完成：三图多种子自然比赛对照、Modern CS 当前源码三图移动资格、新试玩包。
+未完成：整场多回合自然比赛对照、Modern CS 当前源码三图移动资格、新试玩包。
+移动资格状态见 `R59B_MOVEMENT_QUALIFICATION_STATUS_2026-12-13.md`：旧证据基于 `b0378218`，
+之后移动代码仍有变更，且旧资格本身 `release_ready=false`；不借用，默认继续 `current`。
 
 ## 前批：R58 / R59-A（2026-12-13）
 
