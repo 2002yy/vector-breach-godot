@@ -9,7 +9,7 @@ extends SceneTree
 ## Usage:
 ##   godot --headless --fixed-fps 60 --path <repo> \
 ##     --script tools/authoring/probe_match_rounds.gd -- \
-##     <out.json> <level-id> <t_on|t_off> <ct_on|ct_off> <seed> <rounds>
+##     <out.json> <level-id> <t_on|t_off> <ct_on|ct_off> <seed> <rounds> [decision_on]
 
 const MAX_WALL_SECONDS := 900
 
@@ -40,6 +40,7 @@ func _run() -> void:
 	var ct_on: bool = args[3] == "ct_on"
 	var seed: int = int(args[4])
 	var max_rounds: int = maxi(1, int(args[5]))
+	var decision_on: bool = args.size() > 6 and args[6] == "decision_on"
 	Engine.physics_ticks_per_second = 60
 	_started = Time.get_ticks_msec()
 	_game = root.get_node("GameState")
@@ -47,6 +48,7 @@ func _run() -> void:
 	_game.set("team_brain_enabled", t_on or ct_on)
 	_game.set("team_brain_t_enabled", t_on)
 	_game.set("team_brain_ct_enabled", ct_on)
+	_game.set("bot_decision_enabled", decision_on)
 
 	_main = load("res://scenes/Main.tscn").instantiate()
 	root.add_child(_main)
@@ -114,7 +116,8 @@ func _run() -> void:
 	file.close()
 	print(
 		"MATCH_ROUNDS_OK t_on=", t_on, " ct_on=", ct_on,
-		" rounds=", _rounds.size(), " events=", _plan_events.size()
+		" rounds=", _rounds.size(), " events=", _plan_events.size(),
+		" decision_on=", decision_on
 	)
 	quit(0)
 
@@ -165,6 +168,18 @@ func _on_round_ended(winner: String, reason: String) -> void:
 	if _current.is_empty():
 		return
 	_sample_plan()
+	var switches := 0
+	var actions := {}
+	for node in get_nodes_in_group("combat_actors"):
+		var brain := node.get_node_or_null("TacticalBotBrain")
+		if brain == null:
+			continue
+		switches += int(brain.get("_decision_switches"))
+		var action := String(brain.get("_decision_action"))
+		if not action.is_empty():
+			actions[action] = int(actions.get(action, 0)) + 1
+	_current["decision_switches"] = switches
+	_current["decision_actions"] = actions
 	_current["winner"] = winner
 	_current["reason"] = reason
 	_current["time_left"] = snappedf(float(_round_manager.get("time_remaining")), 0.1)
