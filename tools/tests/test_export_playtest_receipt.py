@@ -1,4 +1,6 @@
+import hashlib
 import importlib.util
+import json
 from pathlib import Path
 import sys
 import tempfile
@@ -31,7 +33,10 @@ class ExportReceiptTests(unittest.TestCase):
         self.root = Path(self.temp.name)
         for name in MODULE.ARTIFACTS:
             (self.root / name).write_bytes(name.encode())
-        self.before = {"runtime_source_head": "a" * 40}
+        self.before = {
+            "runtime_source_head": "a" * 40,
+            "runtime_source_sha256": "b" * 64,
+        }
         self.steps = [{"exit_code": 0} for _ in range(6)]
         self.steps[4]["marker"] = "SHIPPED_RADAR_RECEIPTS_OK"
         self.steps[5]["marker"] = "SHIPPED_RADAR_READY slices=26"
@@ -97,3 +102,109 @@ class ExportReceiptTests(unittest.TestCase):
     def test_existing_destination_rejected(self):
         with self.assertRaisesRegex(ValueError, "fresh directory"):
             MODULE.export(self.root / "repo", Path("godot"), self.root, True)
+
+    def resume_dir(self, *, receipt: bool = False, sidecar: bool = False, log: str = "export"):
+        destination = self.root / "resume"
+        candidate = destination / "candidate"
+        candidate.mkdir(parents=True)
+        (candidate / "VectorBreach.exe").write_bytes(b"exe")
+        (candidate / "VectorBreach.pck").write_bytes(b"pck")
+        if sidecar:
+            (candidate / "VectorBreach-radar.pck").write_bytes(b"sidecar")
+        (destination / "export-start.json").write_text(
+            json.dumps(
+                {
+                    "runtime_source_head": self.before["runtime_source_head"],
+                    "runtime_source_sha256": self.before["runtime_source_sha256"],
+                }
+            ),
+            encoding="utf8",
+        )
+        (destination / "step-0.log").write_text(log, encoding="utf8")
+        if receipt:
+            (destination / "export-receipt.json").write_text("{}", encoding="utf8")
+        return destination
+
+    def test_resume_requires_existing_directory(self):
+        with patch.object(MODULE, "snapshot", return_value=self.before):
+            with self.assertRaisesRegex(ValueError, "existing export directory"):
+                MODULE.export(
+                    self.root / "repo", Path("godot"), self.root / "missing", True, True
+                )
+
+    def test_resume_rejects_finished_export(self):
+        destination = self.resume_dir(receipt=True)
+        with patch.object(MODULE, "snapshot", return_value=self.before):
+            with self.assertRaisesRegex(ValueError, "without a receipt"):
+                MODULE.export(self.root / "repo", Path("godot"), destination, True, True)
+
+    def test_resume_rejects_radar_sidecar(self):
+        destination = self.resume_dir(sidecar=True)
+        with patch.object(MODULE, "snapshot", return_value=self.before):
+            with self.assertRaisesRegex(ValueError, "without a radar sidecar"):
+                MODULE.export(self.root / "repo", Path("godot"), destination, True, True)
+
+    def test_resume_rejects_unclean_step_zero_log(self):
+        destination = self.resume_dir(log="SCRIPT ERROR: assertion")
+        with patch.object(MODULE, "snapshot", return_value=self.before):
+            with self.assertRaisesRegex(ValueError, "clean step-0"):
+                MODULE.export(self.root / "repo", Path("godot"), destination, True, True)
+
+    def test_resume_rejects_a_different_source_tree(self):
+        destination = self.resume_dir()
+        moved = dict(self.before, runtime_source_sha256="c" * 64)
+        with patch.object(MODULE, "snapshot", return_value=moved):
+            with self.assertRaisesRegex(ValueError, "does not match"):
+                MODULE.export(self.root / "repo", Path("godot"), destination, True, True)
+
+    def test_resume_dry_run_keeps_all_six_steps(self):
+        destination = self.resume_dir()
+        with patch.object(MODULE, "snapshot", return_value=self.before):
+            result = MODULE.export(
+                self.root / "repo", Path("godot"), destination, True, True
+            )
+        self.assertTrue(result["resumed"])
+        self.assertEqual(len(result["commands"]), 6)
+        self.assertIn("--export-release", result["commands"][0])
+
+    def test_resume_cleans_failed_intermediates(self):
+        destination = self.resume_dir()
+        stale = (
+            "radar-only.pck",
+            "layout-source.json",
+            "radar-shipped.pck",
+            "radar-shipped.pck.dustline.json",
+            "shipped-check.inspection.json",
+        )
+        for name in stale:
+            (destination / name).write_bytes(b"stale")
+        (destination / "candidate" / "VectorBreach-radar.pck.dustline.json").write_bytes(
+            b"stale"
+        )
+        keep = destination / "step-1.log"
+        keep.write_text("evidence", encoding="utf8")
+        MODULE.clean_intermediates(destination)
+        for name in stale:
+            self.assertFalse((destination / name).exists(), name)
+        self.assertFalse(
+            (destination / "candidate" / "VectorBreach-radar.pck.dustline.json").exists()
+        )
+        self.assertTrue(keep.exists())
+
+    def test_reused_main_export_must_stay_identical(self):
+        kept = {}
+        for name in ("VectorBreach.exe", "VectorBreach.pck"):
+            path = self.root / name
+            kept[name] = {
+                "bytes": path.stat().st_size,
+                "sha256": hashlib.sha256(path.read_bytes()).hexdigest(),
+            }
+        self.steps[0] = {"exit_code": 0, "reused": True, "artifacts": kept}
+        MODULE.collect(self.root, self.before, self.before, self.steps, reused=True)
+        self.steps[0]["artifacts"]["VectorBreach.pck"]["sha256"] = "changed"
+        with self.assertRaisesRegex(ValueError, "changed during the radar steps"):
+            MODULE.collect(self.root, self.before, self.before, self.steps, reused=True)
+
+    def test_resumed_export_must_mark_the_reused_main_export(self):
+        with self.assertRaisesRegex(ValueError, "reused main export"):
+            MODULE.collect(self.root, self.before, self.before, self.steps, reused=True)

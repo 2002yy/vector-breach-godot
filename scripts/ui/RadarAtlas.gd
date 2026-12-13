@@ -107,39 +107,40 @@ func _configure_identity(parsed: Dictionary, path: String, source: String) -> bo
 	identity_import_digest = FileAccess.get_sha256(source + ".import")
 	var raw_exists := FileAccess.file_exists(source)
 	var receipt_exists := FileAccess.file_exists(directory + "export_identity.json")
+	# Author mode already bound the raw source and level bytes in load_level().
+	# `.import` is generated and machine-local: Godot rewrites it during import
+	# and export, so a recorded hash of it is a snapshot, never an author
+	# identity. The packaged path below binds the `.import` bytes that shipped.
 	if raw_exists and not receipt_exists:
-		if not import_identity_matches(parsed, identity_import_digest):
-			status = "source_identity_mismatch"
-			return false
-	else:
-		var receipt: Variant = null
-		if FileAccess.file_exists(directory + "export_identity.json"):
-			receipt = JSON.parse_string(
-				FileAccess.get_file_as_string(directory + "export_identity.json")
-			)
-		var remap := ConfigFile.new()
-		var remap_loaded := remap.load(source + ".import") == OK
-		var compiled := String(remap.get_value("remap", "path", ""))
-		if (
-			not remap_loaded
-			or not valid_export_identity(
-				receipt,
-				parsed,
-				FileAccess.get_sha256(path),
-				FileAccess.get_sha256(source + ".import"),
-				compiled
-			)
-		):
-			status = "source_identity_mismatch"
-			return false
-		identity_source = compiled
-		identity_digest = String(receipt.compiled_sha256)
-		if raw_exists:
-			# A retained raw source never escapes its original content check.
-			identity_source = source
-			identity_digest = String(parsed.source_sha256)
-			identity_compiled = compiled
-			identity_compiled_digest = String(receipt.compiled_sha256)
+		return true
+	var receipt: Variant = null
+	if receipt_exists:
+		receipt = JSON.parse_string(
+			FileAccess.get_file_as_string(directory + "export_identity.json")
+		)
+	var remap := ConfigFile.new()
+	var remap_loaded := remap.load(source + ".import") == OK
+	var compiled := String(remap.get_value("remap", "path", ""))
+	if (
+		not remap_loaded
+		or not valid_export_identity(
+			receipt,
+			parsed,
+			FileAccess.get_sha256(path),
+			FileAccess.get_sha256(source + ".import"),
+			compiled
+		)
+	):
+		status = "source_identity_mismatch"
+		return false
+	identity_source = compiled
+	identity_digest = String(receipt.compiled_sha256)
+	if raw_exists:
+		# A retained raw source never escapes its original content check.
+		identity_source = source
+		identity_digest = String(parsed.source_sha256)
+		identity_compiled = compiled
+		identity_compiled_digest = String(receipt.compiled_sha256)
 	return true
 
 
@@ -166,13 +167,6 @@ static func valid_export_identity(
 		and compiled.ends_with(".scn")
 		and FileAccess.file_exists(compiled)
 		and String(receipt.get("compiled_sha256", "")).length() == 64
-	)
-
-
-static func import_identity_matches(data: Dictionary, import_sha256: String) -> bool:
-	return (
-		import_sha256.length() == 64
-		and String(data.get("source_import_sha256", "")) == import_sha256
 	)
 
 

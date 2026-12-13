@@ -129,6 +129,22 @@ class CandidateGateTests(unittest.TestCase):
         ):
             GATE.source_manifest(Path("unused"))
 
+    def test_generated_uid_sidecar_is_not_runtime_source(self):
+        repo = self.root / "uid-repo"
+        repo.mkdir()
+        (repo / "project.godot").write_text("baseline\n", encoding="utf8")
+        with patch.object(
+            GATE.subprocess,
+            "check_output",
+            side_effect=[
+                b"project.godot\0",
+                b"scripts/ai/TeamBrain.gd.uid\0",
+                b"",
+                b"",
+            ],
+        ):
+            self.assertEqual(set(GATE.source_manifest(repo)), {"project.godot"})
+
     def setUp(self):
         self.temporary = tempfile.TemporaryDirectory()
         self.addCleanup(self.temporary.cleanup)
