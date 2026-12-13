@@ -10,6 +10,16 @@ var current_level_name: String = "\u4ed3\u5e93\u7ad9"
 ## R59-A switch: keep the original fixed assignment when false so old and new
 ## AI can be compared in the same build.
 var team_brain_enabled: bool = false
+## R59-C: independent per-side switches, only consulted when the master switch is
+## on, so A/B/C/D arms can tell which side's strategy changed the match.
+var team_brain_t_enabled: bool = true
+var team_brain_ct_enabled: bool = true
+
+
+func team_brain_for(team_name: String) -> bool:
+	if not team_brain_enabled:
+		return false
+	return team_brain_t_enabled if team_name == "T" else team_brain_ct_enabled
 ## Plan bookkeeping so the trace can show which plan produced a match.
 var team_plan_version: int = 0
 var team_plan_travel_seconds: Dictionary = {}

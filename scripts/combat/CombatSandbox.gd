@@ -62,6 +62,8 @@ func _physics_process(delta: float) -> void:
 func _tick_team_plan(team_name: String, plan: TeamPlan, now: float) -> void:
 	if plan == null or _site_targets.is_empty():
 		return
+	if not GameState.team_brain_for(team_name):
+		return
 	var planted := RoundManager.state == RoundManager.RoundState.BOMB_PLANTED
 	var bomb_position := Vector3.INF
 	var bomb_site := ""
@@ -96,9 +98,7 @@ func _tick_team_plan(team_name: String, plan: TeamPlan, now: float) -> void:
 	_apply_plan_orders(team_name, result)
 
 
-func _fight_position(members: Array, team_name: String) -> Vector3:
-	if team_name != "CT":
-		return Vector3.INF
+func _fight_position(members: Array, _team_name: String) -> Vector3:
 	var first := Vector3.INF
 	for member in members:
 		if not bool(member.get("in_fight", false)):
@@ -141,6 +141,7 @@ func _plan_members(team_name: String, want_travel: bool, bomb_position: Vector3)
 			"site": String(brain.get("plant_site_label")),
 			"role": String(brain.get("objective_role")),
 			"carrier": bool(brain.get("bomb_carrier")),
+			"exclude": bool(brain.get("bomb_carrier")),
 			"has_kit": bool(actor.get("has_defuse_kit")),
 			"state": brain_state,
 			"in_fight": brain_state in [3, 4, 5, 7],
@@ -220,7 +221,7 @@ func _nearest_site_label(position: Vector3) -> String:
 
 
 func _record_plan_intel(team_name: String, world_position: Vector3) -> void:
-	if not GameState.team_brain_enabled:
+	if not GameState.team_brain_for(team_name):
 		return
 	var site := _nearest_site_label(world_position)
 	if site.is_empty():
@@ -442,7 +443,7 @@ func _assign_bomb_roles(level_data: Dictionary) -> void:
 	var attack_target := primary_target
 	var other_site := secondary_site
 	var other_target := secondary_target
-	if GameState.team_brain_enabled and secondary_site != primary_site and not t_actors.is_empty():
+	if GameState.team_brain_for("T") and secondary_site != primary_site and not t_actors.is_empty():
 		var costs := {"A": 0.0, "B": 0.0}
 		costs[primary_site] = TeamBrain.route_seconds(
 			t_actors[0].get_node_or_null("TacticalBotBrain").get("_navigation") if t_actors[0].has_node("TacticalBotBrain") else null,
@@ -488,7 +489,7 @@ func _assign_bomb_roles(level_data: Dictionary) -> void:
 			)
 		if t_carrier_enabled and index == 0:
 			_bomb_carrier_actor = actor
-	if GameState.team_brain_enabled and not t_actors.is_empty():
+	if GameState.team_brain_for("T") and not t_actors.is_empty():
 		_t_plan = TeamPlan.new()
 		_t_plan.configure("T")
 		var initial_t: Array = []
@@ -509,7 +510,7 @@ func _assign_bomb_roles(level_data: Dictionary) -> void:
 		var objective := objectives[objective_index] as Dictionary if not objectives.is_empty() else primary_objective
 		var site_target := Vector3(float(objective.get("x", 0.0)), float(objective.get("y", 1.15)), float(objective.get("z", 0.0)))
 		var site_label := "A" if String(objective.get("id", "")).to_lower().contains("a") else "B"
-		if GameState.team_brain_enabled and secondary_site != primary_site and not ct_actors.is_empty():
+		if GameState.team_brain_for("CT") and secondary_site != primary_site and not ct_actors.is_empty():
 			var focus := TeamBrain.choose_defence_focus(GameState.match_serial)
 			var labels: Array = TeamBrain.split_defenders(ct_actors.size(), focus)
 			var wanted := String(labels[index])
@@ -521,7 +522,7 @@ func _assign_bomb_roles(level_data: Dictionary) -> void:
 			actor.set("has_defuse_kit", true)
 			if actor.has_method("set_ai_defuse_kit"):
 				actor.call("set_ai_defuse_kit", true)
-	if GameState.team_brain_enabled and not ct_actors.is_empty():
+	if GameState.team_brain_for("CT") and not ct_actors.is_empty():
 		_ct_plan = TeamPlan.new()
 		_ct_plan.configure("CT")
 		var initial_ct: Array = []
@@ -607,7 +608,7 @@ func _on_actor_killed(_actor_name: String, _team: String, actor: CharacterBody3D
 	if GameState.is_competitive_level():
 		_remember_round_loadout(actor)
 	# A defender dying at a site is real intel that the site is under pressure.
-	if GameState.team_brain_enabled and _team == "CT" and _ct_plan != null:
+	if GameState.team_brain_for("CT") and _team == "CT" and _ct_plan != null:
 		_ct_plan.note_death(_nearest_site_label(actor.global_position), _plan_clock)
 	if c4_device == null or not is_instance_valid(c4_device) or not bool(c4_device.call("is_carried_by", actor)):
 		return

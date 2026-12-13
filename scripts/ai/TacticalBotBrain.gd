@@ -466,8 +466,9 @@ func apply_team_order(
 			plant_site_label = site
 		"support_fight":
 			# Temporary tactical task: the site label stays for restore, the
-			# target is the teammate's fight.
-			objective_role = "defend_site"
+			# target is the teammate's fight. T keeps a role its objective gate
+			# accepts; CT keeps the defend role.
+			objective_role = "support" if String(actor.get("team")) == "T" else "defend_site"
 		_:
 			objective_role = "defend_site"
 			plant_site_label = site
@@ -1003,6 +1004,10 @@ func _tick_ct_side_objective(delta: float) -> void:
 func _tick_team_support(delta: float) -> bool:
 	# Teammate positions and actual radio reports only; never query hidden enemies.
 	if RoundManager.state != RoundManager.RoundState.LIVE:
+		return false
+	if team_order_active and team_order_role == "support_fight":
+		# The temporary support task owns the destination; do not overwrite it
+		# with the carrier-follow rule.
 		return false
 	if String(actor.get("team")) == "T":
 		if bomb_carrier or (not RoundManager.bomb_carried and _c4_known_state == "dropped"):

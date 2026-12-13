@@ -25,7 +25,8 @@ const T_SWITCH_MIN_SECONDS := 45.0
 const T_SWITCH_INTEL_GAP := 2
 const SUPPORT_MAX_TRAVEL_S := 10.0
 const SUPPORT_DURATION_S := 8.0
-const SUPPORT_COOLDOWN_S := 6.0
+const SUPPORT_COOLDOWN_S := 10.0
+const MAX_SUPPORT_TASKS := 3
 
 var team: String = "CT"
 var version: int = 1
@@ -36,6 +37,7 @@ var _base_orders: Dictionary = {}
 var _tactical: Dictionary = {}
 var _tactical_expires_at: float = -1.0
 var _support_cooldown_until: float = 0.0
+var _support_count := 0
 var _last_change_at: float = -1000.0
 var _intel: Dictionary = {}
 var _deaths: Dictionary = {}
@@ -104,6 +106,7 @@ func register_initial(members: Array) -> Dictionary:
 	_tactical.clear()
 	_tactical_expires_at = -1.0
 	_support_cooldown_until = 0.0
+	_support_count = 0
 	version = 1
 	reason = "initial"
 	_last_change_at = -1000.0
@@ -167,13 +170,15 @@ func _update_tactical(now: float, ctx: Dictionary) -> String:
 		_tactical_expires_at = -1.0
 		_support_cooldown_until = now + SUPPORT_COOLDOWN_S
 		return "support_expired"
-	if team != "CT" or String(ctx.get("phase", "live")) != "live":
+	if String(ctx.get("phase", "live")) != "live":
 		if not _tactical.is_empty():
 			_tactical.clear()
 			_tactical_expires_at = -1.0
 			return "support_cancelled"
 		return ""
 	if not _tactical.is_empty() or now < _support_cooldown_until:
+		return ""
+	if _support_count >= MAX_SUPPORT_TASKS:
 		return ""
 	var members: Array = ctx.get("members", []) as Array
 	var choice := TeamBrain.choose_supporter(members, SUPPORT_MAX_TRAVEL_S)
@@ -191,6 +196,7 @@ func _update_tactical(now: float, ctx: Dictionary) -> String:
 		"reason": "support_fight",
 	}
 	_tactical_expires_at = now + SUPPORT_DURATION_S
+	_support_count += 1
 	return "support_fight"
 
 

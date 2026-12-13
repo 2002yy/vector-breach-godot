@@ -264,6 +264,13 @@ func _test_team_plan_authority() -> void:
 		{"id": 4, "site": "B", "in_fight": false, "fight_travel": 2.0},
 	])
 	_assert_equal(int(too_far.get("id", 0)), 4, "an unreachable support is not elected")
+	var carrier_excluded := TeamBrain.choose_supporter([
+		{"id": 5, "site": "A", "in_fight": false, "fight_travel": 1.0, "exclude": true},
+		{"id": 6, "site": "A", "in_fight": false, "fight_travel": 4.0},
+		{"id": 7, "site": "B", "in_fight": true, "fight_travel": 0.0},
+		{"id": 8, "site": "B", "in_fight": false, "fight_travel": 2.0},
+	])
+	_assert_equal(int(carrier_excluded.get("id", 0)), 8, "the carrier is never elected as support")
 
 	var support_plan = TeamPlan.new()
 	support_plan.configure("CT")
@@ -291,6 +298,42 @@ func _test_team_plan_authority() -> void:
 	var cooling := support_plan.update(21.0, fight_ctx)
 	_assert_true(not bool(cooling["changed"]), "the cooldown blocks an immediate re-support")
 	_assert_equal(support_plan.version, 3, "a blocked support does not bump the version")
+
+	var t_support_plan = TeamPlan.new()
+	t_support_plan.configure("T")
+	t_support_plan.register_initial([
+		{"id": 21, "site": "B", "role": "plant"},
+		{"id": 22, "site": "B", "role": "support"},
+		{"id": 23, "site": "A", "role": "diversion"},
+		{"id": 24, "site": "A", "role": "diversion"},
+	])
+	var t_fight_ctx := {
+		"phase": "live", "seconds_left": 90.0,
+		"members": [
+			{"id": 21, "site": "B", "carrier": true, "exclude": true, "in_fight": false, "fight_travel": 0.5},
+			{"id": 22, "site": "B", "in_fight": true, "fight_travel": 0.0},
+			{"id": 23, "site": "A", "in_fight": false, "fight_travel": 4.0},
+			{"id": 24, "site": "A", "in_fight": false, "fight_travel": 6.0},
+		],
+		"fight_position": Vector3(2.0, 0.0, 2.0),
+	}
+	var t_support := t_support_plan.update(10.0, t_fight_ctx)
+	_assert_true(bool(t_support["changed"]), "T support task is issued too")
+	_assert_equal(String(t_support["orders"][23].get("role", "")), "support_fight", "T support goes to the closest non-carrier")
+	var t_expired := t_support_plan.update(19.0, t_fight_ctx)
+	_assert_equal(String(t_expired["orders"][23].get("role", "")), "diversion", "T support restores the diversion order")
+
+	var previous_master := bool(GameState.get("team_brain_enabled"))
+	var previous_t := bool(GameState.get("team_brain_t_enabled"))
+	var previous_ct := bool(GameState.get("team_brain_ct_enabled"))
+	GameState.set("team_brain_enabled", true)
+	GameState.set("team_brain_t_enabled", false)
+	GameState.set("team_brain_ct_enabled", true)
+	_assert_true(not GameState.team_brain_for("T"), "the T side switch can be off independently")
+	_assert_true(GameState.team_brain_for("CT"), "the CT side switch can stay on")
+	GameState.set("team_brain_enabled", previous_master)
+	GameState.set("team_brain_t_enabled", previous_t)
+	GameState.set("team_brain_ct_enabled", previous_ct)
 
 	var t_plan = TeamPlan.new()
 	t_plan.configure("T")
