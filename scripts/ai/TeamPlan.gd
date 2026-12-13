@@ -23,12 +23,19 @@ const DEATH_INTEL := 2
 const MAX_REINFORCEMENTS := 2
 const T_SWITCH_MIN_SECONDS := 45.0
 const T_SWITCH_INTEL_GAP := 2
+const SUPPORT_MAX_TRAVEL_S := 10.0
+const SUPPORT_DURATION_S := 8.0
+const SUPPORT_COOLDOWN_S := 6.0
 
 var team: String = "CT"
 var version: int = 1
 var reason: String = "initial"
 var orders: Dictionary = {}
 
+var _base_orders: Dictionary = {}
+var _tactical: Dictionary = {}
+var _tactical_expires_at: float = -1.0
+var _support_cooldown_until: float = 0.0
 var _last_change_at: float = -1000.0
 var _intel: Dictionary = {}
 var _deaths: Dictionary = {}
@@ -43,6 +50,10 @@ func configure(team_name: String) -> void:
 	version = 1
 	reason = "initial"
 	orders.clear()
+	_base_orders.clear()
+	_tactical.clear()
+	_tactical_expires_at = -1.0
+	_support_cooldown_until = 0.0
 	_last_change_at = -1000.0
 	_intel.clear()
 	_deaths.clear()
@@ -89,6 +100,10 @@ func register_initial(members: Array) -> Dictionary:
 			"site": String(member.get("site", "")),
 			"reason": "initial",
 		}
+	_base_orders = orders.duplicate(true)
+	_tactical.clear()
+	_tactical_expires_at = -1.0
+	_support_cooldown_until = 0.0
 	version = 1
 	reason = "initial"
 	_last_change_at = -1000.0
@@ -102,23 +117,35 @@ func update(now: float, ctx: Dictionary) -> Dictionary:
 	var urgent := phase != _phase and phase == "planted"
 	_phase = phase
 	_pending_switch = false
+	var changed := false
+	var next_reason := reason
+
 	var desired := _desired_orders(now, ctx)
-	if desired.is_empty() or _same_orders(desired):
+	if not desired.is_empty() and not _same_orders(desired):
+		if urgent or now - _last_change_at >= REPLAN_COOLDOWN_S:
+			_base_orders = desired
+			_last_change_at = now
+			changed = true
+			next_reason = String(ctx.get("reason", phase))
+			if team == "CT" and phase == "live":
+				_rotations += 1
+				# A used report must not justify a second rotation; that is the
+				# thrash this clears for.
+				_intel.clear()
+				_deaths.clear()
+			if _pending_switch:
+				_site_switch_used = true
+
+	var tactical_change := _update_tactical(now, ctx)
+	if not tactical_change.is_empty():
+		changed = true
+		next_reason = tactical_change
+
+	if not changed:
 		return {"changed": false, "version": version, "orders": orders, "reason": reason}
-	if not urgent and now - _last_change_at < REPLAN_COOLDOWN_S:
-		return {"changed": false, "version": version, "orders": orders, "reason": reason}
-	orders = desired
+	orders = _merged_orders()
 	version += 1
-	reason = String(ctx.get("reason", phase))
-	_last_change_at = now
-	if team == "CT" and phase == "live":
-		_rotations += 1
-		# A used report must not justify a second rotation; that is the thrash
-		# this clears for.
-		_intel.clear()
-		_deaths.clear()
-	if _pending_switch:
-		_site_switch_used = true
+	reason = next_reason
 	return {"changed": true, "version": version, "orders": orders, "reason": reason}
 
 
@@ -129,8 +156,49 @@ func snapshot() -> Dictionary:
 		"reason": reason,
 		"site_switch_used": _site_switch_used,
 		"rotations": _rotations,
+		"tactical": _tactical.duplicate(true),
 		"orders": orders.duplicate(true),
 	}
+
+
+func _update_tactical(now: float, ctx: Dictionary) -> String:
+	if not _tactical.is_empty() and now >= _tactical_expires_at:
+		_tactical.clear()
+		_tactical_expires_at = -1.0
+		_support_cooldown_until = now + SUPPORT_COOLDOWN_S
+		return "support_expired"
+	if team != "CT" or String(ctx.get("phase", "live")) != "live":
+		if not _tactical.is_empty():
+			_tactical.clear()
+			_tactical_expires_at = -1.0
+			return "support_cancelled"
+		return ""
+	if not _tactical.is_empty() or now < _support_cooldown_until:
+		return ""
+	var members: Array = ctx.get("members", []) as Array
+	var choice := TeamBrain.choose_supporter(members, SUPPORT_MAX_TRAVEL_S)
+	if choice.is_empty():
+		return ""
+	var fight_position: Vector3 = ctx.get("fight_position", Vector3.INF)
+	if not fight_position.is_finite():
+		return ""
+	var id := int(choice.get("id", 0))
+	var base: Dictionary = _base_orders.get(id, {}) as Dictionary
+	_tactical[id] = {
+		"role": "support_fight",
+		"site": String(base.get("site", "")),
+		"target": fight_position,
+		"reason": "support_fight",
+	}
+	_tactical_expires_at = now + SUPPORT_DURATION_S
+	return "support_fight"
+
+
+func _merged_orders() -> Dictionary:
+	var out := _base_orders.duplicate(true)
+	for id in _tactical:
+		out[int(id)] = (_tactical[id] as Dictionary).duplicate(true)
+	return out
 
 
 func _desired_orders(now: float, ctx: Dictionary) -> Dictionary:
@@ -238,14 +306,14 @@ func _intel_counts(now: float, consume_deaths: bool = true) -> Dictionary:
 
 
 func _copy_orders() -> Dictionary:
-	return orders.duplicate(true)
+	return _base_orders.duplicate(true)
 
 
 func _same_orders(other: Dictionary) -> bool:
-	if other.size() != orders.size():
+	if other.size() != _base_orders.size():
 		return false
 	for id in other:
-		var mine: Dictionary = orders.get(id, {}) as Dictionary
+		var mine: Dictionary = _base_orders.get(id, {}) as Dictionary
 		var theirs: Dictionary = other[id] as Dictionary
 		if String(mine.get("role", "")) != String(theirs.get("role", "")):
 			return false

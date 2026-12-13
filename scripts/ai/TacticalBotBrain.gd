@@ -464,6 +464,10 @@ func apply_team_order(
 		"diversion":
 			objective_role = "diversion"
 			plant_site_label = site
+		"support_fight":
+			# Temporary tactical task: the site label stays for restore, the
+			# target is the teammate's fight.
+			objective_role = "defend_site"
 		_:
 			objective_role = "defend_site"
 			plant_site_label = site

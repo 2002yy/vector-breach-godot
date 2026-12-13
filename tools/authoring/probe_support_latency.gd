@@ -10,7 +10,7 @@
 ##   godot --headless --fixed-fps 60 --path <repo> \
 ##     --script tools/authoring/probe_support_latency.gd -- <out.json> <level-id>
 
-const FRAMES := 20 * 60
+const FRAMES := 8 * 60
 
 var _main: Node3D
 var _sandbox: Node
@@ -38,10 +38,12 @@ func _run() -> void:
 	var output: String = args[0]
 	var level_id: String = args[1]
 	var angle_deg: float = float(args[2]) if args.size() > 2 else 0.0
+	var mode: String = args[3] if args.size() > 3 else "base"
 	Engine.physics_ticks_per_second = 60
 	var game := root.get_node("GameState")
-	# Measure the base AI support path, not the team plan.
-	game.set("team_brain_enabled", false)
+	# `plan` measures the R59-B temporary support task; `base` measures the
+	# pre-R59-B behaviour for comparison.
+	game.set("team_brain_enabled", mode == "plan")
 
 	_main = load("res://scenes/Main.tscn").instantiate()
 	root.add_child(_main)
@@ -82,41 +84,68 @@ func _run() -> void:
 
 	var t_actors := _team_actors("T")
 	var ct_actors := _team_actors("CT")
-	if t_actors.size() < 2 or ct_actors.is_empty():
-		push_error("need two T bots and one CT bot")
+	if t_actors.is_empty() or ct_actors.size() < 2:
+		push_error("need one T bot and two CT bots")
 		quit(1)
 		return
-	_carrier = null
-	_support = null
-	for actor in t_actors:
-		var brain: Node = actor.get_node_or_null("TacticalBotBrain")
-		if brain == null:
-			continue
-		var role := String(brain.get("objective_role"))
-		if _carrier == null and bool(brain.get("bomb_carrier")):
-			_carrier = actor
-		elif _support == null and role == "support":
-			_support = actor
-	if _carrier == null:
-		_carrier = t_actors[0]
-	if _support == null:
-		for actor in t_actors:
-			if actor != _carrier:
-				_support = actor
+	_enemy = t_actors[0]
+	var pair: Array = []
+	if mode == "plan":
+		# Two defenders on the same assigned site: the plan can spare one.
+		var by_site := {}
+		for actor_variant in ct_actors:
+			var brain: Node = actor_variant.get_node_or_null("TacticalBotBrain")
+			var label := String(brain.get("plant_site_label")) if brain != null else ""
+			by_site[label] = (by_site.get(label, []) as Array) + [actor_variant]
+		for label in by_site:
+			if (by_site[label] as Array).size() >= 2:
+				pair = by_site[label]
 				break
-	_enemy = ct_actors[0]
+	else:
+		pair = ct_actors
+	if pair.size() < 2:
+		push_error("no two defenders share a site")
+		quit(1)
+		return
+	_carrier = pair[0]
+	_support = pair[1]
 	_carrier_name = String(_carrier.get("display_name"))
 	_support_name = String(_support.get("display_name"))
 	_enemy_name = String(_enemy.get("display_name"))
 
-	var enemy_brain: Node = _enemy.get_node_or_null("TacticalBotBrain")
-	var anchor: Vector3 = enemy_brain.get("objective_target") if enemy_brain != null else _enemy.global_position
-	if not anchor.is_finite():
-		anchor = _enemy.global_position
+	var anchor: Vector3 = _enemy.global_position
+	if mode == "plan":
+		# Snap the anchor to the floor: the T actor can already be airborne at
+		# probe time, and placing everyone next to it made both CTs free-fall.
+		var space := _enemy.get_world_3d().direct_space_state
+		var query := PhysicsRayQueryParameters3D.create(
+			anchor + Vector3.UP * 2.0, anchor + Vector3.DOWN * 80.0
+		)
+		var hit: Dictionary = space.intersect_ray(query)
+		if not hit.is_empty():
+			anchor = hit["position"]
+	else:
+		var enemy_brain: Node = _enemy.get_node_or_null("TacticalBotBrain")
+		if enemy_brain != null:
+			var target: Variant = enemy_brain.get("objective_target")
+			if target is Vector3 and (target as Vector3).is_finite():
+				anchor = target
 	_enemy.global_position = anchor + Vector3(0.0, 0.1, 0.0)
 	_carrier.global_position = anchor + Vector3(12.0, 0.1, 0.0)
-	var offset := Vector3(20.0, 0.1, 0.0).rotated(Vector3.UP, deg_to_rad(angle_deg))
-	_support.global_position = anchor + offset
+	var radius := 6.0 if mode == "plan" else 20.0
+	if mode == "plan":
+		# Stationary target: a fleeing enemy made the distance samples meaningless,
+		# so the plan-mode arm freezes the enemy brain and body.
+		var enemy_brain_node: Node = _enemy.get_node_or_null("TacticalBotBrain")
+		if enemy_brain_node != null:
+			enemy_brain_node.set("enabled", false)
+		_enemy.set_physics_process(false)
+		_support.global_position = (
+			_carrier.global_position
+			+ Vector3(0.1, 0.0, radius).rotated(Vector3.UP, deg_to_rad(angle_deg))
+		)
+	else:
+		_support.global_position = anchor + Vector3(radius, 0.1, 0.0).rotated(Vector3.UP, deg_to_rad(angle_deg))
 	for actor in [_enemy, _carrier, _support]:
 		(actor as CharacterBody3D).velocity = Vector3.ZERO
 	await _advance(20)
@@ -139,6 +168,10 @@ func _run() -> void:
 				"support_sees": bool(_support.get_node("TacticalBotBrain").call("_can_see", _enemy)),
 				"carrier_state": int(_carrier.get_node("TacticalBotBrain").get("state")),
 				"support_state": int(_support.get_node("TacticalBotBrain").get("state")),
+				"carrier_order": String(_carrier.get_node("TacticalBotBrain").get("team_order_role")),
+				"support_order": String(_support.get_node("TacticalBotBrain").get("team_order_role")),
+				"plan_version": int(root.get_node("GameState").get("team_plan_version")),
+				"plan_reason": String((root.get_node("GameState").get("team_plan_snapshot") as Dictionary).get("reason", "")),
 				"carrier_alive": not bool(_carrier.get("is_dead")),
 				"support_alive": not bool(_support.get("is_dead")),
 				"shots": _first_shot.duplicate(),
@@ -146,22 +179,44 @@ func _run() -> void:
 
 	var carrier_shot := float(_first_shot.get(_carrier_name, -1.0))
 	var support_shot := float(_first_shot.get(_support_name, -1.0))
+	var recipient_name := ""
+	for row in _samples:
+		if String(row.get("carrier_order", "")) == "support_fight":
+			recipient_name = _carrier_name
+			break
+		if String(row.get("support_order", "")) == "support_fight":
+			recipient_name = _support_name
+			break
+	var fighter_name := ""
+	if recipient_name == _carrier_name:
+		fighter_name = _support_name
+	elif recipient_name == _support_name:
+		fighter_name = _carrier_name
+	var recipient_shot := float(_first_shot.get(recipient_name, -1.0)) if not recipient_name.is_empty() else -1.0
+	var fighter_shot := float(_first_shot.get(fighter_name, -1.0)) if not fighter_name.is_empty() else -1.0
 	var report := {
 		"schema": 1,
 		"kind": "support_latency",
 		"level": level_id,
+		"mode": mode,
 		"support_angle_deg": angle_deg,
 		"carrier": _carrier_name,
 		"support": _support_name,
 		"enemy": _enemy_name,
+		"support_recipient": recipient_name,
+		"fighter": fighter_name,
 		"carrier_first_shot_frame": carrier_shot,
 		"support_first_shot_frame": support_shot,
-		"support_latency_seconds": (
-			snappedf((support_shot - carrier_shot) / 60.0, 0.01)
-			if carrier_shot >= 0.0 and support_shot >= 0.0
+		"recipient_first_shot_frame": recipient_shot,
+		"fighter_first_shot_frame": fighter_shot,
+		"recipient_latency_seconds": (
+			snappedf((recipient_shot - fighter_shot) / 60.0, 0.01)
+			if recipient_shot >= 0.0 and fighter_shot >= 0.0
 			else -1.0
 		),
 		"support_joined": support_shot >= 0.0,
+		"support_order_seen": not recipient_name.is_empty(),
+		"plan_versions": _samples.map(func(row): return int(row.get("plan_version", 0))),
 		"final_state": String(_round_manager.call("get_state_name")),
 		"final_winner": String(_round_manager.get("round_winner")),
 		"samples": _samples,
@@ -174,8 +229,10 @@ func _run() -> void:
 	file.store_string(JSON.stringify(report, "\t"))
 	file.close()
 	print(
-		"SUPPORT_LATENCY_OK carrier_shot=", carrier_shot, " support_shot=", support_shot,
-		" latency=", report["support_latency_seconds"], " joined=", report["support_joined"],
+		"SUPPORT_LATENCY_OK mode=", mode,
+		" recipient=", recipient_name, " fighter=", fighter_name,
+		" recipient_latency=", report["recipient_latency_seconds"],
+		" order_seen=", report["support_order_seen"],
 		" winner=", report["final_winner"]
 	)
 	quit(0)
