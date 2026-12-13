@@ -12,11 +12,11 @@ R59-C 代码：T 方复用临时支援任务（携弹者不征用、站点留人
 新增 T/CT 独立开关 `team_brain_t_enabled` / `team_brain_ct_enabled`；
 新增多回合探针 `probe_match_rounds.gd`。
 
-筛查 `R59C_ACCEPTANCE_2026-12-13.md`（Inferno/Mirage/Dustline × A/B/C/D × 2 回合，种子 1，共 24 回合）：
-短窗口统计曾显示“旧 T 0/12 安放、T 新 6/12”，但**整场 Inferno 旧 AI 9 回合 6 次安放、比分 2:7**，
-证明短窗口（首轮空转 + 输局后的经济位置）系统性低估安放成功率；该解读已撤回。
-筛查只保留“支援会触发、计划无逐帧抖动”的观察，不作强弱结论。
-Mirage 停滞原因见 `R59C_MIRAGE_STALL_2026-12-13.md`（A 路线 18 m 处不可达、65 s 才切 B）。
+筛查 `R59C_ACCEPTANCE_2026-12-13.md` 与整场 `R59C_FULLMATCH_2026-12-13.md`（三图、种子 1、旧/新整场）：
+整场里新 AI 把 CT 胜场从 Inferno 3→6、Mirage 1→7，Dustline 比分 0:7→3:7；
+Inferno 新 AI 出现 2 次拆包、旧 AI 三图 0 次；旧 T 在整场同样大量安放（Inferno 6、Mirage 9），
+证明 2 回合筛查的“旧 T 0 安放”是短窗口偏差。
+**六场是 T/CT 同时开启，归因待 Inferno B/C 整场；单种子，不能作最终放行。**
 
 未完成：三图 × 2 种子 × ≥3 回合的整场验收、Modern CS 当前源码三图移动资格、新试玩包。
 
