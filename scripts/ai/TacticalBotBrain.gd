@@ -6,6 +6,7 @@ const MeleeRules = preload("res://scripts/combat/MeleeRules.gd")
 const Catalog = preload("res://scripts/combat/WeaponCatalog.gd")
 const RouteProgress = preload("res://scripts/ai/BotRouteProgress.gd")
 const BotDecision = preload("res://scripts/ai/BotDecision.gd")
+const TaskExecutor = preload("res://scripts/ai/TaskExecutor.gd")
 
 enum State {
 	HOLD,
@@ -123,9 +124,20 @@ var save_gun_enabled: bool = true
 ## R60-A experiment switch: false keeps the legacy fixed-priority chain.
 var utility_decisions: bool = false
 var _decision_action := ""
+var _decision_intent := ""
 var _decision_dwell := 0.0
 var _decision_switches := 0
+var _decision_avoid_action := ""
+var _decision_avoid_seconds := 0.0
 var _last_decision: Dictionary = {}
+var _executed_action := ""
+var _executed_state := "HOLD"
+var _behavior_switches := 0
+var _blocked_total_seconds := 0.0
+var _unreachable_seconds := 0.0
+var _executor = TaskExecutor.new()
+var _execution_failures: Dictionary = {}
+var _execution_successes := 0
 var team_money: int = -1
 var _economy_team_size: int = 3
 var team_loss_streak: int = 0
@@ -282,6 +294,16 @@ func configure(record: Dictionary) -> void:
 	ammo_in_mag = int(_weapon_ammo.get(_current_weapon_id, 0))
 
 func tick(delta: float) -> void:
+	var before_state := state
+	_tick_internal(delta)
+	_executed_state = String(State.keys()[state])
+	if state != before_state:
+		_behavior_switches += 1
+	if not utility_decisions:
+		_executed_action = _state_action()
+
+
+func _tick_internal(delta: float) -> void:
 	if actor == null:
 		return
 	# Scope is an active AI aiming state, never inferred from merely owning AWP.
@@ -299,6 +321,10 @@ func tick(delta: float) -> void:
 	_lost_sight_seconds += delta
 	_tick_danger_memory(delta)
 	_tick_blocked_navigation(delta)
+	if _navigation_unreachable:
+		_unreachable_seconds += delta
+	else:
+		_unreachable_seconds = 0.0
 	_tick_teammate_reports(delta)
 	_refresh_c4_knowledge()
 	if not RoundManager.can_player_move():
@@ -307,6 +333,28 @@ func tick(delta: float) -> void:
 		state = State.HOLD
 		_stop(delta)
 		return
+	if utility_decisions:
+		_executor.observe_plan(team_order_version)
+		if _executor.status == "running":
+			_executor.tick(delta, _task_observation(String(_executor.action)))
+		if _executor.status == "failed":
+			var failure := String(_executor.failure_reason)
+			_execution_failures[failure] = int(_execution_failures.get(failure, 0)) + 1
+			if failure != "plan_stale":
+				# A changed plan is not a personal failure: re-pick immediately.
+				# Real execution failures back off so the same target is not retried
+				# every few seconds.
+				_decision_avoid_action = String(_executor.action)
+				var attempts := int(_executor.attempts)
+				_decision_avoid_seconds = 4.0 + 4.0 * float(attempts)
+				if attempts >= 3:
+					_decision_avoid_seconds = 30.0
+			_decision_action = ""
+		elif _executor.status == "succeeded":
+			_execution_successes += 1
+			_decision_action = ""
+			_decision_dwell = 0.0
+			_blocked_total_seconds = 0.0
 	_try_pickup_weapon_nearby()
 	if state == State.RELOAD:
 		_cancel_owned_objective()
@@ -411,6 +459,22 @@ func _decision_context(visible: bool) -> Dictionary:
 		target_distance = actor.global_position.distance_to(_target.global_position)
 	var bomb_planted := RoundManager.state == RoundManager.RoundState.BOMB_PLANTED
 	var support_order := team_order_active and team_order_role == "support_fight"
+	var bomb_position := _c4_known_position
+	if not bomb_position.is_finite() and objective_target.is_finite():
+		bomb_position = objective_target
+	var travel_seconds := INF
+	if bomb_position.is_finite():
+		travel_seconds = _c4_recovery_cost(bomb_position) / maxf(1.0, move_speed)
+	var defuse_seconds := 5.0 if has_defuse_kit else 10.0
+	var defuse_possible := (
+		bomb_planted and RoundManager.time_remaining > defuse_seconds + travel_seconds + 1.5
+	)
+	var must_defuse := (
+		String(actor.get("team")) == "CT"
+		and bomb_planted
+		and objective_role in ["defuse", "retake"]
+		and defuse_possible
+	)
 	return {
 		"visible_target": visible,
 		"target_distance": target_distance,
@@ -419,11 +483,10 @@ func _decision_context(visible: bool) -> Dictionary:
 		"health_ratio": health_ratio,
 		"bomb_planted": bomb_planted,
 		"bomb_seconds": RoundManager.time_remaining,
-		"must_defuse": (
-			String(actor.get("team")) == "CT"
-			and bomb_planted
-			and objective_role in ["defuse", "retake"]
-		),
+		"defuse_seconds": defuse_seconds,
+		"defuse_travel_seconds": travel_seconds,
+		"defuse_possible": defuse_possible,
+		"must_defuse": must_defuse,
 		"objective_available": _should_run_bomb_objective(),
 		"support_available": support_order,
 		"support_urgent": support_order,
@@ -431,14 +494,21 @@ func _decision_context(visible: bool) -> Dictionary:
 		"bomb_carrier": bomb_carrier,
 		"save_gun": _should_save_gun(),
 		"report_available": not _teammate_reports.is_empty(),
-		"route_blocked_seconds": _route_blocked_seconds,
+		"route_blocked_seconds": _blocked_total_seconds,
+		"route_blocked_cooldown": _route_blocked_seconds,
 		"navigation_unreachable": _navigation_unreachable,
 		"damage_seconds": _damage_seconds,
 		"team_order_active": team_order_active,
+		"avoid_action": _decision_avoid_action,
+		"avoid_seconds": _decision_avoid_seconds,
+		"avoid_attempts": _executor.attempts,
 	}
 
 
 func _decide(delta: float, visible: bool) -> Dictionary:
+	_decision_avoid_seconds = maxf(0.0, _decision_avoid_seconds - delta)
+	if _decision_avoid_seconds == 0.0:
+		_decision_avoid_action = ""
 	var result := BotDecision.decide(_decision_context(visible), _decision_action, _decision_dwell)
 	if bool(result.get("switched", false)):
 		_decision_switches += 1
@@ -447,12 +517,17 @@ func _decide(delta: float, visible: bool) -> Dictionary:
 	else:
 		_decision_dwell += delta
 	_decision_action = String(result.action)
+	_decision_intent = _decision_action
 	_last_decision = result
+	if _decision_action != _executor.action or _executor.status != "running":
+		_executor.begin(_decision_action, team_order_version)
 	return result
 
 
 func _tick_utility_action(delta: float, decision: Dictionary) -> void:
-	match String(decision.get("action", "hold")):
+	var action := String(decision.get("action", "hold"))
+	var executed := action
+	match action:
 		"engage":
 			state = State.ENGAGE
 			_tick_engage(delta)
@@ -471,9 +546,9 @@ func _tick_utility_action(delta: float, decision: Dictionary) -> void:
 		"save":
 			_begin_save_gun(delta)
 		"support":
-			state = State.OBJECTIVE
-			if not _tick_team_support(delta):
-				_fallback_utility_action(delta)
+			if not _tick_utility_support(delta):
+				executed = "hold"
+				_hold_utility_tick(delta)
 		"investigate":
 			_tick_utility_investigate(delta)
 		"objective":
@@ -481,9 +556,76 @@ func _tick_utility_action(delta: float, decision: Dictionary) -> void:
 				state = State.OBJECTIVE
 				_tick_bomb_objective(delta)
 			else:
-				_fallback_utility_action(delta)
+				executed = "hold"
+				_hold_utility_tick(delta)
 		_:
-			_fallback_utility_action(delta)
+			executed = "hold"
+			_hold_utility_tick(delta)
+	_executed_action = executed
+
+
+func _tick_utility_support(delta: float) -> bool:
+	# `support_fight` is executed by the plan's target: the old support helper
+	# deliberately refuses it to avoid a second writer, so the utility layer must
+	# move to the plan destination itself instead of falling back to hold.
+	if team_order_active and team_order_role == "support_fight" and team_order_target.is_finite():
+		state = State.OBJECTIVE
+		tactical_reason = "个人决策：支援交火"
+		_move_to_or_hold(delta, team_order_target, true)
+		return true
+	return _tick_team_support(delta)
+
+
+func _hold_utility_tick(delta: float) -> void:
+	state = State.HOLD
+	_stop(delta)
+
+
+func _task_observation(action: String) -> Dictionary:
+	match action:
+		"objective":
+			return {
+				"invalid": not _should_run_bomb_objective(),
+				"unreachable": _unreachable_seconds >= 1.0,
+				"blocked_seconds": _blocked_total_seconds,
+			}
+		"support":
+			if not team_order_active:
+				return {"invalid": true}
+			var target := team_order_target if team_order_target.is_finite() else objective_target
+			return {
+				"reached": target.is_finite() and actor.global_position.distance_to(target) <= 1.8,
+				"unreachable": _navigation_unreachable,
+				"blocked_seconds": _blocked_total_seconds,
+			}
+		"reload":
+			return {"reached": state != State.RELOAD}
+		"retreat", "save":
+			return {"reached": _retreat_seconds <= 0.0}
+		"engage":
+			return {"reached": _target == null or not is_instance_valid(_target)}
+		"investigate":
+			return {"reached": actor.global_position.distance_to(_last_known_position) <= 1.2}
+		_:
+			return {}
+
+
+func _state_action() -> String:
+	match state:
+		State.ENGAGE, State.ACQUIRE:
+			return "engage"
+		State.RELOAD:
+			return "reload"
+		State.RETREAT:
+			return "retreat"
+		State.OBJECTIVE:
+			return "objective"
+		State.INVESTIGATE:
+			return "investigate"
+		State.PATROL:
+			return "patrol"
+		_:
+			return "hold"
 
 
 func _tick_utility_investigate(delta: float) -> void:
@@ -495,14 +637,6 @@ func _tick_utility_investigate(delta: float) -> void:
 		_stop(delta)
 	else:
 		_move_toward(destination, delta)
-
-
-func _fallback_utility_action(delta: float) -> void:
-	state = State.PATROL if not _route_points.is_empty() else State.HOLD
-	if state == State.PATROL:
-		_tick_patrol(delta)
-	else:
-		_stop(delta)
 
 
 func notify_sound(world_position: Vector3, audible_radius: float, source_team: String) -> bool:
@@ -546,6 +680,9 @@ func configure_objective(role: String, target: Vector3, site_label: String = "",
 	plant_site_label = site_label
 	bomb_carrier = carrier
 	utility_decisions = GameState.bot_decision_enabled
+	_blocked_total_seconds = 0.0
+	_unreachable_seconds = 0.0
+	_executor.reset()
 
 
 func apply_team_order(
@@ -563,6 +700,7 @@ func apply_team_order(
 	team_order_version = plan_version
 	team_order_reason = order_reason
 	save_order_active = role == "save"
+	_blocked_total_seconds = 0.0
 	if role == "save":
 		team_order_target = target
 		objective_role = "defend_site"
@@ -717,8 +855,16 @@ func get_snapshot() -> Dictionary:
 		"team_loss_streak": team_loss_streak,
 		"utility_decisions": utility_decisions,
 		"decision_action": _decision_action,
+		"decision_intent": _decision_intent,
 		"decision_dwell": _decision_dwell,
 		"decision_switches": _decision_switches,
+		"executed_action": _executed_action,
+		"executed_state": _executed_state,
+		"behavior_switches": _behavior_switches,
+		"blocked_total_seconds": _blocked_total_seconds,
+		"execution": _executor.snapshot(),
+		"execution_failures": _execution_failures.duplicate(true),
+		"execution_successes": _execution_successes,
 		"decision": _last_decision,
 	}
 
@@ -728,9 +874,20 @@ func reset_runtime() -> void:
 
 func _reset_runtime() -> void:
 	_decision_action = ""
+	_decision_intent = ""
 	_decision_dwell = 0.0
 	_decision_switches = 0
+	_decision_avoid_action = ""
+	_decision_avoid_seconds = 0.0
 	_last_decision = {}
+	_executed_action = ""
+	_executed_state = "HOLD"
+	_behavior_switches = 0
+	_blocked_total_seconds = 0.0
+	_unreachable_seconds = 0.0
+	_executor.reset()
+	_execution_failures.clear()
+	_execution_successes = 0
 	_c4_direct_seconds = 0.0
 	_c4_direct_allowed = false
 	_c4_direct_target = Vector3.INF
@@ -2070,6 +2227,10 @@ func _segment_blocked_by_smoke(from: Vector3, to: Vector3) -> bool:
 func _tick_blocked_navigation(delta: float) -> void:
 	var was_blocked := _route_blocked_seconds > 0.0
 	_route_blocked_seconds = maxf(0.0, _route_blocked_seconds - delta)
+	if was_blocked:
+		# Cooldown is the remaining recovery window; this is the accumulated
+		# time the current task has spent blocked, used by the decision layer.
+		_blocked_total_seconds += delta
 	if was_blocked and _route_blocked_seconds == 0.0:
 		_route_progress.reset()
 		_repath_seconds = 0.0

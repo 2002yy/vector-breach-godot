@@ -42,13 +42,15 @@ static func decide(context: Dictionary, current: String, dwell: float) -> Dictio
 	if best.is_empty():
 		best = _row("hold", true, BASE_SCORE.hold, "没有可执行行为")
 	var emergency := _emergency(context)
+	var emergency_applied := ""
 	if not emergency.is_empty():
 		for row in rows:
 			if String(row.action) == emergency and bool(row.allowed):
 				best = row
+				emergency_applied = emergency
 				break
 	var action := String(best.action)
-	if emergency.is_empty() and current in ACTIONS and action != current:
+	if emergency_applied.is_empty() and current in ACTIONS and action != current:
 		for row in rows:
 			if String(row.action) != current or not bool(row.allowed):
 				continue
@@ -63,7 +65,7 @@ static func decide(context: Dictionary, current: String, dwell: float) -> Dictio
 		"score": float(best.score),
 		"reason": String(best.reason),
 		"switched": action != current,
-		"emergency": emergency,
+		"emergency": emergency_applied,
 		"replan": float(context.get("route_blocked_seconds", 0.0)) >= 2.0
 		or bool(context.get("navigation_unreachable", false)),
 		"candidates": rows,
@@ -176,6 +178,19 @@ static func _candidates(c: Dictionary) -> Array:
 		_row("investigate", report or under_fire, investigate_score, "调查：报点或近期受击")
 	)
 	rows.append(_row("hold", true, BASE_SCORE.hold, "原地观察"))
+	# A task that just failed loses priority for a short window, so repeated
+	# unreachable/blocked targets do not monopolise the decision. Two failures
+	# make it illegal until the window expires; the retry is bounded.
+	var avoid_action := String(c.get("avoid_action", ""))
+	var avoid_attempts := int(c.get("avoid_attempts", 0))
+	if float(c.get("avoid_seconds", 0.0)) > 0.0 and not avoid_action.is_empty():
+		for row in rows:
+			if String(row.action) != avoid_action or String(row.action) == "hold":
+				continue
+			if avoid_attempts >= 2:
+				row.allowed = false
+			else:
+				row.score = float(row.score) - 40.0
 	return rows
 
 

@@ -170,6 +170,12 @@ func _on_round_ended(winner: String, reason: String) -> void:
 	_sample_plan()
 	var switches := 0
 	var actions := {}
+	var behavior := 0
+	var executed := {}
+	var failures := {}
+	var successes := 0
+	var interruptions := 0
+	var resumes := 0
 	for node in get_nodes_in_group("combat_actors"):
 		var brain := node.get_node_or_null("TacticalBotBrain")
 		if brain == null:
@@ -178,8 +184,26 @@ func _on_round_ended(winner: String, reason: String) -> void:
 		var action := String(brain.get("_decision_action"))
 		if not action.is_empty():
 			actions[action] = int(actions.get(action, 0)) + 1
+		behavior += int(brain.get("_behavior_switches"))
+		var done := String(brain.get("_executed_action"))
+		if not done.is_empty():
+			executed[done] = int(executed.get(done, 0)) + 1
+		successes += int(brain.get("_execution_successes"))
+		var executor = brain.get("_executor")
+		if executor != null:
+			interruptions += int(executor.get("interruptions"))
+			resumes += int(executor.get("resumes"))
+		var reasons: Dictionary = brain.get("_execution_failures")
+		for key in reasons.keys():
+			failures[key] = int(failures.get(key, 0)) + int(reasons[key])
 	_current["decision_switches"] = switches
 	_current["decision_actions"] = actions
+	_current["behavior_switches"] = behavior
+	_current["executed_actions"] = executed
+	_current["execution_failures"] = failures
+	_current["execution_successes"] = successes
+	_current["interruptions"] = interruptions
+	_current["resumes"] = resumes
 	_current["winner"] = winner
 	_current["reason"] = reason
 	_current["time_left"] = snappedf(float(_round_manager.get("time_remaining")), 0.1)

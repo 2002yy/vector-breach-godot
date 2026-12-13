@@ -137,5 +137,35 @@ func _run() -> void:
 	)
 	_check(String(far_fight.action) == "objective", "task outranks a distant fight")
 
+	var blocked_emergency := Decision.decide(
+		_ctx(
+			{
+				"health_ratio": 0.15,
+				"damage_seconds": 1.0,
+				"must_defuse": true,
+				"bomb_planted": true,
+				"bomb_seconds": 20.0,
+			}
+		),
+		"objective",
+		0.0
+	)
+	_check(String(blocked_emergency.emergency) == "", "illegal emergency is not reported")
+	_check(String(blocked_emergency.action) == "objective", "defuse window keeps the objective")
+
+	var avoided := Decision.decide(
+		_ctx({"avoid_action": "objective", "avoid_seconds": 3.0, "avoid_attempts": 2}),
+		"objective",
+		0.0
+	)
+	_check(String(avoided.action) == "hold", "repeated task failures make the task illegal")
+
+	var avoided_once := Decision.decide(
+		_ctx({"avoid_action": "objective", "avoid_seconds": 3.0, "avoid_attempts": 0}),
+		"",
+		0.0
+	)
+	_check(float(_row(avoided_once, "objective").score) < 62.0, "first failure lowers the task score")
+
 	print("BOT_DECISION_OK checks=", checks, " failures=", failures)
 	quit(0 if failures == 0 else 1)
