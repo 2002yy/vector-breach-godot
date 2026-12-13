@@ -123,6 +123,16 @@ var team_money: int = -1
 var _economy_team_size: int = 3
 var team_loss_streak: int = 0
 var _rotated_site := false
+## R59-A plan authority: the team plan owns the strategic target. The brain may
+## still fight, reload and disengage, but it never rewrites the target that an
+## active order set.
+var team_order_active: bool = false
+var team_order_role: String = ""
+var team_order_site: String = ""
+var team_order_target: Vector3 = Vector3.INF
+var team_order_version: int = 0
+var team_order_reason: String = ""
+var save_order_active: bool = false
 
 var _route_points: Array[Vector3] = []
 var _route_index: int = 0
@@ -415,6 +425,50 @@ func configure_objective(role: String, target: Vector3, site_label: String = "",
 	plant_site_label = site_label
 	bomb_carrier = carrier
 
+
+func apply_team_order(
+	role: String, site: String, target: Vector3, plan_version: int, order_reason: String = ""
+) -> void:
+	"""Accept the plan's strategic target and stop owning the objective myself.
+
+	`retake` sends the bot to the plant; `save` retreats; anything else is a
+	site order (`defend_site`, `reinforce`, `plant`, `support`, `diversion`).
+	Local reactions (engage, reload, retreat from damage) still run first.
+	"""
+	team_order_active = true
+	team_order_role = role
+	team_order_site = site
+	team_order_version = plan_version
+	team_order_reason = order_reason
+	save_order_active = role == "save"
+	if role == "save":
+		team_order_target = target
+		objective_role = "defend_site"
+		return
+	team_order_target = target
+	if not target.is_finite():
+		return
+	objective_target = target
+	if site not in ["", "A", "B"]:
+		return
+	match role:
+		"retake":
+			objective_role = "retake"
+			plant_site_label = site
+		"plant":
+			objective_role = "plant"
+			plant_site_label = site
+		"support":
+			objective_role = "support"
+			plant_site_label = site
+		"diversion":
+			objective_role = "diversion"
+			plant_site_label = site
+		_:
+			objective_role = "defend_site"
+			plant_site_label = site
+	tactical_reason = "团队计划 v%d：%s" % [plan_version, role]
+
 func set_team_economy(team_money_value: int, loss_streak_value: int, team_size_value: int = 3) -> void:
 	team_money = maxi(0, team_money_value)
 	_economy_team_size = clampi(team_size_value, 3, 5)
@@ -606,6 +660,13 @@ func _reset_runtime() -> void:
 	objective_target = Vector3.INF
 	plant_site_label = ""
 	bomb_carrier = false
+	team_order_active = false
+	team_order_role = ""
+	team_order_site = ""
+	team_order_target = Vector3.INF
+	team_order_version = 0
+	team_order_reason = ""
+	save_order_active = false
 	_c4_known_position = Vector3.INF
 	_c4_known_state = ""
 	_bomb_interacting = false
@@ -913,6 +974,10 @@ func _tick_t_side_objective(delta: float) -> void:
 		_begin_plant()
 
 func _tick_ct_side_objective(delta: float) -> void:
+	if save_order_active:
+		tactical_reason = "团队计划：剩余时间不够回防，保枪"
+		_begin_save_gun(delta)
+		return
 	var bomb_planted := RoundManager.state == RoundManager.RoundState.BOMB_PLANTED
 	if bomb_planted:
 		if RoundManager.time_remaining < (5.0 if has_defuse_kit else 10.0):
@@ -954,6 +1019,10 @@ func _tick_team_support(delta: float) -> bool:
 				_move_to_or_hold(delta, destination, true)
 				return true
 	elif not _teammate_reports.is_empty():
+		if team_order_active:
+			# The plan owns the strategic target; chasing an individual report
+			# here is exactly the double-writer conflict R59-A is removing.
+			return false
 		tactical_reason = "根据队友报点转点补枪"
 		_move_to_or_hold(delta, _nearest_teammate_report(), true)
 		return true

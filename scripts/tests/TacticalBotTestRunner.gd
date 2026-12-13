@@ -46,6 +46,8 @@ func _ready() -> void:
 	await _run_test("local_character_rig_and_fallback", _test_character_rig)
 	await _run_test("visual_actor_keeps_collision_and_hit_model_independent", _test_visual_actor_keeps_collision_and_hit_model_independent)
 	await _run_test("bot_motion_pace_and_bounded_combat_shuffle", _test_motion_pace)
+	await _run_test("team_brain_site_choice_and_defender_split", _test_team_brain)
+	await _run_test("team_plan_authority_and_replanning", _test_team_plan_authority)
 	if _failures.is_empty():
 		print("[TacticalBotTests] PASS (%d tests)" % _passes)
 		get_tree().quit(0)
@@ -99,6 +101,168 @@ func _run_test(test_name: String, callable: Callable) -> void:
 	if _failures.size() == before:
 		_passes += 1
 		print("[TacticalBotTests] PASS %s" % test_name)
+
+func _test_team_brain() -> void:
+	var TeamBrain = preload("res://scripts/ai/TeamBrain.gd")
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 11
+	var sites := {"A": Vector3(0, 0, 10), "B": Vector3(0, 0, 90)}
+	var close := TeamBrain.choose_attack_site(Vector3.ZERO, sites, rng)
+	_assert_equal(close, "A", "with no enemy information the shorter approach wins")
+	rng.seed = 11
+	var pressured := TeamBrain.choose_attack_site(
+		Vector3.ZERO, sites, rng, {"A": 4, "B": 0}
+	)
+	_assert_equal(pressured, "B", "a heavily known site is avoided")
+	rng.seed = 11
+	var one_site := TeamBrain.choose_attack_site(Vector3.ZERO, {"A": Vector3.ZERO}, rng)
+	_assert_equal(one_site, "A", "single-site maps stay on that site")
+	_assert_equal(TeamBrain.support_site("A"), "B", "the support pair widens to the other site")
+	_assert_equal(TeamBrain.split_defenders(5, "A"), ["A", "B", "A", "B", "A"], "5 defenders keep both sites manned")
+	_assert_equal(TeamBrain.split_defenders(4, "B"), ["B", "A", "B", "A"], "the focus site gets no more than one extra body")
+	_assert_true(TeamBrain.split_defenders(0, "A").is_empty(), "no defenders means no assignments")
+	_assert_true(TeamBrain.should_rotate("B", "A", 40.0, 8.0, false), "rotate when travel plus a full defuse fits")
+	_assert_true(not TeamBrain.should_rotate("B", "A", 12.0, 8.0, false), "do not rotate when the defuse would not fit")
+	_assert_true(not TeamBrain.should_rotate("B", "B", 40.0, 2.0, true), "no rotation to the site already held")
+	_assert_true(TeamBrain.should_rotate("B", "A", 30.0, 8.0, true), "a kit shortens the requirement")
+	var defenders := [
+		{"id": 1, "site": "A", "travel": {"B": 12.0}},
+		{"id": 2, "site": "A", "travel": {"B": 8.0}},
+		{"id": 3, "site": "B", "travel": {"A": 20.0}},
+	]
+	_assert_true(TeamBrain.choose_reinforcement(defenders, {}).is_empty(), "no intel means no rotation")
+	var one_report := TeamBrain.choose_reinforcement(defenders, {"B": 1})
+	_assert_true(one_report.is_empty(), "a single report does not strip a site")
+	var reinforce := TeamBrain.choose_reinforcement(defenders, {"B": 2})
+	_assert_equal(int(reinforce.get("id", 0)), 2, "the donor with the shortest trip rotates")
+	_assert_equal(String(reinforce.get("site", "")), "B", "the reinforcement goes where the contact is")
+	var covered := TeamBrain.choose_reinforcement(
+		[{"id": 4, "site": "B", "travel": {"A": 3.0}}, {"id": 5, "site": "B", "travel": {"A": 4.0}}],
+		{"B": 3}
+	)
+	_assert_true(covered.is_empty(), "a site with enough defenders is not reinforced again")
+	var last_defender := TeamBrain.choose_reinforcement(
+		[{"id": 6, "site": "B", "travel": {"A": 3.0}}], {"A": 2}
+	)
+	_assert_true(last_defender.is_empty(), "the only defender of a site never leaves it")
+	var tight := TeamBrain.plan_retake(
+		[{"id": 1, "bomb_travel": 10.0, "has_kit": false},
+		{"id": 2, "bomb_travel": 30.0, "has_kit": true}],
+		20.0
+	)
+	_assert_true((tight["retake"] as Array).is_empty(), "no retake when the defuse cannot fit")
+	_assert_equal(String(tight["reason"]), "clock", "a hopeless retake is reported as a clock problem")
+	var roomy := TeamBrain.plan_retake(
+		[{"id": 1, "bomb_travel": 10.0, "has_kit": false},
+		{"id": 2, "bomb_travel": 30.0, "has_kit": true}],
+		40.0
+	)
+	_assert_equal(roomy["retake"], [1, 2], "both defenders retake when the clock allows it")
+	var partial := TeamBrain.plan_retake(
+		[{"id": 1, "bomb_travel": 10.0, "has_kit": false},
+		{"id": 2, "bomb_travel": 30.0, "has_kit": true}],
+		25.0
+	)
+	_assert_equal(partial["retake"], [1], "only the defender who can make it retakes")
+	_assert_equal(partial["save"], [2], "the other defender is told to save")
+
+func _test_team_plan_authority() -> void:
+	var TeamPlan = preload("res://scripts/ai/TeamPlan.gd")
+	var plan = TeamPlan.new()
+	plan.configure("CT")
+	var members := [
+		{"id": 1, "site": "A", "role": "defend_site"},
+		{"id": 2, "site": "A", "role": "defend_site"},
+		{"id": 3, "site": "B", "role": "defend_site"},
+	]
+	plan.register_initial(members)
+	_assert_equal(plan.version, 1, "the initial split is plan version 1")
+	var live_ctx := {
+		"phase": "live",
+		"seconds_left": 100.0,
+		"members": [
+			{"id": 1, "site": "A", "travel": {"A": 2.0, "B": 14.0}},
+			{"id": 2, "site": "A", "travel": {"A": 3.0, "B": 8.0}},
+			{"id": 3, "site": "B", "travel": {"A": 18.0, "B": 2.0}},
+		],
+	}
+	var calm := plan.update(0.0, live_ctx)
+	_assert_true(not bool(calm["changed"]), "no intel and no deaths means no replan")
+	_assert_equal(plan.version, 1, "an unchanged plan does not bump its version")
+	_assert_equal(plan.intel_count(0.0, "A"), 0, "fresh plan has no intel")
+	plan.note_report("A", 0.0)
+	_assert_equal(plan.intel_count(1.0, "A"), 1, "one report is one contact")
+	plan.note_report("A", 20.0)
+	_assert_equal(plan.intel_count(20.0, "A"), 1, "a report outside the memory window starts a new count")
+	plan.note_report("B", 1.0)
+	plan.note_report("B", 1.2)
+	var rotated := plan.update(2.0, live_ctx)
+	_assert_true(bool(rotated["changed"]), "two reports at B justify one reinforcement")
+	_assert_equal(plan.version, 2, "an applied reinforcement bumps the version once")
+	_assert_equal(String(rotated["orders"][2].get("site", "")), "B", "the closest A defender moves to B")
+	_assert_equal(String(rotated["orders"][1].get("site", "")), "A", "the other A defender holds the site")
+	plan.note_report("B", 2.1)
+	plan.note_report("B", 2.2)
+	var churn := plan.update(3.0, live_ctx)
+	_assert_true(not bool(churn["changed"]), "the cooldown blocks a second swap on the same contact")
+	_assert_equal(plan.version, 2, "a blocked swap does not bump the version")
+
+	var retake_plan = TeamPlan.new()
+	retake_plan.configure("CT")
+	retake_plan.register_initial(members)
+	var planted_ctx := {
+		"phase": "planted",
+		"seconds_left": 20.0,
+		"bomb_site": "B",
+		"members": [
+			{"id": 1, "bomb_travel": 12.0, "has_kit": false},
+			{"id": 2, "bomb_travel": 20.0, "has_kit": true},
+			{"id": 3, "bomb_travel": 4.0, "has_kit": false},
+		],
+	}
+	var planted := retake_plan.update(1.0, planted_ctx)
+	_assert_true(bool(planted["changed"]), "the plant is an urgent replan, not a cooldown wait")
+	_assert_equal(String(planted["orders"][3].get("role", "")), "retake", "the nearest defender retakes")
+	_assert_equal(String(planted["orders"][1].get("role", "")), "save", "a defender who cannot arrive saves")
+	_assert_equal(String(retake_plan.reason), "retake", "the plan reason names the retake")
+	var short_clock := {
+		"phase": "planted", "seconds_left": 6.0, "bomb_site": "B",
+		"members": [
+			{"id": 1, "bomb_travel": 12.0, "has_kit": false},
+			{"id": 2, "bomb_travel": 20.0, "has_kit": true},
+			{"id": 3, "bomb_travel": 4.0, "has_kit": false},
+		],
+	}
+	retake_plan.update(20.0, short_clock)
+	_assert_equal(String(retake_plan.reason), "clock", "too little time is reported as a clock problem, not a failed retake")
+
+	var t_plan = TeamPlan.new()
+	t_plan.configure("T")
+	t_plan.register_initial([
+		{"id": 11, "site": "B", "role": "plant"},
+		{"id": 12, "site": "B", "role": "support"},
+		{"id": 13, "site": "A", "role": "diversion"},
+	])
+	var t_ctx := {
+		"phase": "live", "seconds_left": 80.0, "attack_site": "B",
+		"members": [
+			{"id": 11, "site": "B", "carrier": true, "travel": {"A": 20.0, "B": 5.0}},
+			{"id": 12, "site": "B", "carrier": false, "travel": {"A": 18.0, "B": 6.0}},
+			{"id": 13, "site": "A", "carrier": false, "travel": {"A": 5.0, "B": 20.0}},
+		],
+	}
+	t_plan.note_report("B", 1.0)
+	t_plan.note_report("B", 1.1)
+	var switched := t_plan.update(2.0, t_ctx)
+	_assert_true(bool(switched["changed"]), "scouted pressure can change the T site")
+	_assert_equal(String(switched["orders"][11].get("site", "")), "A", "the carrier moves to the un-scouted site")
+	_assert_equal(String(switched["orders"][13].get("site", "")), "A", "the nearest teammate joins the carrier")
+	_assert_equal(String(switched["orders"][12].get("site", "")), "B", "one attacker stays at the old site as the diversion")
+	t_plan.note_report("A", 3.0)
+	t_plan.note_report("A", 3.1)
+	var second_switch := t_plan.update(9.0, t_ctx)
+	_assert_true(not bool(second_switch["changed"]), "only one scouted switch per round")
+
 
 func _test_shared_movement() -> void:
 	var result: Dictionary = await preload("res://scripts/tests/AISharedMovementTests.gd").run(self)
