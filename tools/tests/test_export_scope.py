@@ -55,6 +55,16 @@ class ExportScopeTests(unittest.TestCase):
         self.assertFalse(decision, reason)
         self.assertEqual(reason, "pr-nonruntime-only")
 
+    def test_runtime_file_moved_out_still_exports(self):
+        git(self.root, "checkout", "-b", "pr")
+        (self.root / "tools").mkdir()
+        git(self.root, "mv", "scripts/bot.gd", "tools/bot.gd")
+        git(self.root, "commit", "-m", "move runtime file")
+        head = git(self.root, "rev-parse", "HEAD").strip()
+        decision, reason = should_export("pull_request", "main", head, self.root)
+        self.assertTrue(decision, reason)
+        self.assertEqual(reason, "pr-runtime-change")
+
     def test_push_and_dispatch_always_export(self):
         head = git(self.root, "rev-parse", "HEAD").strip()
         for event in ("push", "workflow_dispatch"):
