@@ -12,11 +12,13 @@ R59-C 代码：T 方复用临时支援任务（携弹者不征用、站点留人
 新增 T/CT 独立开关 `team_brain_t_enabled` / `team_brain_ct_enabled`；
 新增多回合探针 `probe_match_rounds.gd`。
 
-筛查 `R59C_ACCEPTANCE_2026-12-13.md` 与整场 `R59C_FULLMATCH_2026-12-13.md`（三图、种子 1、旧/新整场）：
-整场里新 AI 把 CT 胜场从 Inferno 3→6、Mirage 1→7，Dustline 比分 0:7→3:7；
-Inferno 新 AI 出现 2 次拆包、旧 AI 三图 0 次；旧 T 在整场同样大量安放（Inferno 6、Mirage 9），
-证明 2 回合筛查的“旧 T 0 安放”是短窗口偏差。
-**六场是 T/CT 同时开启，归因待 Inferno B/C 整场；单种子，不能作最终放行。**
+整场 `R59C_FULLMATCH_2026-12-13.md`（三图、种子 1、旧/新整场 + Inferno B/C 分侧）：
+组合把 CT 胜场 Inferno 3→6、Mirage 1→7、Dustline 比分 0:7→3:7；Inferno 新 AI 出现 2 次拆包、
+旧 AI 三图 0 次；旧 T 整场同样大量安放（Inferno 6/9、Mirage 9/10），再次证明短窗口偏差。
+**分侧归因：只开 T 时 CT 3→4、只开 CT 时 CT 3→3（但有 2 次拆包），两侧都开才 3→6。
+即 Inferno 的反转是交互效应，T 与 CT 单独都不通过默认开启资格。TeamBrain 保持默认关闭。**
+
+未完成：Mirage/Dustline 的分侧整场、第二种子复验、Modern CS 当前源码三图移动资格、新试玩包。
 
 未完成：三图 × 2 种子 × ≥3 回合的整场验收、Modern CS 当前源码三图移动资格、新试玩包。
 
