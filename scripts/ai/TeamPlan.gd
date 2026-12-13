@@ -55,10 +55,19 @@ func configure(team_name: String) -> void:
 func note_report(site: String, at_seconds: float) -> void:
 	if site not in ["A", "B"]:
 		return
-	var entry: Dictionary = _intel.get(site, {"count": 0, "at": at_seconds}) as Dictionary
+	var entry: Dictionary = _intel.get(site, {}) as Dictionary
+	if entry.is_empty() or at_seconds - float(entry.get("at", -999.0)) > INTEL_MEMORY_S:
+		# A report older than the memory window must not carry its count into the
+		# new window, or one fresh report would look like a whole squad.
+		entry = {"count": 0, "at": at_seconds}
 	entry["count"] = int(entry.get("count", 0)) + 1
 	entry["at"] = at_seconds
 	_intel[site] = entry
+
+
+func intel_count(now: float, site: String) -> int:
+	var counts := _intel_counts(now, false)
+	return int(counts.get(site, 0))
 
 
 func note_death(site: String, at_seconds: float) -> void:
