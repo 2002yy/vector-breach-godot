@@ -1,0 +1,245 @@
+extends RefCounted
+## R59-A plan authority: the one place that owns a squad's strategic targets.
+##
+## `TeamBrain` stays pure rules; this object keeps the per-match state that makes
+## a plan a plan: version, reason, assignment, intel age and a re-plan cooldown.
+## A plan change is only published when the desired assignment really differs,
+## so the individual brains cannot be nudged back and forth every frame.
+##
+## Scope of V1 (rules plus utility, no planner):
+##   * CT: initial split, one-defender reinforcement on real intel or a
+##     teammate death, then a retake/save split by the clock after the plant.
+##   * T: initial site, plus one site switch when scouted intel shows the chosen
+##     site is defended and the other one is not.
+##
+## The individual brain may still fight, reload and disengage; it just cannot
+## rewrite the strategic target while an order is active.
+
+const TeamBrain = preload("res://scripts/ai/TeamBrain.gd")
+
+const REPLAN_COOLDOWN_S := 4.0
+const INTEL_MEMORY_S := 12.0
+const DEATH_INTEL := 2
+const MAX_REINFORCEMENTS := 2
+const T_SWITCH_MIN_SECONDS := 45.0
+const T_SWITCH_INTEL_GAP := 2
+
+var team: String = "CT"
+var version: int = 1
+var reason: String = "initial"
+var orders: Dictionary = {}
+
+var _last_change_at: float = -1000.0
+var _intel: Dictionary = {}
+var _deaths: Dictionary = {}
+var _phase: String = "live"
+var _rotations := 0
+var _site_switch_used := false
+var _pending_switch := false
+
+
+func configure(team_name: String) -> void:
+	team = "T" if team_name == "T" else "CT"
+	version = 1
+	reason = "initial"
+	orders.clear()
+	_last_change_at = -1000.0
+	_intel.clear()
+	_deaths.clear()
+	_phase = "live"
+	_rotations = 0
+	_site_switch_used = false
+	_pending_switch = false
+
+
+func note_report(site: String, at_seconds: float) -> void:
+	if site not in ["A", "B"]:
+		return
+	var entry: Dictionary = _intel.get(site, {"count": 0, "at": at_seconds}) as Dictionary
+	entry["count"] = int(entry.get("count", 0)) + 1
+	entry["at"] = at_seconds
+	_intel[site] = entry
+
+
+func note_death(site: String, at_seconds: float) -> void:
+	if site not in ["A", "B"]:
+		return
+	_deaths[site] = at_seconds
+
+
+func has_intel(now: float) -> bool:
+	var counts := _intel_counts(now, false)
+	return int(counts.get("A", 0)) + int(counts.get("B", 0)) > 0
+
+
+func register_initial(members: Array) -> Dictionary:
+	orders.clear()
+	for member in members:
+		orders[int(member.get("id", 0))] = {
+			"role": String(member.get("role", "defend_site")),
+			"site": String(member.get("site", "")),
+			"reason": "initial",
+		}
+	version = 1
+	reason = "initial"
+	_last_change_at = -1000.0
+	_rotations = 0
+	_site_switch_used = false
+	return orders
+
+
+func update(now: float, ctx: Dictionary) -> Dictionary:
+	var phase := String(ctx.get("phase", "live"))
+	var urgent := phase != _phase and phase == "planted"
+	_phase = phase
+	_pending_switch = false
+	var desired := _desired_orders(now, ctx)
+	if desired.is_empty() or _same_orders(desired):
+		return {"changed": false, "version": version, "orders": orders, "reason": reason}
+	if not urgent and now - _last_change_at < REPLAN_COOLDOWN_S:
+		return {"changed": false, "version": version, "orders": orders, "reason": reason}
+	orders = desired
+	version += 1
+	reason = String(ctx.get("reason", phase))
+	_last_change_at = now
+	if team == "CT" and phase == "live":
+		_rotations += 1
+		# A used report must not justify a second rotation; that is the thrash
+		# this clears for.
+		_intel.clear()
+		_deaths.clear()
+	if _pending_switch:
+		_site_switch_used = true
+	return {"changed": true, "version": version, "orders": orders, "reason": reason}
+
+
+func snapshot() -> Dictionary:
+	return {
+		"team": team,
+		"version": version,
+		"reason": reason,
+		"site_switch_used": _site_switch_used,
+		"rotations": _rotations,
+		"orders": orders.duplicate(true),
+	}
+
+
+func _desired_orders(now: float, ctx: Dictionary) -> Dictionary:
+	if String(ctx.get("phase", "live")) == "planted":
+		return _desired_retake(ctx)
+	if team == "CT":
+		return _desired_reinforcement(now, ctx)
+	return _desired_t_switch(now, ctx)
+
+
+func _desired_retake(ctx: Dictionary) -> Dictionary:
+	var members: Array = ctx.get("members", []) as Array
+	if members.is_empty():
+		return {}
+	var result := TeamBrain.plan_retake(members, float(ctx.get("seconds_left", 0.0)))
+	var bomb_site := String(ctx.get("bomb_site", ""))
+	ctx["reason"] = String(result.get("reason", "retake"))
+	var desired := {}
+	for id in result.get("retake", []) as Array:
+		desired[int(id)] = {"role": "retake", "site": bomb_site, "reason": "retake"}
+	for id in result.get("save", []) as Array:
+		desired[int(id)] = {"role": "save", "site": "", "reason": "clock"}
+	return desired
+
+
+func _desired_reinforcement(now: float, ctx: Dictionary) -> Dictionary:
+	if _rotations >= MAX_REINFORCEMENTS:
+		return {}
+	var members: Array = ctx.get("members", []) as Array
+	if members.is_empty():
+		return {}
+	var intel := _intel_counts(now, false)
+	var move := TeamBrain.choose_reinforcement(members, intel)
+	if move.is_empty():
+		return {}
+	var mover_id := int(move.get("id", 0))
+	if mover_id == 0:
+		return {}
+	var desired := _copy_orders()
+	var existing: Dictionary = desired.get(mover_id, {}) as Dictionary
+	if String(existing.get("site", "")) == String(move.get("site", "")):
+		return {}
+	desired[mover_id] = {
+		"role": "defend_site",
+		"site": String(move.get("site", "")),
+		"reason": "reinforce",
+	}
+	ctx["reason"] = "reinforce:%s" % String(move.get("site", ""))
+	return desired
+
+
+func _desired_t_switch(now: float, ctx: Dictionary) -> Dictionary:
+	if _site_switch_used:
+		return {}
+	var attack_site := String(ctx.get("attack_site", ""))
+	if attack_site not in ["A", "B"]:
+		return {}
+	if float(ctx.get("seconds_left", 0.0)) <= T_SWITCH_MIN_SECONDS:
+		return {}
+	var intel := _intel_counts(now, false)
+	var other := "B" if attack_site == "A" else "A"
+	if int(intel.get(attack_site, 0)) - int(intel.get(other, 0)) < T_SWITCH_INTEL_GAP:
+		return {}
+	var members: Array = ctx.get("members", []) as Array
+	var carrier_id := 0
+	var support_id := 0
+	var support_travel := INF
+	for member in members:
+		var id := int(member.get("id", 0))
+		if bool(member.get("carrier", false)):
+			carrier_id = id
+			continue
+		var travel_table: Dictionary = member.get("travel", {}) as Dictionary
+		var travel := float(travel_table.get(other, INF))
+		if travel < support_travel:
+			support_travel = travel
+			support_id = id
+	if carrier_id == 0:
+		return {}
+	var desired := _copy_orders()
+	desired[carrier_id] = {"role": "plant", "site": other, "reason": "scouted_switch"}
+	if support_id != 0:
+		desired[support_id] = {"role": "support", "site": other, "reason": "scouted_switch"}
+	for member in members:
+		var id := int(member.get("id", 0))
+		if id == carrier_id or id == support_id:
+			continue
+		desired[id] = {"role": "diversion", "site": attack_site, "reason": "scouted_switch"}
+	_pending_switch = true
+	ctx["reason"] = "scouted_switch:%s" % other
+	return desired
+
+
+func _intel_counts(now: float, consume_deaths: bool = true) -> Dictionary:
+	var counts := {"A": 0, "B": 0}
+	for label in ["A", "B"]:
+		var entry: Dictionary = _intel.get(label, {}) as Dictionary
+		if not entry.is_empty() and now - float(entry.get("at", -999.0)) <= INTEL_MEMORY_S:
+			counts[label] = int(counts.get(label, 0)) + int(entry.get("count", 0))
+		if _deaths.has(label) and now - float(_deaths[label]) <= INTEL_MEMORY_S:
+			counts[label] = int(counts.get(label, 0)) + DEATH_INTEL
+			if consume_deaths:
+				_deaths.erase(label)
+	return counts
+
+
+func _copy_orders() -> Dictionary:
+	return orders.duplicate(true)
+
+
+func _same_orders(other: Dictionary) -> bool:
+	if other.size() != orders.size():
+		return false
+	for id in other:
+		var mine: Dictionary = orders.get(id, {}) as Dictionary
+		var theirs: Dictionary = other[id] as Dictionary
+		if String(mine.get("role", "")) != String(theirs.get("role", "")):
+			return false
+		if String(mine.get("site", "")) != String(theirs.get("site", "")):
+			return false
+	return true

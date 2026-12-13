@@ -10,6 +10,10 @@ signal radio_report(caller: String, message: String)
 
 const Navigation = preload("res://scripts/ai/BotNavigationModel.gd")
 const TeamBrain = preload("res://scripts/ai/TeamBrain.gd")
+const TeamPlan = preload("res://scripts/ai/TeamPlan.gd")
+## The plan director runs on a coarse cadence; a finer tick would only make the
+## same assignment cheaper to compute, not better.
+const PLAN_TICK_INTERVAL_S := 0.5
 
 @export var dummy_scene: PackedScene
 @export var use_spawn_points: bool = true
@@ -31,10 +35,160 @@ var _competitive_hard_reset_pending: bool = false
 var _round_economy: Dictionary = {}
 var _team_loss_streaks := {"T": 0, "CT": 0}
 var _income_round_serial := -1
+var _ct_plan: TeamPlan
+var _t_plan: TeamPlan
+var _site_targets: Dictionary = {}
+var _plan_clock := 0.0
+var _plan_tick := 0.0
 
 func _ready() -> void:
 	if not RoundManager.round_ended.is_connected(_on_round_ended_capture):
 		RoundManager.round_ended.connect(_on_round_ended_capture)
+
+func _physics_process(delta: float) -> void:
+	# Disabled by default: with the switch off this is one boolean per frame and
+	# every other path stays exactly as it was.
+	if not GameState.team_brain_enabled or (_ct_plan == null and _t_plan == null):
+		return
+	_plan_clock += delta
+	_plan_tick += delta
+	if _plan_tick < PLAN_TICK_INTERVAL_S:
+		return
+	_plan_tick = 0.0
+	_tick_team_plan("CT", _ct_plan, _plan_clock)
+	_tick_team_plan("T", _t_plan, _plan_clock)
+
+
+func _tick_team_plan(team_name: String, plan: TeamPlan, now: float) -> void:
+	if plan == null or _site_targets.is_empty():
+		return
+	var planted := RoundManager.state == RoundManager.RoundState.BOMB_PLANTED
+	var bomb_position := Vector3.INF
+	var bomb_site := ""
+	if planted and c4_device != null and is_instance_valid(c4_device):
+		bomb_position = c4_device.global_position
+		bomb_site = _nearest_site_label(bomb_position)
+	var want_travel := planted or plan.has_intel(now)
+	var members := _plan_members(team_name, want_travel, bomb_position)
+	if members.is_empty():
+		return
+	var attack_site := ""
+	if team_name == "T":
+		for member in members:
+			if bool(member.get("carrier", false)):
+				attack_site = String(member.get("site", ""))
+	var context := {
+		"phase": "planted" if (planted and team_name == "CT") else "live",
+		"seconds_left": float(RoundManager.time_remaining),
+		"bomb_site": bomb_site,
+		"attack_site": attack_site,
+		"members": members,
+		"reason": "retake" if planted else "live",
+	}
+	var result := plan.update(now, context)
+	if not bool(result.get("changed", false)):
+		return
+	_apply_plan_orders(team_name, result)
+	GameState.team_plan_version = int(result.get("version", plan.version))
+	GameState.team_plan_snapshot = {
+		"team": team_name,
+		"version": int(result.get("version", plan.version)),
+		"reason": String(result.get("reason", "")),
+		"phase": String(context["phase"]),
+		"orders": (result.get("orders", {}) as Dictionary).duplicate(true),
+	}
+
+
+func _plan_members(team_name: String, want_travel: bool, bomb_position: Vector3) -> Array:
+	var members: Array = []
+	for child in get_children():
+		if not child is CharacterBody3D:
+			continue
+		var actor := child as CharacterBody3D
+		if String(actor.get("team")) != team_name or bool(actor.get("is_dead")):
+			continue
+		var brain := actor.get_node_or_null("TacticalBotBrain")
+		if brain == null:
+			continue
+		var entry := {
+			"id": actor.get_instance_id(),
+			"site": String(brain.get("plant_site_label")),
+			"role": String(brain.get("objective_role")),
+			"carrier": bool(brain.get("bomb_carrier")),
+			"has_kit": bool(actor.get("has_defuse_kit")),
+			"travel": {},
+			"bomb_travel": INF,
+		}
+		if want_travel:
+			var navigation: Variant = brain.get("_navigation")
+			var travel := {}
+			for label in ["A", "B"]:
+				var target: Vector3 = _site_targets.get(label, Vector3.INF)
+				if target.is_finite():
+					travel[label] = TeamBrain.route_seconds(navigation, actor.global_position, target)
+			entry["travel"] = travel
+		if bomb_position.is_finite():
+			entry["bomb_travel"] = TeamBrain.route_seconds(
+				brain.get("_navigation"), actor.global_position, bomb_position
+			)
+		members.append(entry)
+	return members
+
+
+func _apply_plan_orders(team_name: String, result: Dictionary) -> void:
+	var orders: Dictionary = result.get("orders", {}) as Dictionary
+	var plan_version := int(result.get("version", 0))
+	var order_reason := String(result.get("reason", ""))
+	var bomb_position := Vector3.INF
+	if c4_device != null and is_instance_valid(c4_device):
+		bomb_position = c4_device.global_position
+	for child in get_children():
+		if not child is CharacterBody3D:
+			continue
+		var actor := child as CharacterBody3D
+		if String(actor.get("team")) != team_name or bool(actor.get("is_dead")):
+			continue
+		var order: Dictionary = orders.get(actor.get_instance_id(), {}) as Dictionary
+		if order.is_empty():
+			continue
+		var brain := actor.get_node_or_null("TacticalBotBrain")
+		if brain == null:
+			continue
+		var role := String(order.get("role", "defend_site"))
+		var site := String(order.get("site", ""))
+		var target: Vector3 = _site_targets.get(site, Vector3.INF)
+		if role in ["retake", "defuse"]:
+			target = bomb_position
+		brain.call("apply_team_order", role, site, target, plan_version, order_reason)
+
+
+func _nearest_site_label(position: Vector3) -> String:
+	if not position.is_finite():
+		return ""
+	var best := ""
+	var best_distance := INF
+	for label in _site_targets:
+		var target: Vector3 = _site_targets[label]
+		if not target.is_finite():
+			continue
+		var distance := position.distance_squared_to(target)
+		if distance < best_distance:
+			best_distance = distance
+			best = String(label)
+	return best
+
+
+func _record_plan_intel(team_name: String, world_position: Vector3) -> void:
+	if not GameState.team_brain_enabled:
+		return
+	var site := _nearest_site_label(world_position)
+	if site.is_empty():
+		return
+	if team_name == "CT" and _ct_plan != null:
+		_ct_plan.note_report(site, _plan_clock)
+	elif team_name == "T" and _t_plan != null:
+		_t_plan.note_report(site, _plan_clock)
+
 
 func load_for_level(level_data: Dictionary, staged: bool = false) -> void:
 	_load_generation += 1
@@ -228,6 +382,18 @@ func _assign_bomb_roles(level_data: Dictionary) -> void:
 	var primary_site := "A" if String(primary_objective.get("id", "")).to_lower().contains("a") else "B"
 	var secondary_target := Vector3(float(secondary_objective.get("x", 0.0)), float(secondary_objective.get("y", 1.15)), float(secondary_objective.get("z", 0.0)))
 	var secondary_site := "A" if String(secondary_objective.get("id", "")).to_lower().contains("a") else "B"
+	_site_targets = {}
+	_site_targets[primary_site] = primary_target
+	if secondary_site != primary_site:
+		_site_targets[secondary_site] = secondary_target
+	_ct_plan = null
+	_t_plan = null
+	_plan_clock = 0.0
+	_plan_tick = 0.0
+	if GameState.team_brain_enabled:
+		GameState.team_plan_version = 1
+		GameState.team_plan_travel_seconds = {}
+		GameState.team_plan_snapshot = {}
 	var t_carrier_enabled := GameState.player_team != "T" and not t_actors.is_empty()
 	# R59-A: one team plan decides the T site and the CT split when the switch is
 	# on; with it off the original fixed assignment below is used unchanged.
@@ -257,9 +423,8 @@ func _assign_bomb_roles(level_data: Dictionary) -> void:
 			"site": attack_site,
 			"seconds": costs.get(attack_site, 0.0),
 			"other_seconds": costs.get(other_site, 0.0),
-			"version": GameState.team_plan_version + 1,
+			"version": 1,
 		}
-		GameState.team_plan_version += 1
 	for index in range(t_actors.size()):
 		var actor := t_actors[index]
 		actor.set_meta("squad_role_index", index)
@@ -282,6 +447,18 @@ func _assign_bomb_roles(level_data: Dictionary) -> void:
 			)
 		if t_carrier_enabled and index == 0:
 			_bomb_carrier_actor = actor
+	if GameState.team_brain_enabled and not t_actors.is_empty():
+		_t_plan = TeamPlan.new()
+		_t_plan.configure("T")
+		var initial_t: Array = []
+		for index in range(t_actors.size()):
+			initial_t.append({
+				"id": t_actors[index].get_instance_id(),
+				"site": attack_site if index < 2 else other_site,
+				"role": "plant" if index == 0 else ("support" if index == 1 else "diversion"),
+			})
+		var t_orders := _t_plan.register_initial(initial_t)
+		_apply_plan_orders("T", {"orders": t_orders, "version": 1, "reason": "initial"})
 	if c4_device != null and is_instance_valid(c4_device):
 		c4_device.call("set_carried", "T", _bomb_carrier_actor.get_instance_id() if is_instance_valid(_bomb_carrier_actor) else 0)
 	for index in range(ct_actors.size()):
@@ -303,6 +480,19 @@ func _assign_bomb_roles(level_data: Dictionary) -> void:
 			actor.set("has_defuse_kit", true)
 			if actor.has_method("set_ai_defuse_kit"):
 				actor.call("set_ai_defuse_kit", true)
+	if GameState.team_brain_enabled and not ct_actors.is_empty():
+		_ct_plan = TeamPlan.new()
+		_ct_plan.configure("CT")
+		var initial_ct: Array = []
+		for index in range(ct_actors.size()):
+			var brain := ct_actors[index].get_node_or_null("TacticalBotBrain")
+			initial_ct.append({
+				"id": ct_actors[index].get_instance_id(),
+				"site": String(brain.get("plant_site_label")) if brain != null else "",
+				"role": "defend_site",
+			})
+		var ct_orders := _ct_plan.register_initial(initial_ct)
+		_apply_plan_orders("CT", {"orders": ct_orders, "version": 1, "reason": "initial"})
 
 func _sync_team_economy() -> void:
 	var team_money_totals := {"T": 0, "CT": 0}
@@ -375,6 +565,9 @@ func _remember_round_loadout(actor: CharacterBody3D) -> void:
 func _on_actor_killed(_actor_name: String, _team: String, actor: CharacterBody3D) -> void:
 	if GameState.is_competitive_level():
 		_remember_round_loadout(actor)
+	# A defender dying at a site is real intel that the site is under pressure.
+	if GameState.team_brain_enabled and _team == "CT" and _ct_plan != null:
+		_ct_plan.note_death(_nearest_site_label(actor.global_position), _plan_clock)
 	if c4_device == null or not is_instance_valid(c4_device) or not bool(c4_device.call("is_carried_by", actor)):
 		return
 	if c4_device != null and is_instance_valid(c4_device) and String(c4_device.get("device_state")) == "carried":
@@ -388,6 +581,7 @@ func _on_actor_ai_spot(
 	world_position: Vector3, enemy_team: String, spotter: CharacterBody3D
 ) -> void:
 	_broadcast_teammate_report(world_position, enemy_team, String(spotter.get("team")), spotter)
+	_record_plan_intel(String(spotter.get("team")), world_position)
 	if String(spotter.get("team")) == GameState.player_team:
 		radio_report.emit(
 			String(spotter.get("display_name")), _report_area(spotter.global_position) + "发现敌方，注意交火"
