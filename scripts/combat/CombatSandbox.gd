@@ -88,15 +88,8 @@ func _tick_team_plan(team_name: String, plan: TeamPlan, now: float) -> void:
 	var result := plan.update(now, context)
 	if not bool(result.get("changed", false)):
 		return
+	result["phase"] = context["phase"]
 	_apply_plan_orders(team_name, result)
-	GameState.team_plan_version = int(result.get("version", plan.version))
-	GameState.team_plan_snapshot = {
-		"team": team_name,
-		"version": int(result.get("version", plan.version)),
-		"reason": String(result.get("reason", "")),
-		"phase": String(context["phase"]),
-		"orders": (result.get("orders", {}) as Dictionary).duplicate(true),
-	}
 
 
 func _plan_members(team_name: String, want_travel: bool, bomb_position: Vector3) -> Array:
@@ -139,6 +132,14 @@ func _apply_plan_orders(team_name: String, result: Dictionary) -> void:
 	var orders: Dictionary = result.get("orders", {}) as Dictionary
 	var plan_version := int(result.get("version", 0))
 	var order_reason := String(result.get("reason", ""))
+	GameState.team_plan_version = plan_version
+	GameState.team_plan_snapshot = {
+		"team": team_name,
+		"version": plan_version,
+		"reason": order_reason,
+		"phase": String(result.get("phase", "")),
+		"orders": orders.duplicate(true),
+	}
 	var bomb_position := Vector3.INF
 	if c4_device != null and is_instance_valid(c4_device):
 		bomb_position = c4_device.global_position

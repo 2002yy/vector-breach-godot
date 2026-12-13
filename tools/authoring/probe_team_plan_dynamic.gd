@@ -16,6 +16,7 @@ var _main: Node3D
 var _sandbox: Node
 var _round_manager: Node
 var _samples: Array = []
+var _marks: Array = []
 
 
 func _initialize() -> void:
@@ -66,13 +67,36 @@ func _run() -> void:
 
 	var ct_actors := _team_actors("CT")
 	var site_targets := _site_targets(ct_actors)
+	# Controlled baseline: re-seed the plan so an earlier real firefight report
+	# cannot be credited to the injected intel below. This is a fixture reset,
+	# not a production path.
+	var plan: RefCounted = _sandbox.get("_ct_plan")
+	var baseline_version := 1
+	if plan != null:
+		var members: Array = []
+		for index in range(ct_actors.size()):
+			var actor: CharacterBody3D = ct_actors[index]
+			var actor_brain: Node = actor.get_node_or_null("TacticalBotBrain")
+			members.append({
+				"id": actor.get_instance_id(),
+				# Controlled uneven split (3/1 for four bots) so the reinforcement
+				# rule has a genuine gap to close; production uses the alternating
+				# split from TeamBrain.
+				"site": "A" if index < ct_actors.size() - 1 else "B",
+				"role": "defend_site",
+			})
+		plan.call("configure", "CT")
+		var seed_orders: Dictionary = plan.call("register_initial", members)
+		_sandbox.call("_apply_plan_orders", "CT", {
+			"orders": seed_orders, "version": baseline_version, "reason": "initial", "phase": "live",
+		})
 	var initial := _snapshot("initial")
 	var initial_orders: Dictionary = initial.get("orders", {}) as Dictionary
 	var counts := _site_counts(initial_orders)
 	_mark("initial_assignment", initial, {"site_counts": counts})
 
 	# --- 2. reinforcement on two genuine-shaped reports ---------------------
-	var report_site := "B" if int(counts.get("A", 0)) <= int(counts.get("B", 0)) else "A"
+	var report_site := "A" if int(counts.get("A", 0)) <= int(counts.get("B", 0)) else "B"
 	var report_target: Vector3 = site_targets.get(report_site, Vector3.ZERO)
 	var spotter := _first_actor(ct_actors)
 	if spotter != null:
@@ -85,6 +109,7 @@ func _run() -> void:
 		"report_site": report_site,
 		"site_counts": reinforce_counts,
 		"orders_moved": _moved_orders(initial_orders, reinforced.get("orders", {}) as Dictionary),
+		"version_delta": int(reinforced.get("version", 0)) - baseline_version,
 	})
 
 	# --- 3. plant: retake / save split by the clock -------------------------
@@ -93,7 +118,7 @@ func _run() -> void:
 	_round_manager.call("plant_bomb", "A")
 	var c4 := _main.get_node("C4Device")
 	c4.call("plant_at", bomb_target, "A")
-	_round_manager.set("time_remaining", 60.0)
+	_round_manager.set("time_remaining", 30.0)
 	await _advance(60)
 	var planted := _snapshot("planted")
 	var orders: Dictionary = planted.get("orders", {}) as Dictionary
@@ -122,7 +147,7 @@ func _run() -> void:
 	var start_distance := -1.0
 	if retaker != null:
 		start_distance = retaker.global_position.distance_to(bomb_target)
-		for step in range(4):
+		for step in range(6):
 			await _advance(60)
 			if not is_instance_valid(retaker) or bool(retaker.get("is_dead")):
 				break
@@ -140,9 +165,10 @@ func _run() -> void:
 		"initial": initial,
 		"reinforced": reinforced,
 		"planted": planted,
+		"marks": _marks,
 		"movement": movement,
 		"retaker_start_distance": snappedf(start_distance, 0.01),
-		"version_events": _samples.duplicate(true),
+		"plan_events": _samples.duplicate(true),
 	}
 	var file := FileAccess.open(output, FileAccess.WRITE)
 	if file == null:
@@ -218,7 +244,7 @@ func _snapshot(tag: String) -> Dictionary:
 		var brain: Node = child.get_node_or_null("TacticalBotBrain")
 		if brain == null:
 			continue
-		rows[String(child.get_instance_id())] = {
+		rows[str(child.get_instance_id())] = {
 			"site": String(brain.get("plant_site_label")),
 			"target": var_to_str(brain.get("objective_target")),
 			"order_role": String(brain.get("team_order_role")),
@@ -260,4 +286,5 @@ func _mark(tag: String, snapshot: Dictionary, extra: Dictionary) -> void:
 		"phase": String(snapshot.get("phase", "")),
 	}
 	row.merge(extra, true)
+	_marks.append(row)
 	print("PLAN_MARK ", JSON.stringify(row))
