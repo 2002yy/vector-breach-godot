@@ -4,23 +4,26 @@
 
 空间清理（2026-10-29）：两次清理共删除10个被替代的导出/负测PCK，逻辑合计约13.55GiB；实际空间以清理收据的时间快照为准。原版资产、活动缓存、最新基线与桌面试玩包及所有日志收据保留；历史证据路径中的旧PCK可能需重建。见 [清理与保护核验](REPOSITORY_CLEANUP_2026-10-29.md)。清理后已恢复开发；旧章节中的可用空间为当时快照。
 
-## 当前批：R59-C 策略 AI 综合验收与交付准备（2026-12-13）
+## 当前批：R59 发布收口 → R60（2026-12-14）
 
-基线 `641abfe`（#162 已合并，TeamBrain 默认关闭）。
+基线 main `4773e88`；发布修复 `578cd77`（`r59c/release-pipeline`）。
 
-R59-C 代码：T 方复用临时支援任务（携弹者不征用、站点留人、10 s 冷却、每回合最多 3 次）；
-新增 T/CT 独立开关 `team_brain_t_enabled` / `team_brain_ct_enabled`；
-新增多回合探针 `probe_match_rounds.gd`。
+发布 `R59C_RELEASE_2026-12-13.md`：atlas 把作者侧 `.import`（Godot 在导入/导出时重写的
+生成文件）当成冻结身份，第 1 步在项目被打开过后必然失败，第 4 步 shipped 修正永远跑不到。
+现按作者资产 / 编译资源 / 发布资源三种身份分开；导出新增 `--resume`（复用已导出主 PCK）
+与工具哈希。出厂包三图探针又暴露 shipped-only 缺陷：`Script.get_property_default_value()`
+在 `.gdc` 里对 `@export` 返回 null，AI 每个导航 tick 报 Nil to float；改为从
+`PlayerController` 实例读取默认值后重新完整导出一次。
 
-整场 `R59C_FULLMATCH_2026-12-13.md`（三图、种子 1、旧/新整场 + Inferno B/C 分侧）：
-组合把 CT 胜场 Inferno 3→6、Mirage 1→7、Dustline 比分 0:7→3:7；Inferno 新 AI 出现 2 次拆包、
-旧 AI 三图 0 次；旧 T 整场同样大量安放（Inferno 6/9、Mirage 9/10），再次证明短窗口偏差。
-**分侧归因：只开 T 时 CT 3→4、只开 CT 时 CT 3→3（但有 2 次拆包），两侧都开才 3→6。
-即 Inferno 的反转是交互效应，T 与 CT 单独都不通过默认开启资格。TeamBrain 保持默认关闭。**
+包：`D:\VectorBreach\releases\VectorBreach-playtest-20261213-candidate\candidate`
+（EXE `2b9f079a…`，主 PCK `2b03e853…` / 3,619,870,930 B，侧车 `c748845d…` / 1,634,192 B）。
+44 文件门禁、26 切片挂载、真实 EXE 启动、三图 derived radar ready（9/9/8）与静态合批
+非零组数（891/511/503）均通过；`activation_allowed=false`，人工画面验收仍待做。
+TeamBrain 默认关闭，移动 `Current`，T/CT 实验开关保留。
+旧包 20261212 归档到 `releases\_archive\VectorBreach-playtest-20261212-retired-20261214` 后
+回收二进制（5.41 GB）。
 
-未完成：Mirage/Dustline 的分侧整场、第二种子复验、Modern CS 当前源码三图移动资格、新试玩包。
-
-未完成：三图 × 2 种子 × ≥3 回合的整场验收、Modern CS 当前源码三图移动资格、新试玩包。
+下一步：R60-A 个人效用决策（解决固定行为优先级与行为竞争），不再新增 R59 子批次。
 
 ## 前批：R59-B 战斗协作与策略验收（2026-12-13）
 

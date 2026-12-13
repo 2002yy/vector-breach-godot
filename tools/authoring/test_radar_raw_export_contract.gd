@@ -55,11 +55,17 @@ func _run() -> void:
 	data = {
 		"source": source,
 		"source_sha256": FileAccess.get_sha256(source),
-		"source_import_sha256": FileAccess.get_sha256(source + ".import"),
+		# Godot rewrites `.import` during import and export, so the atlas records a
+		# snapshot that drifts. It is not an author identity: the raw source and
+		# level bytes are. The shipped receipt binds the real packaged bytes later.
+		"source_import_sha256": "0".repeat(64),
 		"level_sha256": "a".repeat(64)
 	}
 	_write(BASE + "atlas.json", JSON.stringify(data))
-	_check(await _verify(), "legacy raw author import")
+	_check(await _verify(), "stale import snapshot is not an author identity")
+	_write(source, "tampered source")
+	_check(not await _verify(), "author mode still binds the raw source")
+	_write(source, "original source")
 	var remap := ConfigFile.new()
 	remap.set_value("remap", "path", COMPILED)
 	remap.save(source + ".import")

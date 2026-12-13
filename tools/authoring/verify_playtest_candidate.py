@@ -27,6 +27,10 @@ def source_manifest(repo: Path) -> dict:
 
     Assets are bound by package receipts instead. Untracked runtime files fail
     closed so a newly created production module cannot silently be omitted.
+    Untracked `.uid` sidecars are generated import metadata: Godot recreates them
+    whenever the project is opened or exported, so treating them as production
+    files made every export after the first one fail. Committed `.uid` files stay
+    in the inventory because they are part of the checked-in source.
     Both index and working bytes must match HEAD; source WIP is not an export
     baseline even if a caller records its matching fingerprint.
     """
@@ -55,7 +59,7 @@ def source_manifest(repo: Path) -> dict:
     def included(name: str) -> bool:
         return bool(name) and not name.startswith("scripts/tests/")
 
-    if any(included(name) for name in untracked):
+    if any(included(name) and not name.endswith(".uid") for name in untracked):
         raise ValueError(
             "Untracked runtime source: commit production paths before export"
         )

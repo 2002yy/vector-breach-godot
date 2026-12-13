@@ -74,12 +74,9 @@ func _run() -> void:
 		)
 	)
 
-	_check(Atlas.import_identity_matches(data, "a".repeat(64)))
-	_check(not Atlas.import_identity_matches(data, "b".repeat(64)))
 	var missing_import := data.duplicate(true)
 	missing_import.erase("source_import_sha256")
 	_check(not Atlas.valid_manifest(missing_import, "synthetic"))
-	_check(not Atlas.import_identity_matches(missing_import, "a".repeat(64)))
 	_check(not Atlas.valid_manifest(data, "other"))
 	_check(Atlas.world_uv(Vector2(30, 30), data.world_rect).is_equal_approx(Vector2(0.5, 0.25)))
 	_check(Atlas.nearest_layer(data.layers, 0.0) == 0)

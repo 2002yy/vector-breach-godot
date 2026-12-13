@@ -7,18 +7,23 @@ static var _cached_defaults: Dictionary = {}
 
 
 static func current_defaults() -> Dictionary:
-	# The production Player.tscn currently has no overrides for these exports.
-	# Read the defaults rather than maintaining a second AI movement table.
+	# `Script.get_property_default_value()` returns null for exported properties in
+	# an exported build (the editor keeps that metadata, the shipped `.gdc` does
+	# not). Reading it there made every AI navigation tick fail with "Nil to
+	# float". Instantiate the script instead: exported defaults are applied on
+	# instantiation in both editor and shipped builds, and the sample is freed
+	# immediately. Values stay derived from PlayerController, never a copy.
 	if _cached_defaults.is_empty():
 		var definition: Script = PlayerDefinition
+		var sample = definition.new()
 		_cached_defaults = {
-			"run": definition.get_property_default_value(&"run_speed"),
-			"walk": definition.get_property_default_value(&"quiet_walk_speed"),
-			"crouch": definition.get_property_default_value(&"crouch_speed"),
-			"water_shallow":
-			definition.get_property_default_value(&"shallow_water_speed_multiplier"),
-			"water_deep": definition.get_property_default_value(&"deep_water_speed_multiplier"),
+			"run": float(sample.run_speed),
+			"walk": float(sample.quiet_walk_speed),
+			"crouch": float(sample.crouch_speed),
+			"water_shallow": float(sample.shallow_water_speed_multiplier),
+			"water_deep": float(sample.deep_water_speed_multiplier),
 		}
+		sample.free()
 	return _cached_defaults.duplicate()
 
 

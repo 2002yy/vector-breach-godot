@@ -19,11 +19,13 @@ func _run() -> void:
 			var atlas_path := directory + "atlas.json"
 			var data: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(atlas_path))
 			assert(FileAccess.get_sha256(data.source) == data.source_sha256)
-			assert(
-				FileAccess.get_sha256(String(data.source) + ".import") == data.source_import_sha256
-			)
 			var level_path: String = "res://data/levels/" + level + ".json"
 			assert(FileAccess.get_sha256(level_path) == data.level_sha256)
+			var config := ConfigFile.new()
+			assert(config.load(String(data.source) + ".import") == OK)
+			var compiled := String(config.get_value("remap", "path"))
+			assert(compiled.begins_with("res://.godot/imported/"))
+			assert(FileAccess.file_exists(compiled))
 			entries.append(
 				{
 					"level": level,

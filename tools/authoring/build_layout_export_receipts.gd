@@ -55,7 +55,9 @@ func _initialize() -> void:
 			receipt.compiled_sha256 = FileAccess.get_sha256(receipt.compiled)
 			receipt.shipped_import_sha256 = FileAccess.get_sha256(String(row.source) + ".import")
 			assert(String(receipt.compiled_sha256).length() == 64)
-			var temporary: String = args[2] + "." + row.level + ".json"
+			# Build scratch stays in user://; the candidate directory must only ever
+			# contain the three shipped artifacts plus their final sidecar.
+			var temporary: String = "user://layout-receipt-" + row.level + ".json"
 			FileAccess.open(temporary, FileAccess.WRITE).store_string(JSON.stringify(receipt))
 			assert(pack.add_file(String(row.manifest_path) + ".export.json", temporary) == OK)
 		if args.size() > 3:
@@ -70,7 +72,7 @@ func _initialize() -> void:
 				for name in files:
 					var raw := FileAccess.get_file_as_bytes(directory + name)
 					assert(not raw.is_empty())
-					var temporary: String = args[2] + ".radar-" + row.level + "-" + name
+					var temporary: String = "user://layout-radar-" + row.level + "-" + name
 					FileAccess.open(temporary, FileAccess.WRITE).store_buffer(raw)
 					assert(pack.add_file(directory + name, temporary) == OK)
 		assert(pack.flush() == OK)

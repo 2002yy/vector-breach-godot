@@ -18,19 +18,27 @@ func _run() -> void:
 			var atlas_path := directory + "atlas.json"
 			var data: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(atlas_path))
 			var source: String = data.source
+			# Author identity is the raw source and the level data. `.import` is a
+			# generated, machine-local file: Godot rewrites it during import and
+			# `--export-release`, so its recorded hash is a snapshot, never a gate.
+			# What must be real is the remap target this build actually reads.
 			assert(FileAccess.get_sha256(source) == data.source_sha256)
-			assert(FileAccess.get_sha256(source + ".import") == data.source_import_sha256)
 			var level_path: String = "res://data/levels/" + level + ".json"
 			assert(FileAccess.get_sha256(level_path) == data.level_sha256)
 			var config := ConfigFile.new()
 			assert(config.load(source + ".import") == OK)
 			var compiled := String(config.get_value("remap", "path"))
+			assert(compiled.begins_with("res://.godot/imported/"))
+			assert(compiled.ends_with(".scn"))
+			assert(FileAccess.file_exists(compiled))
+			var author_import_sha := FileAccess.get_sha256(source + ".import")
+			assert(author_import_sha.length() == 64)
 			var receipt := {
 				"schema": 1,
 				"compiled": compiled,
 				"compiled_sha256": FileAccess.get_sha256(compiled),
 				"atlas_sha256": FileAccess.get_sha256(atlas_path),
-				"shipped_import_sha256": FileAccess.get_sha256(source + ".import")
+				"shipped_import_sha256": author_import_sha
 			}
 			for key in ["source", "source_sha256", "source_import_sha256", "level_sha256"]:
 				receipt[key] = data[key]
