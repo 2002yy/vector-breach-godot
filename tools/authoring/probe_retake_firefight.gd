@@ -71,7 +71,6 @@ func _run() -> void:
 	_sandbox = _main.get_node("CombatSandbox")
 	_round_manager = root.get_node("RoundManager")
 	_sandbox.connect("ai_shot", _on_ai_shot)
-	_sandbox.connect("ai_damaged", _on_ai_damaged)
 	_round_manager.call("set_live")
 	await _advance(20)
 
@@ -85,6 +84,9 @@ func _run() -> void:
 		player.hide()
 
 	_collect_actors()
+	for actor in _ct_actors + _t_actors:
+		if is_instance_valid(actor) and (actor as Node).has_signal("ai_damaged"):
+			(actor as Node).connect("ai_damaged", _on_ai_damaged.bind(actor))
 	var sites := _site_targets()
 	var bomb_site := "A" if sites.has("A") else "B"
 	_bomb = sites.get(bomb_site, Vector3.ZERO)
