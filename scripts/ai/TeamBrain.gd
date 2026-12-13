@@ -17,6 +17,7 @@ const JITTER_SCORE := 3.0
 const JITTER_M := 4.0
 ## R59-A dynamic layer: how much intel justifies stripping a defender.
 const REINFORCE_MIN_INTEL := 2
+const SUPPORT_MAX_TRAVEL_S := 10.0
 const DEFUSE_SECONDS_WITH_KIT := 5.0
 const DEFUSE_SECONDS_WITHOUT_KIT := 10.0
 
@@ -212,6 +213,52 @@ static func choose_reinforcement(members: Array, intel: Dictionary) -> Dictionar
 		"travel_seconds": best_travel,
 		"reason": "reinforce",
 	}
+
+
+static func choose_supporter(members: Array, max_travel: float = SUPPORT_MAX_TRAVEL_S) -> Dictionary:
+	"""Pick one defender to join a teammate's fight, never the whole squad.
+
+	`members` is `[{id, site, in_fight, fight_travel}]` from live actors. Rules:
+
+	* somebody must actually be in a fight (`in_fight`), otherwise there is
+	  nothing to support;
+	* the supporter cannot be a fighter already;
+	* its site must keep at least one defender, so support never empties a site;
+	* the trip must be finite, more than half a second and within `max_travel`;
+	* the closest candidate by path time goes, and only one is ever returned.
+
+	`{}` means "no support task", which is the default and the anti-stacking
+	result.
+	"""
+	var fighters := 0
+	var counts := {"A": 0, "B": 0}
+	for member in members:
+		if bool(member.get("in_fight", false)):
+			fighters += 1
+		var site := String(member.get("site", ""))
+		if counts.has(site):
+			counts[site] += 1
+	if fighters == 0:
+		return {}
+	var best_id := 0
+	var best_travel := INF
+	var best_site := ""
+	for member in members:
+		if bool(member.get("in_fight", false)):
+			continue
+		var travel := float(member.get("fight_travel", INF))
+		if not is_finite(travel) or travel < 0.5 or travel > max_travel:
+			continue
+		var site := String(member.get("site", ""))
+		if counts.has(site) and int(counts[site]) <= 1:
+			continue
+		if travel < best_travel:
+			best_travel = travel
+			best_id = int(member.get("id", 0))
+			best_site = site
+	if best_id == 0:
+		return {}
+	return {"id": best_id, "travel_seconds": best_travel, "site": best_site}
 
 
 static func plan_retake(members: Array, seconds_left: float) -> Dictionary:

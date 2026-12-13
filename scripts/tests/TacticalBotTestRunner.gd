@@ -168,6 +168,7 @@ func _test_team_brain() -> void:
 
 func _test_team_plan_authority() -> void:
 	var TeamPlan = preload("res://scripts/ai/TeamPlan.gd")
+	var TeamBrain = preload("res://scripts/ai/TeamBrain.gd")
 	var plan = TeamPlan.new()
 	plan.configure("CT")
 	var members := [
@@ -235,6 +236,61 @@ func _test_team_plan_authority() -> void:
 	}
 	retake_plan.update(20.0, short_clock)
 	_assert_equal(String(retake_plan.reason), "clock", "too little time is reported as a clock problem, not a failed retake")
+
+	# --- R59-B: temporary support task, then restore ---------------------
+	var support_members := [
+		{"id": 1, "site": "A", "role": "defend_site"},
+		{"id": 2, "site": "A", "role": "defend_site"},
+		{"id": 3, "site": "B", "role": "defend_site"},
+		{"id": 4, "site": "B", "role": "defend_site"},
+	]
+	_assert_true(TeamBrain.choose_supporter([]).is_empty(), "no teammates means no support")
+	var supporter := TeamBrain.choose_supporter([
+		{"id": 1, "site": "A", "in_fight": false, "fight_travel": 6.0},
+		{"id": 2, "site": "A", "in_fight": false, "fight_travel": 9.0},
+		{"id": 3, "site": "B", "in_fight": true, "fight_travel": 0.0},
+		{"id": 4, "site": "B", "in_fight": false, "fight_travel": 2.0},
+	])
+	_assert_equal(int(supporter.get("id", 0)), 4, "the closest non-fighter supports")
+	var alone := TeamBrain.choose_supporter([
+		{"id": 1, "site": "A", "in_fight": false, "fight_travel": 3.0},
+		{"id": 2, "site": "B", "in_fight": true, "fight_travel": 0.0},
+	])
+	_assert_true(alone.is_empty(), "the only defender of a site never leaves it")
+	var too_far := TeamBrain.choose_supporter([
+		{"id": 1, "site": "A", "in_fight": false, "fight_travel": 40.0},
+		{"id": 2, "site": "A", "in_fight": false, "fight_travel": 3.0},
+		{"id": 3, "site": "B", "in_fight": true, "fight_travel": 0.0},
+		{"id": 4, "site": "B", "in_fight": false, "fight_travel": 2.0},
+	])
+	_assert_equal(int(too_far.get("id", 0)), 4, "an unreachable support is not elected")
+
+	var support_plan = TeamPlan.new()
+	support_plan.configure("CT")
+	support_plan.register_initial(support_members)
+	var fight_ctx := {
+		"phase": "live", "seconds_left": 90.0,
+		"members": [
+			{"id": 1, "site": "A", "in_fight": false, "fight_travel": 6.0},
+			{"id": 2, "site": "A", "in_fight": false, "fight_travel": 9.0},
+			{"id": 3, "site": "B", "in_fight": true, "fight_travel": 0.0},
+			{"id": 4, "site": "B", "in_fight": false, "fight_travel": 2.0},
+		],
+		"fight_position": Vector3(1.0, 0.0, 1.0),
+	}
+	var started := support_plan.update(10.0, fight_ctx)
+	_assert_true(bool(started["changed"]), "an active fight starts one support task")
+	_assert_equal(String(started["orders"][4].get("role", "")), "support_fight", "the supporter gets a temporary task")
+	_assert_equal(support_plan.version, 2, "the support task bumps the plan version")
+	var stable := support_plan.update(11.0, fight_ctx)
+	_assert_true(not bool(stable["changed"]), "an active support task is not re-issued every tick")
+	var expired := support_plan.update(19.0, fight_ctx)
+	_assert_true(bool(expired["changed"]), "the support task expires")
+	_assert_equal(String(expired["orders"][4].get("role", "")), "defend_site", "the original site order is restored")
+	_assert_equal(String(support_plan.reason), "support_expired", "the plan reason records the expiry")
+	var cooling := support_plan.update(21.0, fight_ctx)
+	_assert_true(not bool(cooling["changed"]), "the cooldown blocks an immediate re-support")
+	_assert_equal(support_plan.version, 3, "a blocked support does not bump the version")
 
 	var t_plan = TeamPlan.new()
 	t_plan.configure("T")

@@ -7,7 +7,7 @@
 ##
 ## Usage:
 ##   godot --headless --path <repo> --script tools/authoring/probe_team_plan.gd \
-##     -- <output.json> <level-id> <on|off>
+##     -- <output.json> <level-id> <on|off> [seed]
 
 var _main: Node3D
 
@@ -25,8 +25,10 @@ func _run() -> void:
 	var output: String = args[0]
 	var level_id: String = args[1]
 	var enabled: bool = args[2] == "on"
+	var seed: int = int(args[3]) if args.size() > 3 else 1
 	Engine.physics_ticks_per_second = 60
 	var game := root.get_node("GameState")
+	game.set("match_serial", seed - 1)
 	game.set("team_brain_enabled", enabled)
 	game.set("team_plan_version", 0)
 	game.set("team_plan_travel_seconds", {})
@@ -58,12 +60,22 @@ func _run() -> void:
 	var sandbox: Node = _main.get_node("CombatSandbox")
 	var objectives: Array = []
 	var carriers: Array = []
+	var defenders: Array = []
 	for actor in sandbox.get_children():
 		if not actor is CharacterBody3D or not actor.has_node("TacticalBotBrain"):
 			continue
+		var brain: Node = actor.get_node("TacticalBotBrain")
+		if String(actor.get("team")) == "CT":
+			defenders.append({
+				"name": String(actor.get("display_name")),
+				"role": String(brain.get("objective_role")),
+				"site": String(brain.get("plant_site_label")),
+				"order": String(brain.get("team_order_role")),
+				"kit": bool(actor.get("has_defuse_kit")),
+			})
+			continue
 		if String(actor.get("team")) != "T":
 			continue
-		var brain: Node = actor.get_node("TacticalBotBrain")
 		var row := {
 			"name": String(actor.get("display_name")),
 			"role": String(brain.get("objective_role")),
@@ -88,10 +100,13 @@ func _run() -> void:
 	var report := {
 		"schema": 1,
 		"enabled": enabled,
+		"seed": seed,
 		"level": level_id,
 		"plan_version": int(game.get("team_plan_version")),
 		"plan_travel": game.get("team_plan_travel_seconds"),
+		"plan_snapshot": game.get("team_plan_snapshot"),
 		"t_assignments": objectives,
+		"ct_assignments": defenders,
 		"carrier_site": carriers[0]["site"] if not carriers.is_empty() else "",
 		"plant_site": plant_site,
 		"plant_frame": plant_frame,

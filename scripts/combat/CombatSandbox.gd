@@ -72,6 +72,9 @@ func _tick_team_plan(team_name: String, plan: TeamPlan, now: float) -> void:
 	var members := _plan_members(team_name, want_travel, bomb_position)
 	if members.is_empty():
 		return
+	var fight_position := _fight_position(members, team_name)
+	if fight_position.is_finite():
+		_attach_fight_travel(members, fight_position)
 	var attack_site := ""
 	if team_name == "T":
 		for member in members:
@@ -83,6 +86,7 @@ func _tick_team_plan(team_name: String, plan: TeamPlan, now: float) -> void:
 		"bomb_site": bomb_site,
 		"attack_site": attack_site,
 		"members": members,
+		"fight_position": fight_position,
 		"reason": "retake" if planted else "live",
 	}
 	var result := plan.update(now, context)
@@ -90,6 +94,34 @@ func _tick_team_plan(team_name: String, plan: TeamPlan, now: float) -> void:
 		return
 	result["phase"] = context["phase"]
 	_apply_plan_orders(team_name, result)
+
+
+func _fight_position(members: Array, team_name: String) -> Vector3:
+	if team_name != "CT":
+		return Vector3.INF
+	var first := Vector3.INF
+	for member in members:
+		if not bool(member.get("in_fight", false)):
+			continue
+		var position: Vector3 = member.get("position", Vector3.INF)
+		if position.is_finite() and not first.is_finite():
+			first = position
+	return first
+
+
+func _attach_fight_travel(members: Array, fight_position: Vector3) -> void:
+	for member in members:
+		if bool(member.get("in_fight", false)):
+			continue
+		var actor := instance_from_id(int(member.get("id", 0)))
+		if not actor is CharacterBody3D:
+			continue
+		var brain: Node = (actor as CharacterBody3D).get_node_or_null("TacticalBotBrain")
+		if brain == null:
+			continue
+		member["fight_travel"] = TeamBrain.route_seconds(
+			brain.get("_navigation"), (actor as CharacterBody3D).global_position, fight_position
+		)
 
 
 func _plan_members(team_name: String, want_travel: bool, bomb_position: Vector3) -> Array:
@@ -103,13 +135,18 @@ func _plan_members(team_name: String, want_travel: bool, bomb_position: Vector3)
 		var brain := actor.get_node_or_null("TacticalBotBrain")
 		if brain == null:
 			continue
+		var brain_state := int(brain.get("state"))
 		var entry := {
 			"id": actor.get_instance_id(),
 			"site": String(brain.get("plant_site_label")),
 			"role": String(brain.get("objective_role")),
 			"carrier": bool(brain.get("bomb_carrier")),
 			"has_kit": bool(actor.get("has_defuse_kit")),
+			"state": brain_state,
+			"in_fight": brain_state in [3, 4, 5, 7],
+			"position": actor.global_position,
 			"travel": {},
+			"fight_travel": INF,
 			"bomb_travel": INF,
 		}
 		if want_travel:
@@ -158,7 +195,10 @@ func _apply_plan_orders(team_name: String, result: Dictionary) -> void:
 		var role := String(order.get("role", "defend_site"))
 		var site := String(order.get("site", ""))
 		var target: Vector3 = _site_targets.get(site, Vector3.INF)
-		if role in ["retake", "defuse"]:
+		var order_target: Variant = order.get("target", null)
+		if order_target is Vector3 and (order_target as Vector3).is_finite():
+			target = order_target
+		elif role in ["retake", "defuse"]:
 			target = bomb_position
 		brain.call("apply_team_order", role, site, target, plan_version, order_reason)
 
