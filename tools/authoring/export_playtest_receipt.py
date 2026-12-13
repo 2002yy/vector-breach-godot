@@ -68,12 +68,14 @@ def snapshot(repo: Path) -> dict:
 def collect(candidate: Path, before: dict, after: dict, steps: list, reused: bool = False) -> dict:
     if before != after:
         raise ValueError("Source changed during export")
-    if len(steps) != 6 or any(row["exit_code"] != 0 for row in steps):
+    if len(steps) != 7 or any(row["exit_code"] != 0 for row in steps):
         raise ValueError("Incomplete export commands")
     if steps[4].get("marker") != "SHIPPED_RADAR_RECEIPTS_OK":
         raise ValueError("Radar receipts were not rebuilt from the shipped pack")
     if steps[5].get("marker") != "SHIPPED_RADAR_READY slices=26":
         raise ValueError("Radar sidecar was not mounted and verified")
+    if steps[6].get("marker") != "PACKAGE_ACCEPTANCE_OK maps=3":
+        raise ValueError("Shipped package acceptance did not pass")
     if reused and not steps[0].get("reused"):
         raise ValueError("Resumed export must mark the reused main export")
     artifacts = {}
@@ -125,7 +127,7 @@ def resume_state(destination: Path) -> dict:
 
 def clean_intermediates(destination: Path) -> None:
     """Remove products of a failed attempt so every resumed step starts clean."""
-    for name in ("radar-only.pck", "layout-source.json", "radar-shipped.pck"):
+    for name in ("radar-only.pck", "layout-source.json", "radar-shipped.pck", "acceptance.json"):
         path = destination / name
         if path.is_file():
             path.unlink()
@@ -239,6 +241,21 @@ def export(
             str(candidate / "VectorBreach-radar.pck"),
             str(destination / "shipped-check"),
         ],
+        # Shipped-package acceptance: the exported build loses script default
+        # metadata and can differ from the source project. Mount the real PCK +
+        # sidecar, start all three maps and require derived radar, non-zero
+        # static batches and positive AI movement defaults before delivery.
+        [
+            str(godot),
+            "--headless",
+            "--main-pack",
+            str(candidate / "VectorBreach.pck"),
+            "--script",
+            str(authoring / "probe_package_acceptance.gd"),
+            "--",
+            str(candidate / "VectorBreach-radar.pck"),
+            str(destination / "acceptance.json"),
+        ],
     ]
     if dry_run:
         return dict(before, commands=commands, executed=False, resumed=resume, activation_allowed=False)
@@ -255,6 +272,7 @@ def export(
     markers = {
         4: "SHIPPED_RADAR_RECEIPTS_OK",
         5: "SHIPPED_RADAR_READY slices=26",
+        6: "PACKAGE_ACCEPTANCE_OK maps=3",
     }
     steps = []
     if resume:
