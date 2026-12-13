@@ -244,7 +244,7 @@ static func choose_supporter(members: Array, max_travel: float = SUPPORT_MAX_TRA
 	var best_travel := INF
 	var best_site := ""
 	for member in members:
-		if bool(member.get("in_fight", false)):
+		if bool(member.get("in_fight", false)) or bool(member.get("exclude", false)):
 			continue
 		var travel := float(member.get("fight_travel", INF))
 		if not is_finite(travel) or travel < 0.5 or travel > max_travel:
