@@ -92,6 +92,17 @@ func _run() -> void:
 		elif String(child.get("team")) == "T":
 			t_actors.append(child)
 
+	# The live local player is not part of the reconstructed survivor roster: it
+	# would be an extra CT for Main._check_team_elimination and a target for
+	# TacticalBotBrain._find_local_target, both of which would change the arm.
+	var player := _main.get_node_or_null("Player") as CharacterBody3D
+	if player != null:
+		player.set("is_dead", true)
+		player.set_physics_process(false)
+		player.set_process(false)
+		player.set_process_input(false)
+		player.hide()
+
 	# Trim to the historical survivor count, then move them to the recorded spots.
 	while ct_actors.size() > ct_positions.size():
 		var extra: Node = ct_actors.pop_back()
@@ -184,6 +195,7 @@ func _run() -> void:
 		"defuse_started": _samples.any(func(r): return String(r["interaction"]) == "defuse"),
 		"samples": _samples,
 	}
+	report["local_player_excluded"] = is_instance_valid(player) and bool(player.get("is_dead"))
 	var file := FileAccess.open(output, FileAccess.WRITE)
 	if file == null:
 		push_error("cannot write " + output)
