@@ -56,7 +56,7 @@ def pr_changed_files(root: Path, base_ref: str, head: str) -> list[str]:
     if not merge_base:
         _git(root, "fetch", "origin", base_ref, "--quiet")
         merge_base = _git(root, "merge-base", f"origin/{base_ref}", head).strip()
-    output = _git(root, "diff", "--name-only", merge_base, head, "--")
+    output = _git(root, "diff", "--name-only", "--no-renames", merge_base, head, "--")
     return [line for line in output.splitlines() if line]
 
 
