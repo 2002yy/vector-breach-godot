@@ -9,6 +9,10 @@ tree, and records what the run actually cost:
   * whether the process had to be killed, and the exit code
   * memory after exit, so a leak or a leftover child is visible
 
+Heavy runs take a cross-project lock (`heavy_run_lock.py`) and wait for commit
+headroom before starting, so two windows cannot launch Godot probes at once. The
+lock is cooperative and reclaims a stale owner; `--no-lock` opts out explicitly.
+
 Usage:
   py -3.12 tools/authoring/run_probe.py --godot <exe> --project <repo> \
       --script tools/authoring/probe_retake.gd --log <log> --json <report> \
@@ -25,6 +29,8 @@ import sys
 import time
 from ctypes import wintypes
 from pathlib import Path
+
+from heavy_run_lock import HeavyRunLock, system_commit
 
 
 class PROCESS_MEMORY_COUNTERS_EX(ctypes.Structure):
@@ -43,25 +49,6 @@ class PROCESS_MEMORY_COUNTERS_EX(ctypes.Structure):
     ]
 
 
-class PERFORMANCE_INFORMATION(ctypes.Structure):
-    _fields_ = [
-        ("cb", wintypes.DWORD),
-        ("CommitTotal", ctypes.c_size_t),
-        ("CommitLimit", ctypes.c_size_t),
-        ("CommitPeak", ctypes.c_size_t),
-        ("PhysicalTotal", ctypes.c_size_t),
-        ("PhysicalAvailable", ctypes.c_size_t),
-        ("SystemCache", ctypes.c_size_t),
-        ("KernelTotal", ctypes.c_size_t),
-        ("KernelPaged", ctypes.c_size_t),
-        ("KernelNonpaged", ctypes.c_size_t),
-        ("PageSize", ctypes.c_size_t),
-        ("HandleCount", wintypes.DWORD),
-        ("ProcessCount", wintypes.DWORD),
-        ("ThreadCount", wintypes.DWORD),
-    ]
-
-
 def process_memory(handle) -> dict:
     counters = PROCESS_MEMORY_COUNTERS_EX()
     counters.cb = ctypes.sizeof(counters)
@@ -73,19 +60,6 @@ def process_memory(handle) -> dict:
     return {
         "private_mb": round(counters.PrivateUsage / (1024 * 1024), 1),
         "working_set_mb": round(counters.WorkingSetSize / (1024 * 1024), 1),
-    }
-
-
-def system_commit() -> dict:
-    info = PERFORMANCE_INFORMATION()
-    info.cb = ctypes.sizeof(info)
-    if not ctypes.windll.psapi.GetPerformanceInfo(ctypes.byref(info), info.cb):
-        return {}
-    page = info.PageSize or 4096
-    return {
-        "commit_mb": round(info.CommitTotal * page / (1024 * 1024), 1),
-        "commit_limit_mb": round(info.CommitLimit * page / (1024 * 1024), 1),
-        "commit_peak_mb": round(info.CommitPeak * page / (1024 * 1024), 1),
     }
 
 
@@ -150,9 +124,25 @@ def main() -> int:
     parser.add_argument("--log", required=True)
     parser.add_argument("--json", required=True)
     parser.add_argument("--timeout", type=float, default=900.0)
+    # Cross-project heavy-run lock: another window may also be running Godot.
+    parser.add_argument("--task", default="")
+    parser.add_argument("--need-gb", type=float, default=4.0)
+    parser.add_argument("--lock-timeout", type=float, default=900.0)
+    parser.add_argument("--no-lock", action="store_true")
     parser.add_argument("script_args", nargs=argparse.REMAINDER)
     args = parser.parse_args()
     script_args = [a for a in args.script_args if a != "--"]
+    task = args.task or Path(args.script).stem
+    lock = HeavyRunLock(
+        task=task,
+        project=args.project,
+        need_gb=args.need_gb,
+        timeout_s=args.lock_timeout,
+    )
+    if args.no_lock:
+        lock = None
+    elif not lock.acquire():
+        return 2
 
     command = [
         args.godot, "--headless", "--fixed-fps", "60", "--path", args.project,
@@ -227,14 +217,22 @@ def main() -> int:
         "commit_limit_mb": after.get("commit_limit_mb"),
         "leftover_godot_processes": leftovers,
         "still_alive_after_cleanup": still_alive,
+        "heavy_lock": {
+            "enabled": lock is not None,
+            "task": task,
+            "waited_s": lock.wait_seconds if lock is not None else 0.0,
+        },
         "samples": timeline[:: max(1, len(timeline) // 40)],
     }
     Path(args.json).write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
     print(
         f"PROBE_RUN exit={code} killed={killed} wall={report['wall_s']}s "
         f"peak_private={peak_private}MB peak_commit={report['peak_system_commit_mb']}MB "
-        f"leftovers={len(leftovers)} alive_after={len(still_alive)}"
+        f"leftovers={len(leftovers)} alive_after={len(still_alive)} "
+        f"lock_wait={report['heavy_lock']['waited_s']}s"
     )
+    if lock is not None:
+        lock.release()
     return 0 if code == 0 else 1
 
 
