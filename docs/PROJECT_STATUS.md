@@ -12,10 +12,11 @@ R59-C 代码：T 方复用临时支援任务（携弹者不征用、站点留人
 新增 T/CT 独立开关 `team_brain_t_enabled` / `team_brain_ct_enabled`；
 新增多回合探针 `probe_match_rounds.gd`。
 
-筛查 `R59C_ACCEPTANCE_2026-12-13.md`（Inferno/Mirage × A/B/C/D × 2 回合，种子 1，共 16 回合）：
-旧 T 16 回合 0 安放；T 新 AI 的 B/D 组在 Inferno 第 2 回合完成 B 点安放并靠爆炸取胜；
-T 支援每回合触发 2–3 次（未超上限），CT 支援在 Mirage C/D 触发；16 回合无拆包。
-**这是筛查，不是整场胜率结论；CT 贡献尚不可归因。**
+筛查 `R59C_ACCEPTANCE_2026-12-13.md`（Inferno/Mirage/Dustline × A/B/C/D × 2 回合，种子 1，共 24 回合）：
+旧 T 12 回合 0 安放；T 新 AI 的 B/D 组 12 回合 6 次安放（Dustline 4/4、Inferno 2/4、Mirage 0/4），
+Dustline 由“全歼取胜”变为“安放爆炸取胜”，Inferno 第 2 回合由 CT TIME 翻成 T 胜；
+T 支援每回合 1–3 次（未超上限），CT 支援在 Mirage/Dustline 部分回合触发但未改变结果；
+24 回合无拆包。**这是筛查，不是整场胜率结论；CT 贡献尚不可归因。**
 
 未完成：三图 × 2 种子 × ≥3 回合的整场验收、Modern CS 当前源码三图移动资格、新试玩包。
 
