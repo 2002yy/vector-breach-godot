@@ -179,13 +179,17 @@ static func _candidates(c: Dictionary) -> Array:
 	)
 	rows.append(_row("hold", true, BASE_SCORE.hold, "原地观察"))
 	# A task that just failed loses priority for a short window, so repeated
-	# unreachable/blocked targets do not monopolise the decision. Two failures
-	# make it illegal until the window expires; the retry is bounded.
-	var avoid_action := String(c.get("avoid_action", ""))
+	# unreachable/blocked targets do not monopolise the decision. The window is
+	# bound to the task key (action + target), not the action name: a different
+	# target of the same action keeps its own budget and is not penalised.
+	var avoid_key := String(c.get("avoid_key", ""))
+	var action_keys: Dictionary = c.get("action_keys", {})
 	var avoid_attempts := int(c.get("avoid_attempts", 0))
-	if float(c.get("avoid_seconds", 0.0)) > 0.0 and not avoid_action.is_empty():
+	if float(c.get("avoid_seconds", 0.0)) > 0.0 and not avoid_key.is_empty():
 		for row in rows:
-			if String(row.action) != avoid_action or String(row.action) == "hold":
+			if String(row.action) == "hold":
+				continue
+			if String(action_keys.get(String(row.action), "")) != avoid_key:
 				continue
 			if avoid_attempts >= 2:
 				row.allowed = false
