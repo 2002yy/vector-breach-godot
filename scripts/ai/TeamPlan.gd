@@ -23,6 +23,11 @@ const DEATH_INTEL := 2
 const MAX_REINFORCEMENTS := 2
 const T_SWITCH_MIN_SECONDS := 45.0
 const T_SWITCH_INTEL_GAP := 2
+## If the carrier can reach the current site inside this travel window, keep
+## the plan: switching then throws away a plant that is already close.
+const T_SWITCH_COMMIT_TRAVEL_S := 8.0
+## Plant plus safety margin that must still fit after crossing to the new site.
+const T_SWITCH_PLANT_BUFFER_S := 8.0
 const SUPPORT_MAX_TRAVEL_S := 10.0
 const SUPPORT_DURATION_S := 8.0
 const SUPPORT_COOLDOWN_S := 10.0
@@ -270,12 +275,14 @@ func _desired_t_switch(now: float, ctx: Dictionary) -> Dictionary:
 		return {}
 	var members: Array = ctx.get("members", []) as Array
 	var carrier_id := 0
+	var carrier_travel: Dictionary = {}
 	var support_id := 0
 	var support_travel := INF
 	for member in members:
 		var id := int(member.get("id", 0))
 		if bool(member.get("carrier", false)):
 			carrier_id = id
+			carrier_travel = member.get("travel", {}) as Dictionary
 			continue
 		var travel_table: Dictionary = member.get("travel", {}) as Dictionary
 		var travel := float(travel_table.get(other, INF))
@@ -283,6 +290,14 @@ func _desired_t_switch(now: float, ctx: Dictionary) -> Dictionary:
 			support_travel = travel
 			support_id = id
 	if carrier_id == 0:
+		return {}
+	# A carrier already close to the current plant keeps the plan; a switch that
+	# cannot finish the crossing plus a plant inside the clock is not a plan.
+	var current_travel := float(carrier_travel.get(attack_site, INF))
+	var other_travel := float(carrier_travel.get(other, INF))
+	if current_travel <= T_SWITCH_COMMIT_TRAVEL_S:
+		return {}
+	if other_travel + T_SWITCH_PLANT_BUFFER_S > float(ctx.get("seconds_left", 0.0)):
 		return {}
 	var desired := _copy_orders()
 	desired[carrier_id] = {"role": "plant", "site": other, "reason": "scouted_switch"}
