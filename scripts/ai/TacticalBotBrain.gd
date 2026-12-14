@@ -240,6 +240,7 @@ func setup(owner_actor: CharacterBody3D) -> void:
 	actor = owner_actor
 	_rng.seed = owner_actor.get_instance_id()
 	_perception.configure(owner_actor)
+	_perception.danger_memory_seconds = danger_memory_seconds
 
 func configure(record: Dictionary) -> void:
 	enabled = bool(record.get("aiEnabled", false))
@@ -311,6 +312,7 @@ func _tick_internal(delta: float) -> void:
 	_grenade_cooldown = maxf(0.0, _grenade_cooldown - delta)
 	_repath_seconds = maxf(0.0, _repath_seconds - delta)
 	_c4_direct_seconds = maxf(0.0, _c4_direct_seconds - delta)
+	_perception.danger_memory_seconds = danger_memory_seconds
 	_perception.tick(delta)
 	_tick_blocked_navigation(delta)
 	if _navigation_unreachable:
@@ -714,6 +716,7 @@ func _tick_utility_investigate(delta: float) -> void:
 func notify_sound(world_position: Vector3, audible_radius: float, source_team: String) -> bool:
 	if not enabled:
 		return false
+	_perception.danger_memory_seconds = danger_memory_seconds
 	return _perception.hear(
 		world_position, audible_radius, source_team, String(actor.get("team"))
 	)
@@ -721,6 +724,7 @@ func notify_sound(world_position: Vector3, audible_radius: float, source_team: S
 func notify_damage(hit_position: Vector3, source_team: String, source_position: Vector3 = Vector3.INF) -> void:
 	if actor == null or not enabled:
 		return
+	_perception.danger_memory_seconds = danger_memory_seconds
 	if _perception.note_damage(
 		hit_position, source_team, source_position, String(actor.get("team"))
 	):

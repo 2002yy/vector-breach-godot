@@ -22,6 +22,8 @@ var damage_count := 0
 var damage_position := Vector3.ZERO
 var danger_events: Array[Dictionary] = []
 var teammate_reports: Array[Dictionary] = []
+## Lifetime of a danger event; the brain syncs its tunable before ticking.
+var danger_memory_seconds := 5.0
 
 
 func configure(owner_actor: CharacterBody3D) -> void:
@@ -89,6 +91,9 @@ func scan(config: Dictionary) -> CharacterBody3D:
 		acquired_target_id = next_id
 	visible = next != null and _can_see(next, config)
 	target = next
+	# Live distance belongs to the current target only. Without a target the old
+	# value must not linger as if it were still observable intel.
+	target_distance = INF
 	if next != null:
 		target_distance = actor.global_position.distance_to(next.global_position)
 	if visible:
@@ -104,7 +109,7 @@ func hear(world_position: Vector3, audible_radius: float, source_team: String, o
 		return false
 	last_known_position = world_position
 	heard_seconds = 0.0
-	record_danger(world_position, 0.55)
+	record_danger(world_position, 0.55, 9.0, danger_memory_seconds)
 	return true
 
 
@@ -118,7 +123,7 @@ func note_damage(hit_position: Vector3, source_team: String, source_position: Ve
 		return false
 	last_known_position = source_position if source_position.is_finite() else hit_position
 	heard_seconds = 0.0
-	record_danger(last_known_position, 0.9)
+	record_danger(last_known_position, 0.9, 9.0, danger_memory_seconds)
 	return true
 
 
@@ -165,10 +170,13 @@ func nearest_report() -> Vector3:
 
 
 func snapshot() -> Dictionary:
+	# Only a currently visible enemy counts as live legal intel. A tracked but
+	# unseen body must not leak its identity or exact distance to consumers.
+	var live_target := visible and target != null and is_instance_valid(target)
 	return {
 		"visible": visible,
-		"target_id": acquired_target_id,
-		"target_distance": target_distance,
+		"target_id": acquired_target_id if live_target else 0,
+		"target_distance": target_distance if live_target else INF,
 		"visible_seconds": visible_seconds,
 		"lost_sight_seconds": lost_sight_seconds,
 		"last_known_position": last_known_position,

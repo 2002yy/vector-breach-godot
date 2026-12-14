@@ -48,14 +48,20 @@
 `TacticalBotBrain` 只保留协调与薄兼容包装（`_can_see`、`_find_local_target`、
 `_tick_teammate_reports`），现有测试/探针无需改写；旧 AI 行为不变。
 
-测试：`TacticalBotTests` 41 PASS（新增 `perception_snapshot_and_memory`），
-`TacticalBombTests` 29 PASS，`ClassicMovement` 通过。
+审查修正（同一 PR）：
+
+- 快照只暴露当前可见敌人的身份与距离；不可见目标仍供旧 AI 内部追踪，但不再作为合法情报
+  出现在 `snapshot()` 里。目标消失时 `target_distance` 立即复位为 `INF`。
+- `danger_memory_seconds` 的配置语义保留：听觉/受击危险记忆使用 brain 的可调值，不再固定 5 s。
+
+测试：`TacticalBotTests` 42 PASS（新增 `perception_snapshot_and_memory`、
+`perception_hides_unseen_target`），`TacticalBombTests` 29 PASS，`ClassicMovement` 通过。
 
 ## 4. 验证
 
 - `test_bot_decision.gd`：22 项断言。
 - `test_task_executor.gd`：32 项断言。
-- `TacticalBotTests`：41 PASS（新增 perception 快照；支援执行、hold 不巡逻、计划受阻不改爆点）。
+- `TacticalBotTests`：42 PASS（感知边界、快照与记忆；支援执行、hold 不巡逻、计划受阻不改爆点）。
 - `TacticalBombTests`：29 PASS；`ClassicMovement` 通过。
 - 四组开关对照留到 R60-C 收尾统一执行，不在每个切片扩大实验矩阵。
 

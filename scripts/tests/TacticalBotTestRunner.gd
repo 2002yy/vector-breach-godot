@@ -52,6 +52,7 @@ func _ready() -> void:
 	await _run_test("utility_hold_does_not_patrol", _test_utility_hold_does_not_patrol)
 	await _run_test("team_order_blocks_route_rotation", _test_team_order_blocks_route_rotation)
 	await _run_test("perception_snapshot_and_memory", _test_perception_snapshot_and_memory)
+	await _run_test("perception_hides_unseen_target", _test_perception_hides_unseen_target)
 	if _failures.is_empty():
 		print("[TacticalBotTests] PASS (%d tests)" % _passes)
 		get_tree().quit(0)
@@ -492,10 +493,16 @@ func _test_perception_snapshot_and_memory() -> void:
 	)
 	RoundManager.set_live()
 	var brain: Node = actor.get_node("TacticalBotBrain")
+	brain.set("danger_memory_seconds", 2.5)
 	brain.call("notify_sound", Vector3(4, 1, 2), 50.0, "CT")
 	var snap: Dictionary = brain.get("_perception").snapshot()
 	_assert_true(is_equal_approx(float(snap.heard_seconds), 0.0), "sound refreshes hearing memory")
 	_assert_equal(snap.last_known_position, Vector3(4, 1, 2), "sound stores the last known position")
+	var danger: Array = brain.get("_perception").danger_events
+	_assert_true(
+		not danger.is_empty() and is_equal_approx(float(danger[-1].get("remaining", 0.0)), 2.5),
+		"danger memory follows its tunable"
+	)
 	brain.call("notify_damage", Vector3(1, 1, 1), "CT", Vector3(5, 1, 5))
 	snap = brain.get("_perception").snapshot()
 	_assert_equal(int(snap.damage_count), 1, "damage is recorded once")
@@ -508,6 +515,45 @@ func _test_perception_snapshot_and_memory() -> void:
 		int(brain.get("_perception").snapshot().teammate_reports), 0, "expired report is dropped"
 	)
 	_assert_true(brain.get_snapshot().has("perception"), "public snapshot exposes perception")
+	await _cleanup_fixture(fixture)
+
+
+func _test_perception_hides_unseen_target() -> void:
+	var fixture := await _make_fixture()
+	var actor: CharacterBody3D = fixture.actor
+	var player: CharacterBody3D = fixture.player
+	GameState.player_team = "T"
+	actor.call(
+		"configure_from_record", {"team": "CT", "aiEnabled": true, "aiCombatEnabled": true}
+	)
+	RoundManager.set_live()
+	var brain: Node = actor.get_node("TacticalBotBrain")
+	var perception = brain.get("_perception")
+	var config: Dictionary = brain.call("_perception_config")
+	# Behind the bot, outside the view cone: tracked for legacy aiming, not seen.
+	player.global_position = Vector3(0.0, 1.05, 14.0)
+	await get_tree().physics_frame
+	var tracked: CharacterBody3D = perception.scan(config)
+	_assert_true(tracked == player, "unseen enemy stays tracked internally")
+	var snap: Dictionary = perception.snapshot()
+	_assert_equal(int(snap.target_id), 0, "unseen enemy identity is not legal intel")
+	_assert_true(is_inf(float(snap.target_distance)), "unseen enemy distance is not legal intel")
+	# In front of the bot: the same scan exposes live intel.
+	player.global_position = Vector3(0.0, 1.05, 0.0)
+	await get_tree().physics_frame
+	perception.scan(config)
+	snap = perception.snapshot()
+	_assert_equal(int(snap.target_id), player.get_instance_id(), "visible enemy id is live intel")
+	_assert_true(is_finite(float(snap.target_distance)), "visible enemy distance is live intel")
+	# Target removed: no residual identity or distance.
+	player.queue_free()
+	await get_tree().process_frame
+	await get_tree().physics_frame
+	perception.scan(config)
+	snap = perception.snapshot()
+	_assert_true(perception.target == null, "gone enemy stops being tracked")
+	_assert_equal(int(snap.target_id), 0, "gone enemy leaves no identity")
+	_assert_true(is_inf(float(snap.target_distance)), "gone enemy leaves no distance")
 	await _cleanup_fixture(fixture)
 
 
