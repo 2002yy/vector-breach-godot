@@ -12,13 +12,21 @@ R60-C 已关闭（2026-12-14）：Perception / Navigation / Combat 三个职责�
 两者同开 `CT/CT`；四组均无 `SCRIPT ERROR`。证据
 `D:\AgentGamePipeline\evidence\r60c\`，详见 `R60C_DECOUPLING_2026-12-14.md` §6。
 
-R61 第一切片（`r61/plan-update`，head `fdcc9c0`）：计划版本变化时按任务键判断，
+R61 第一切片（#174，`62917eb`）：计划版本变化时按任务键判断，
 无关的计划更新不再取消正在执行的任务；both 组 `plan_stale` 26/17 → 10/5、
 决策切换 484/28 → 60/19。`test_task_executor` 36 项、`TacticalBotTests` 44 PASS。
 证据 `D:\AgentGamePipeline\evidence\r61\`，见 `R61_PLAN_UPDATE_2026-12-14.md`。
-both 组仍未安放，下一步先做进攻承诺（接近爆点后减少 reload/retreat 抢断），
-再引入难度/性格/战术风格参数。不重新导出，`team_brain_enabled` 与
-`bot_decision_enabled` 仍默认 false。
+
+R61-A 第二切片（`r61a/attack-commitment`）：新增 `probe_attack_commitment.gd` 追踪携弹者。
+修复 LOS 闪烁重置反应计时（`sight_grace_seconds`）、utility 移动任务忽略可见近敌
+（`self_defense_range_meters`，交战但不改任务键）、最后接近段被动态枪声危险反复绕路
+（`commitment_range_meters`）。`TacticalBotTests` 46 PASS、`TacticalBombTests` 29、
+`MainStateFlowTests` 52、`GatehouseMatchIntegrationTests` 6、`ClassicMovement` 通过。
+both 组仍 2 回合无安放：`diag7` 显示携弹者在爆点约 8 m 处被未见方向火力击杀，
+剩余阻塞是进点生存/交火配合（烟闪、等队友补枪、先清角度），不是任务切换。
+证据 `D:\AgentGamePipeline\evidence\r61a\`，见 `R61A_ATTACK_COMMITMENT_2026-12-14.md`。
+下一步：先以更长样本确认非方差，再做进点配合切片，然后进入 R61-B 难度参数。
+不重新导出，`team_brain_enabled` 与 `bot_decision_enabled` 仍默认 false。
 
 ## 前批：R60-C 职责解耦（已关闭，2026-12-14）
 

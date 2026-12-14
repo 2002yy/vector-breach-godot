@@ -18,6 +18,8 @@ func _ready() -> void:
 	await _run_test("oscillation_detection_and_bounded_waypoint_reselection", _test_route_progress)
 	await _run_test("navigation_state_recovery_budget", _test_navigation_state_recovery_budget)
 	await _run_test("combat_executor_state", _test_combat_executor_state)
+	await _run_test("utility_objective_self_defense_keeps_task", _test_utility_objective_self_defense)
+	await _run_test("attack_commitment_route", _test_attack_commitment_route)
 	await _run_test("bot_configuration_uses_route_and_classic_timing", _test_bot_configuration_uses_route_and_classic_timing)
 	await _run_test("freeze_holds_then_live_patrols", _test_freeze_holds_then_live_patrols)
 	await _run_test("long_navigation_edge_preserves_forward_progress", _test_long_navigation_edge)
@@ -123,6 +125,58 @@ func _test_navigation_state_recovery_budget() -> void:
 	_assert_equal(int(state.progress.attempts), 0, "cooldown expiry resets route progress")
 	_assert_true(state.tick(9.0), "blocked waypoint expiry asks for a repath")
 	_assert_true(state.blocked_points.is_empty(), "expired waypoint is released")
+
+
+func _test_utility_objective_self_defense() -> void:
+	var fixture := await _make_fixture()
+	var actor: CharacterBody3D = fixture.actor
+	var player: CharacterBody3D = fixture.player
+	GameState.player_team = "CT"
+	GameState.bot_decision_enabled = true
+	actor.call(
+		"configure_from_record", {"team": "T", "aiEnabled": true, "aiCombatEnabled": true}
+	)
+	RoundManager.set_live()
+	var brain: Node = actor.get_node("TacticalBotBrain")
+	brain.call("configure_objective", "plant", Vector3(0, 1.15, -6), "A", true)
+	player.global_position = Vector3(0.0, 1.05, -10.0)
+	var before_ammo := int(brain.get("ammo_in_mag"))
+	for _frame in range(45):
+		await get_tree().physics_frame
+	var snap: Dictionary = brain.get_snapshot()
+	_assert_equal(String(snap.get("state", "")), "ENGAGE", "visible close enemy is fought")
+	_assert_equal(
+		String(brain.get("_executor").action), "objective", "self-defence keeps the plant task"
+	)
+	for _frame in range(45):
+		await get_tree().physics_frame
+	_assert_true(int(brain.get("_shot_count")) > 0, "self-defence actually fires")
+	_assert_true(int(brain.get("ammo_in_mag")) <= before_ammo, "self-defence consumes ammo")
+	GameState.bot_decision_enabled = false
+	await _cleanup_fixture(fixture)
+
+
+func _test_attack_commitment_route() -> void:
+	var fixture := await _make_fixture()
+	var actor: CharacterBody3D = fixture.actor
+	actor.call(
+		"configure_from_record", {"team": "T", "aiEnabled": true, "aiCombatEnabled": false}
+	)
+	RoundManager.set_live()
+	var brain: Node = actor.get_node("TacticalBotBrain")
+	brain.set("bomb_carrier", true)
+	brain.call("configure_objective", "plant", actor.global_position + Vector3(0, 0, -20), "A", true)
+	brain.call("record_dynamic_danger", actor.global_position + Vector3(0, 0, 5), 0.4)
+	_assert_true(
+		(brain.call("_route_danger_events") as Array).is_empty(),
+		"final approach ignores gunshot detours"
+	)
+	brain.set("bomb_carrier", false)
+	_assert_true(
+		not (brain.call("_route_danger_events") as Array).is_empty(),
+		"non-carrier still avoids dynamic danger"
+	)
+	await _cleanup_fixture(fixture)
 
 
 func _test_combat_executor_state() -> void:
