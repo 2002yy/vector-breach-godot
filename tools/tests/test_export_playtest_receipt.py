@@ -37,9 +37,10 @@ class ExportReceiptTests(unittest.TestCase):
             "runtime_source_head": "a" * 40,
             "runtime_source_sha256": "b" * 64,
         }
-        self.steps = [{"exit_code": 0} for _ in range(6)]
+        self.steps = [{"exit_code": 0} for _ in range(7)]
         self.steps[4]["marker"] = "SHIPPED_RADAR_RECEIPTS_OK"
         self.steps[5]["marker"] = "SHIPPED_RADAR_READY slices=26"
+        self.steps[6]["marker"] = "PACKAGE_ACCEPTANCE_OK maps=3"
 
     def test_three_artifacts_bound(self):
         result = MODULE.collect(self.root, self.before, self.before, self.steps)
@@ -52,7 +53,12 @@ class ExportReceiptTests(unittest.TestCase):
 
     def test_incomplete_steps_rejected(self):
         with self.assertRaisesRegex(ValueError, "Incomplete"):
-            MODULE.collect(self.root, self.before, self.before, self.steps[:5])
+            MODULE.collect(self.root, self.before, self.before, self.steps[:6])
+
+    def test_missing_package_acceptance_rejected(self):
+        self.steps[6] = {"exit_code": 0, "marker": "PACKAGE_ACCEPTANCE_OK maps=2"}
+        with self.assertRaisesRegex(ValueError, "acceptance did not pass"):
+            MODULE.collect(self.root, self.before, self.before, self.steps)
 
     def test_missing_shipped_receipt_step_rejected(self):
         self.steps[4] = {"exit_code": 0}
@@ -78,8 +84,9 @@ class ExportReceiptTests(unittest.TestCase):
             result = MODULE.export(self.root / "repo", Path("godot"), destination, True)
         self.assertFalse(destination.exists())
         self.assertFalse(result["executed"])
-        self.assertEqual(len(result["commands"]), 6)
+        self.assertEqual(len(result["commands"]), 7)
         self.assertIn("--main-pack", result["commands"][-1])
+        self.assertIn("probe_package_acceptance.gd", result["commands"][-1][5])
         self.assertIn("build_shipped_radar_receipts.gd", result["commands"][4][5])
 
     def test_shipped_receipts_read_the_sidecar_that_layout_built(self):
@@ -157,14 +164,14 @@ class ExportReceiptTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "does not match"):
                 MODULE.export(self.root / "repo", Path("godot"), destination, True, True)
 
-    def test_resume_dry_run_keeps_all_six_steps(self):
+    def test_resume_dry_run_keeps_all_steps(self):
         destination = self.resume_dir()
         with patch.object(MODULE, "snapshot", return_value=self.before):
             result = MODULE.export(
                 self.root / "repo", Path("godot"), destination, True, True
             )
         self.assertTrue(result["resumed"])
-        self.assertEqual(len(result["commands"]), 6)
+        self.assertEqual(len(result["commands"]), 7)
         self.assertIn("--export-release", result["commands"][0])
 
     def test_resume_cleans_failed_intermediates(self):
@@ -175,6 +182,7 @@ class ExportReceiptTests(unittest.TestCase):
             "radar-shipped.pck",
             "radar-shipped.pck.dustline.json",
             "shipped-check.inspection.json",
+            "acceptance.json",
         )
         for name in stale:
             (destination / name).write_bytes(b"stale")

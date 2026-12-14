@@ -48,6 +48,9 @@ func _ready() -> void:
 	await _run_test("bot_motion_pace_and_bounded_combat_shuffle", _test_motion_pace)
 	await _run_test("team_brain_site_choice_and_defender_split", _test_team_brain)
 	await _run_test("team_plan_authority_and_replanning", _test_team_plan_authority)
+	await _run_test("utility_support_executes_plan_target", _test_utility_support_executes_plan_target)
+	await _run_test("utility_hold_does_not_patrol", _test_utility_hold_does_not_patrol)
+	await _run_test("team_order_blocks_route_rotation", _test_team_order_blocks_route_rotation)
 	if _failures.is_empty():
 		print("[TacticalBotTests] PASS (%d tests)" % _passes)
 		get_tree().quit(0)
@@ -376,6 +379,109 @@ func _assert_true(condition: bool, message: String) -> void:
 func _assert_equal(actual: Variant, expected: Variant, message: String) -> void:
 	if actual != expected:
 		_failures.append("%s | expected=%s actual=%s" % [message, str(expected), str(actual)])
+
+func _test_utility_support_executes_plan_target() -> void:
+	var fixture := await _make_fixture()
+	var actor: CharacterBody3D = fixture.actor
+	actor.call(
+		"configure_from_record",
+		{
+			"team": "T",
+			"aiEnabled": true,
+			"aiCombatEnabled": false,
+			"navigationGraph": {
+				"points": [[0, 1.15, 6], [0, 1.15, 0], [0, 1.15, -6]],
+				"links": [[0, 1], [1, 2]],
+			},
+		}
+	)
+	RoundManager.set_live()
+	var brain: Node = actor.get_node("TacticalBotBrain")
+	brain.set("utility_decisions", true)
+	brain.call("apply_team_order", "support_fight", "A", Vector3(0, 1.15, -6), 2, "support")
+	brain.set("_decision_action", "support")
+	brain.set("_decision_dwell", 1.0)
+	var start := actor.global_position
+	for _frame in range(150):
+		await get_tree().physics_frame
+	_assert_true(
+		actor.global_position.z < start.z - 2.0,
+		"utility support moves to the plan fight target instead of holding"
+	)
+	_assert_equal(String(brain.get("_executed_action")), "support", "execution records support")
+	await _cleanup_fixture(fixture)
+
+
+func _test_utility_hold_does_not_patrol() -> void:
+	var fixture := await _make_fixture()
+	var actor: CharacterBody3D = fixture.actor
+	actor.call(
+		"configure_from_record",
+		{
+			"team": "T",
+			"aiEnabled": true,
+			"aiCombatEnabled": false,
+			"navigationGraph": {"points": [[0, 1.15, 6], [0, 1.15, 0]], "links": [[0, 1]]},
+		}
+	)
+	RoundManager.set_live()
+	var brain: Node = actor.get_node("TacticalBotBrain")
+	brain.set("utility_decisions", true)
+	brain.call("configure_objective", "", Vector3.INF)
+	brain.set("_decision_action", "hold")
+	brain.set("_decision_dwell", 1.0)
+	var start := actor.global_position
+	for _frame in range(90):
+		await get_tree().physics_frame
+	_assert_true(
+		actor.global_position.distance_to(start) < 0.4,
+		"utility hold stops instead of patrolling the route"
+	)
+	_assert_equal(String(brain.get("_executed_state")), "HOLD", "hold reports the HOLD state")
+	await _cleanup_fixture(fixture)
+
+
+func _test_team_order_blocks_route_rotation() -> void:
+	var fixture := await _make_fixture()
+	var actor: CharacterBody3D = fixture.actor
+	actor.call(
+		"configure_from_record",
+		{
+			"team": "T",
+			"aiEnabled": true,
+			"aiCombatEnabled": false,
+			"navigationGraph": {
+				"points": [[0, 1.15, 6], [0, 1.15, 0], [0, 1.15, -6]],
+				"links": [[0, 1], [1, 2]],
+			},
+		}
+	)
+	RoundManager.set_live()
+	var brain: Node = actor.get_node("TacticalBotBrain")
+	brain.call("configure_objective", "plant", Vector3(0, 1.15, -6), "A", true)
+	brain.set("alternate_site_target", Vector3(0, 1.15, 6))
+	brain.set("alternate_site_label", "B")
+	brain.set("team_order_active", true)
+	brain.set("team_order_role", "plant")
+	brain.set("team_order_target", Vector3(0, 1.15, -6))
+	brain.get("_route_progress").set("attempts", 3)
+	RoundManager.time_remaining = 60.0
+	brain.call("_reselect_blocked_route", actor.global_position)
+	_assert_true(bool(brain.get("team_navigation_blocked")), "plan-owned route reports the block")
+	_assert_equal(
+		brain.get("objective_target"), Vector3(0, 1.15, -6), "plan target is not rotated by the brain"
+	)
+
+	# Control: without an active plan the solo carrier may still rotate.
+	brain.set("team_order_active", false)
+	brain.set("team_navigation_blocked", false)
+	brain.set("_rotated_site", false)
+	brain.call("_reselect_blocked_route", actor.global_position)
+	_assert_equal(
+		brain.get("objective_target"), Vector3(0, 1.15, 6), "solo carrier rotates when blocked"
+	)
+	await _cleanup_fixture(fixture)
+
 
 func _make_fixture() -> Dictionary:
 	GameState.reset_runtime_state()

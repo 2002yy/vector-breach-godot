@@ -1,0 +1,171 @@
+extends SceneTree
+## R60-A personal decision contract: rules filter, scores order, hysteresis holds.
+
+const Decision = preload("res://scripts/ai/BotDecision.gd")
+var checks := 0
+var failures := 0
+
+
+func _initialize() -> void:
+	_run.call_deferred()
+
+
+func _check(value: bool, label: String) -> void:
+	checks += 1
+	if not value:
+		failures += 1
+		print("BOT_DECISION_FAIL ", label)
+
+
+func _ctx(overrides: Dictionary = {}) -> Dictionary:
+	var base := {
+		"visible_target": false,
+		"target_distance": INF,
+		"ammo_ratio": 1.0,
+		"reserve": 90,
+		"health_ratio": 1.0,
+		"bomb_planted": false,
+		"bomb_seconds": INF,
+		"must_defuse": false,
+		"objective_available": true,
+		"support_available": false,
+		"support_urgent": false,
+		"site_anchor": false,
+		"bomb_carrier": false,
+		"save_gun": false,
+		"report_available": false,
+		"route_blocked_seconds": 0.0,
+		"navigation_unreachable": false,
+		"damage_seconds": 99.0,
+		"team_order_active": false,
+	}
+	base.merge(overrides, true)
+	return base
+
+
+func _row(result: Dictionary, action: String) -> Dictionary:
+	for row in result.get("candidates", []):
+		if String(row.action) == action:
+			return row
+	return {}
+
+
+func _run() -> void:
+	var engage := Decision.decide(_ctx({"visible_target": true, "target_distance": 10.0}), "", 0.0)
+	_check(String(engage.action) == "engage", "visible target engages")
+
+	var defuse := Decision.decide(
+		_ctx(
+			{
+				"visible_target": true,
+				"target_distance": 20.0,
+				"bomb_planted": true,
+				"bomb_seconds": 25.0,
+				"must_defuse": true,
+			}
+		),
+		"",
+		0.0
+	)
+	_check(String(defuse.action) == "objective", "defuse window refuses a far fight")
+	_check(not bool(_row(defuse, "engage").get("allowed", true)), "far engage is filtered")
+
+	var reload := Decision.decide(
+		_ctx({"ammo_ratio": 0.1, "reserve": 90, "objective_available": false}), "", 0.0
+	)
+	_check(String(reload.action) == "reload", "low magazine reloads when no task")
+
+	var no_reload := Decision.decide(
+		_ctx({"ammo_ratio": 0.1, "reserve": 0, "objective_available": false}), "", 0.0
+	)
+	_check(String(no_reload.action) != "reload", "empty reserve cannot reload")
+
+	var retreat := Decision.decide(
+		_ctx({"health_ratio": 0.15, "damage_seconds": 1.0, "objective_available": false}),
+		"",
+		0.0
+	)
+	_check(String(retreat.action) == "retreat", "low health under fire retreats")
+
+	var anchor := Decision.decide(
+		_ctx({"support_available": true, "support_urgent": true, "site_anchor": true}),
+		"",
+		1.0
+	)
+	_check(String(anchor.action) == "objective", "site anchor does not abandon the site")
+	_check(not bool(_row(anchor, "support").get("allowed", true)), "anchor support is filtered")
+
+	var support := Decision.decide(
+		_ctx({"support_available": true, "support_urgent": true}), "", 1.0
+	)
+	_check(String(support.action) == "support", "free bot joins the support task")
+
+	var held := Decision.decide(
+		_ctx({"visible_target": true, "target_distance": 10.0}), "objective", 0.2
+	)
+	_check(String(held.action) == "objective", "dwell blocks an early switch")
+	_check(not bool(held.switched), "held action is not a switch")
+
+	var switched := Decision.decide(
+		_ctx({"visible_target": true, "target_distance": 10.0}), "objective", 1.0
+	)
+	_check(String(switched.action) == "engage", "dwell expiry allows the better action")
+	_check(bool(switched.switched), "dwell expiry reports the switch")
+
+	var margin := Decision.decide(
+		_ctx({"support_available": true, "support_urgent": true}), "objective", 1.0
+	)
+	_check(String(margin.action) == "objective", "switch margin keeps a close current action")
+
+	var emergency := Decision.decide(
+		_ctx({"health_ratio": 0.15, "damage_seconds": 1.0}), "objective", 0.0
+	)
+	_check(String(emergency.action) == "retreat", "emergency interrupts the dwell")
+	_check(String(emergency.emergency) == "retreat", "emergency reason is reported")
+
+	var blocked := Decision.decide(_ctx({"route_blocked_seconds": 3.0}), "", 1.0)
+	_check(bool(blocked.replan), "blocked route asks for a replan")
+	_check(float(_row(blocked, "objective").score) < 62.0, "blocked objective loses score")
+
+	var hold := Decision.decide(
+		_ctx({"objective_available": false, "ammo_ratio": 1.0, "health_ratio": 1.0}), "", 1.0
+	)
+	_check(String(hold.action) == "hold", "no legal action falls back to hold")
+
+	var far_fight := Decision.decide(
+		_ctx({"visible_target": true, "target_distance": 30.0}), "", 1.0
+	)
+	_check(String(far_fight.action) == "objective", "task outranks a distant fight")
+
+	var blocked_emergency := Decision.decide(
+		_ctx(
+			{
+				"health_ratio": 0.15,
+				"damage_seconds": 1.0,
+				"must_defuse": true,
+				"bomb_planted": true,
+				"bomb_seconds": 20.0,
+			}
+		),
+		"objective",
+		0.0
+	)
+	_check(String(blocked_emergency.emergency) == "", "illegal emergency is not reported")
+	_check(String(blocked_emergency.action) == "objective", "defuse window keeps the objective")
+
+	var avoided := Decision.decide(
+		_ctx({"avoid_action": "objective", "avoid_seconds": 3.0, "avoid_attempts": 2}),
+		"objective",
+		0.0
+	)
+	_check(String(avoided.action) == "hold", "repeated task failures make the task illegal")
+
+	var avoided_once := Decision.decide(
+		_ctx({"avoid_action": "objective", "avoid_seconds": 3.0, "avoid_attempts": 0}),
+		"",
+		0.0
+	)
+	_check(float(_row(avoided_once, "objective").score) < 62.0, "first failure lowers the task score")
+
+	print("BOT_DECISION_OK checks=", checks, " failures=", failures)
+	quit(0 if failures == 0 else 1)

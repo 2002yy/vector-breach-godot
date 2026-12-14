@@ -14,6 +14,9 @@ var team_brain_enabled: bool = false
 ## on, so A/B/C/D arms can tell which side's strategy changed the match.
 var team_brain_t_enabled: bool = true
 var team_brain_ct_enabled: bool = true
+## R60-A switch: personal utility decisions replace the fixed priority chain.
+## Off by default so the legacy individual AI remains the shipped behavior.
+var bot_decision_enabled: bool = false
 
 
 func team_brain_for(team_name: String) -> bool:
