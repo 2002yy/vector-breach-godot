@@ -388,7 +388,7 @@ func _tick_internal(delta: float) -> void:
 		_stop(delta)
 		return
 	if utility_decisions:
-		_executor.observe_plan(team_order_version)
+		_executor.observe_plan(team_order_version, _task_key(_executor.action))
 		if _executor.status == "running":
 			_executor.tick(delta, _task_observation(String(_executor.action)))
 		var outcome: Dictionary = _executor.consume_result()
