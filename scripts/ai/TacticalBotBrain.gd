@@ -82,8 +82,17 @@ var enabled: bool = false
 var state: State = State.HOLD
 var move_speed: float = 5.4
 var view_distance: float = 34.0
+## A visible enemy inside this range interrupts movement for self-defence,
+## even when the utility layer wants to keep the current task.
+var self_defense_range_meters: float = 20.0
+## A bomb carrier inside this range of the plant target keeps the direct route
+## instead of detouring around every gunshot.
+var commitment_range_meters: float = 35.0
 var field_of_view_degrees: float = 110.0
 var reaction_time: float = 0.34
+## Brief occlusion does not restart target acquisition; only a real loss of
+## sight beyond this grace clears the reaction timer.
+var sight_grace_seconds: float = 0.25
 var aim_acquisition_time: float = 0.30
 var aim_tracking_time: float = 0.16
 var hearing_memory_seconds: float = 4.0
@@ -310,6 +319,13 @@ func configure(record: Dictionary) -> void:
 	view_distance = clampf(float(record.get("aiViewDistance", view_distance)), 8.0, 60.0)
 	field_of_view_degrees = clampf(float(record.get("aiFovDegrees", field_of_view_degrees)), 40.0, 180.0)
 	reaction_time = clampf(float(record.get("aiReactionTime", reaction_time)), 0.05, 1.5)
+	sight_grace_seconds = clampf(float(record.get("aiSightGraceSeconds", sight_grace_seconds)), 0.0, 1.0)
+	self_defense_range_meters = clampf(
+		float(record.get("aiSelfDefenseRange", self_defense_range_meters)), 0.0, 60.0
+	)
+	commitment_range_meters = clampf(
+		float(record.get("aiCommitmentRange", commitment_range_meters)), 0.0, 80.0
+	)
 	aim_acquisition_time = clampf(float(record.get("aiAimAcquisitionTime", aim_acquisition_time)), 0.05, 1.2)
 	rifle_damage = clampi(int(record.get("aiDamage", rifle_damage)), 1, 100)
 	primary_weapon_id = String(record.get("aiPrimaryWeapon", record.get("weapon", "rifle")))
@@ -448,15 +464,26 @@ func _tick_internal(delta: float) -> void:
 			return
 		if utility_decisions:
 			var decision := _decide(delta, true)
-			if String(decision.get("action", "engage")) != "engage":
+			var action := String(decision.get("action", "engage"))
+			if action != "engage" and action in ["objective", "support", "investigate"] and _should_self_defend():
+				# Keep the task (the executor key does not change) but fight a
+				# visible close threat instead of walking past it. Necessary
+				# self-defence is not a task switch.
+				_executed_action = "engage"
+				state = State.ENGAGE
+				_tick_engage(delta)
+				return
+			if action != "engage":
 				_tick_utility_action(delta, decision)
 				return
 		state = State.ENGAGE
 		_tick_engage(delta)
 		return
-	_perception.visible_seconds = 0.0
-	_perception.spot_emitted_target = 0
-
+	if _perception.lost_sight_seconds >= sight_grace_seconds:
+		# A single occluded frame must not restart the reaction timer: a target
+		# behind cover would otherwise hold the bot in ACQUIRE forever.
+		_perception.visible_seconds = 0.0
+		_perception.spot_emitted_target = 0
 	if _hold_angle_timer > 0.0:
 		state = State.HOLD_ANGLE
 		_tick_hold_angle(delta)
@@ -1078,6 +1105,17 @@ func _reset_runtime() -> void:
 	save_gun_active = false
 	team_money = -1
 	team_loss_streak = 0
+
+
+func _should_self_defend() -> bool:
+	if _target == null or not is_instance_valid(_target):
+		return false
+	if actor.global_position.distance_to(_target.global_position) > self_defense_range_meters:
+		return false
+	if _current_weapon_id == "knife":
+		return true
+	return ammo_in_mag > 0 or int(_weapon_reserve.get(_current_weapon_id, 0)) > 0
+
 
 func _tick_engage(delta: float) -> void:
 	# Quiet belongs to the navigation edge, not a persistent combat posture.
@@ -2002,8 +2040,27 @@ func _aim_at(target_position: Vector3, delta: float, duration: float) -> void:
 	var desired_yaw := atan2(-direction.x, -direction.z)
 	actor.rotation.y = lerp_angle(actor.rotation.y, desired_yaw, clampf(delta / maxf(duration, 0.01), 0.0, 1.0))
 
+func _uses_committed_route() -> bool:
+	if not bomb_carrier or String(actor.get("team")) != "T":
+		return false
+	return (
+		objective_target.is_finite()
+		and actor.global_position.distance_to(objective_target) <= commitment_range_meters
+	)
+
+
+## Final plant approach: keep the direct route instead of detouring around every
+## gunshot. Static link danger, cover and blocked waypoints still apply.
+func _route_danger_events() -> Array[Dictionary]:
+	if _uses_committed_route():
+		var none: Array[Dictionary] = []
+		return none
+	return _perception.danger_events
+
+
 func _resolve_navigation_target(destination: Vector3, c4_recovery: bool = false) -> Vector3:
 	_navigation_state.unreachable = false
+	var danger_events := _route_danger_events()
 	if c4_recovery:
 		var recovery_target := _c4_known_position
 		if _c4_direct_start.is_finite():
@@ -2052,7 +2109,7 @@ func _resolve_navigation_target(destination: Vector3, c4_recovery: bool = false)
 		_navigation_path = _navigation.find_path(
 			_navigation.nearest_index(actor.global_position),
 			_navigation.nearest_index(destination),
-			_perception.danger_events
+			danger_events
 		)
 		_navigation_path_index = 0
 		# Refresh danger weights without walking back to the start of this edge.
@@ -2069,7 +2126,7 @@ func _resolve_navigation_target(destination: Vector3, c4_recovery: bool = false)
 			_active_navigation_link = _navigation.find_link(
 				_navigation_path[_navigation_path_index - 1],
 				_navigation_path[_navigation_path_index],
-				_perception.danger_events
+				danger_events
 			)
 		var arrival_radius := float(_active_navigation_link.get("arrivalRadius", 0.55 if bool(_active_navigation_link.get("precise", false)) else 1.05))
 		var planar_distance := Vector2(actor.global_position.x, actor.global_position.z).distance_to(Vector2(point.x, point.z))
