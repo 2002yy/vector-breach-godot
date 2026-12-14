@@ -6,12 +6,14 @@
 ## 0. 结论
 
 1. 审查的 6 项问题全部修正；其中支援冲突改成**按计划目标执行**，不再回退到原地。
-2. 新增 `scripts/ai/TaskExecutor.gd`：任务开始/执行/成功/失败/中断/恢复，失败原因显式
-   （`unreachable` / `blocked` / `target_invalid` / `plan_stale` / `timeout`），连续失败会
-   进入有界避让窗口，不会无限重试。
-3. 决策意图、实际执行行为、执行结果三者分开记录：`decision_intent` / `executed_action` /
+2. 第二轮审查的 3 个生命周期问题修正：失败次数绑定任务键（行为 + 目标）、任务结果只消费
+   一次、TeamPlan 生效时导航受阻不再自行改爆点。
+3. 新增 `scripts/ai/TaskExecutor.gd`：任务开始/执行/成功/失败/中断/恢复，失败原因显式
+   （`unreachable` / `blocked` / `target_invalid` / `plan_stale` / `timeout`），失败计数按
+   任务键累计，连续失败进入有界避让窗口，不会无限重试。
+4. 决策意图、实际执行行为、执行结果三者分开记录：`decision_intent` / `executed_action` /
    `execution`，并单独统计 `decision_switches` 与 `behavior_switches`。
-4. 联合验收 4 组开关（旧 AI / 仅 TeamBrain / 仅 BotDecision / 两者同开）完成，见 §5。
+5. 联合验收 4 组开关（旧 AI / 仅 TeamBrain / 仅 BotDecision / 两者同开）完成，见 §5。
 
 ## 1. 审查修正
 
@@ -23,26 +25,31 @@
 | 行为记录不一致 | `tick()` 包一层记录 `executed_state` 与 `behavior_switches`；效用分支显式写 `executed_action`。旧战斗代码内部进入 RELOAD/RETREAT 时，执行记录与决策意图分开可见。 |
 | hold 与 patrol 混淆 | 效用层 `hold` 只执行 `State.HOLD` + `_stop()`，不再回退巡逻；巡逻只属于旧优先级链。 |
 | 紧急中断非法 | `emergency` 只有在该候选**合法且实际被采用**时才返回；非法时返回空串，不会误报紧急中断。 |
+| 失败计数被清零 | 失败次数绑定任务键（行为 + 目标）而不是当前行为名；切换到临时行为再回来，`attempts` 从任务键恢复，仍能达到 3 次后的 30 s 避让。 |
+| 任务结果重复统计 | `TaskExecutor` 把结束事件放进 pending result，大脑用 `consume_result()` 只消费一次；换弹/撤退提前返回也不会重复计数。 |
+| 个人层改写战略目标 | `_reselect_blocked_route()` 在 `team_order_active` 时只置 `team_navigation_blocked` 并上报，不再修改 `objective_target` / `plant_site_label`；无计划时才允许携弹者自行转点。 |
 
 ## 2. TaskExecutor 契约
 
 | 字段/方法 | 含义 |
 | --- | --- |
-| `begin(action, plan_version)` | 开始或继续任务；临时行为（engage/retreat/reload/save）中断团队任务并保存 `interrupted_action` |
-| `tick(delta, observed)` | 观察 `reached` / `invalid` / `unreachable` / `blocked_seconds` / `timeout` |
-| `succeed()` / `fail(reason)` | 成功清零尝试；失败累计 `attempts` 并记录原因 |
+| `begin(action, plan_version, task_key, timeout)` | 开始或继续任务；`task_key` = 行为 + 目标；临时行为（engage/retreat/reload/save）中断团队任务并保存 `interrupted_action` |
+| `tick(delta, observed)` | 观察 `reached` / `invalid` / `unreachable` / `blocked_seconds`；超过 `timeout` → `timeout` |
+| `succeed()` / `fail(reason)` | 成功清空该任务键的失败计数；失败按任务键累计 `attempts` 并记录原因 |
+| `consume_result()` | 一次任务结束只返回一次 `{status, action, task_key, failure_reason, attempts}` |
 | `observe_plan(version)` | 计划版本变化 → `plan_stale`，旧任务立即失效 |
 | `interrupt(reason)` / resume | 显式中断与恢复（`begin` 同一任务时自动 resume） |
-| `snapshot()` | `action/status/failure_reason/attempts/elapsed/interruptions/resumes` |
+| `snapshot()` | `action/task_key/status/failure_reason/attempts/elapsed/timeout/interruptions/resumes` |
 
 大脑侧：
 
-- 每次决策后 `begin()`；同一任务不重复开始。
-- 每 tick 先观察执行结果；失败 → 设置 `avoid_action` + 避让窗口（2 + 2×attempts 秒），
-  连续 2 次失败后该行为在窗口内**不合法**，只能选择其他行为或 hold。
+- 每次决策后 `begin(action, version, _task_key(action), _task_timeout(action))`；同一任务不重复开始。
+- 每 tick 先观察执行结果，再用 `consume_result()` 处理一次结束事件；失败 → 避让窗口
+  （4 + 4×attempts 秒，3 次后 30 s），连续 2 次失败后该行为在窗口内**不合法**。
 - 成功 → 清空决策，重新按团队任务选择。
-- 计划版本变化 → `plan_stale`，重新决策。
+- 计划版本变化 → `plan_stale`，不进入避让，立即重新决策。
 - 支援/任务中断 → 保存团队任务，临时行为结束后自动恢复。
+- 任务超时：objective 180 s、support/investigate 60 s、engage 45 s、reload 20 s、retreat/save 30 s。
 
 ## 3. 决策与执行分离
 
@@ -56,15 +63,17 @@
 | `execution` | TaskExecutor 快照（状态、失败原因、尝试、中断/恢复） |
 | `execution_failures` / `execution_successes` | 本回合累计执行结果 |
 | `blocked_total_seconds` | 当前任务的累计受阻时长 |
+| `team_navigation_blocked` | 计划任务路线受阻，等待团队层决定是否转点 |
 
 ## 4. 受控与集成测试
 
 - `test_bot_decision.gd`：20 项断言（新增非法紧急中断、避让降分、连续失败非法）。
-- `test_task_executor.gd`：22 项断言（成功、三种失败原因、计划过期、显式中断/恢复、
-  大脑式中断/恢复、尝试计数、重置）。
-- `TacticalBotTestRunner`：39 项通过，新增
-  `utility_support_executes_plan_target`（支援真的向计划目标移动）与
-  `utility_hold_does_not_patrol`（hold 不再巡逻）。
+- `test_task_executor.gd`：30 项断言（成功、三种失败原因、计划过期、超时、显式中断/恢复、
+  大脑式中断/恢复、任务键失败计数、结果只消费一次、重置）。
+- `TacticalBotTestRunner`：40 项通过，新增
+  `utility_support_executes_plan_target`（支援真的向计划目标移动）、
+  `utility_hold_does_not_patrol`（hold 不再巡逻）与
+  `team_order_blocks_route_rotation`（计划生效时受阻只上报，不改爆点；无计划对照仍可转点）。
 
 ## 5. 四组联合验收
 
@@ -85,6 +94,8 @@ Inferno、种子 1、静止人类 CT、每臂 2 回合：
   失败后避让 30 s。
 - 决策切换与实际行为切换分别统计；两者不同（例如同一决策下状态机仍会进入 ACQUIRE/ENGAGE），
   不能把决策日志当作执行证据。
+- 四组数据采集于三个生命周期修正之前；按审查要求本批只补针对性回归（任务键计数、单次结果、
+  计划受阻不改爆点、超时），不重新扩大整场比赛矩阵。
 - 仅 BotDecision 与两者同开在这 2 回合没有安放；仅 TeamBrain 有 1 次。样本太小，**不作强弱结论**。
 
 ## 6. 限制

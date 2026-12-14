@@ -11,9 +11,10 @@
 巡逻、非法紧急中断不误报。
 
 新增 `scripts/ai/TaskExecutor.gd`：成功/失败/中断/恢复、显式失败原因、计划版本过期取消、
-连续失败有界避让（3 次后 30 s）。四组开关对照：旧 AI / 仅 TeamBrain / 仅 BotDecision /
-两者同开；决策切换与实际行为切换分别统计。受控 20 + 22 项、`TacticalBotTests` 39 PASS。
-默认关闭，未重新导出。见 `R60B_TASK_FEEDBACK_2026-12-14.md`。
+连续失败有界避让（3 次后 30 s）。第二轮审查修正：失败次数绑定任务键（行为 + 目标）、
+结束事件只消费一次、TeamPlan 生效时受阻只上报不改爆点。四组开关对照：旧 AI / 仅 TeamBrain /
+仅 BotDecision / 两者同开；决策切换与实际行为切换分别统计。受控 20 + 30 项、
+`TacticalBotTests` 40 PASS。默认关闭，未重新导出。见 `R60B_TASK_FEEDBACK_2026-12-14.md`。
 
 下一步：R60-C 职责解耦与旧逻辑精简。
 
