@@ -4,13 +4,16 @@
 
 空间清理（2026-10-29）：两次清理共删除10个被替代的导出/负测PCK，逻辑合计约13.55GiB；实际空间以清理收据的时间快照为准。原版资产、活动缓存、最新基线与桌面试玩包及所有日志收据保留；历史证据路径中的旧PCK可能需重建。见 [清理与保护核验](REPOSITORY_CLEANUP_2026-10-29.md)。清理后已恢复开发；旧章节中的可用空间为当时快照。
 
-## 当前批：R60-C 职责解耦（2026-12-14，第一切片）
+## 当前批：R60-C 职责解耦（2026-12-14）
 
-基线 R60-B #168（head `fc8dbc0`，等 tests 绿后合并）。第一切片修正任务身份：避让改为
-`avoid_key`（行为 + 目标），计划变更（`plan_stale`）不消耗失败预算，同类行为换目标时更新
-`task_key`。`test_bot_decision` 22 项、`test_task_executor` 32 项、`TacticalBotTests`
-40 PASS。后续按 Perception → Navigation → Combat 顺序抽取，收尾做四组对照。
+第一切片：任务身份（`avoid_key`、`plan_stale` 不耗预算、换目标更新 `task_key`）。
+第二切片：新增 `BotPerception.gd`，统一可见目标扫描、视线/烟雾/闪光判定与记忆
+（目标、最后已知位置、听觉、受击、危险、队友报点）；brain 只保留薄兼容包装与协调。
+`test_bot_decision` 22 项、`test_task_executor` 32 项、`TacticalBotTests` 41 PASS、
+`TacticalBombTests` 29 PASS。后续按 Navigation → Combat 抽取，收尾做四组对照。
 见 `R60C_DECOUPLING_2026-12-14.md`。
+
+基线 R60-B #168（已合并 `0b24a96`）。第一切片 #169（head `a11aab6`，等 CI 后合并）。
 
 ## 前批：R60-B 行为执行与任务反馈（2026-12-14）
 

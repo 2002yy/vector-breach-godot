@@ -35,22 +35,38 @@
 原则：先消除双写和重复决策，再删重复代码；不为文件数或行数做机械拆分。旧 AI 关闭路径保持
 行为兼容。
 
-## 3. 验证
+## 3. Perception 切片（第二次提交）
+
+新增 `scripts/ai/BotPerception.gd`，统一感知与合法情报：
+
+| 归属 | 内容 |
+| --- | --- |
+| 世界查询 | 可见目标扫描（`scan()`）、视线/烟雾/FOV/闪光判定（`_can_see()`） |
+| 记忆 | 目标 id/距离、可见/失去视线时间、最后已知位置、听觉、受击、危险事件、队友报点 |
+| 只读快照 | `snapshot()`；`TacticalBotBrain.get_snapshot()` 新增 `perception` 字段 |
+
+`TacticalBotBrain` 只保留协调与薄兼容包装（`_can_see`、`_find_local_target`、
+`_tick_teammate_reports`），现有测试/探针无需改写；旧 AI 行为不变。
+
+测试：`TacticalBotTests` 41 PASS（新增 `perception_snapshot_and_memory`），
+`TacticalBombTests` 29 PASS，`ClassicMovement` 通过。
+
+## 4. 验证
 
 - `test_bot_decision.gd`：22 项断言。
 - `test_task_executor.gd`：32 项断言。
-- `TacticalBotTests`：40 PASS（含支援执行、hold 不巡逻、计划受阻不改爆点）。
+- `TacticalBotTests`：41 PASS（新增 perception 快照；支援执行、hold 不巡逻、计划受阻不改爆点）。
+- `TacticalBombTests`：29 PASS；`ClassicMovement` 通过。
 - 四组开关对照留到 R60-C 收尾统一执行，不在每个切片扩大实验矩阵。
 
-## 4. 限制
+## 5. 限制
 
-- 本切片只做任务身份与计划预算修正，尚未迁移 Perception/Navigation/Combat。
-- 真实比赛证据仍沿用 R60-B 的四组数据；本切片的行为变化只在失败避让与计划过期路径。
+- Perception 已迁移；Navigation/Combat 尚未抽出。
+- 真实比赛证据仍沿用 R60-B 的四组数据；本切片的行为变化只在失败避让、计划过期与感知归属。
 - 默认关闭，未重新导出。
 
-## 5. 下一步
+## 6. 下一步
 
-1. Perception 只读快照：把可见/声音/报点/记忆从 tick 中抽出，brain 只消费快照。
-2. Navigation 受阻恢复：把 `_reselect_blocked_route` 的恢复策略收到导航模块，brain 只读结果。
-3. Combat 执行器：把瞄准/射击/武器切换从 brain 移出，保持旧 AI 兼容。
-4. 收尾：四组开关对照 + 删除确认不再使用的重复逻辑，然后进入 R61。
+1. Navigation 受阻恢复：把 `_reselect_blocked_route` 的恢复策略收到导航模块，brain 只读结果。
+2. Combat 执行器：把瞄准/射击/武器切换从 brain 移出，保持旧 AI 兼容。
+3. 收尾：四组开关对照 + 删除确认不再使用的重复逻辑，然后进入 R61。
