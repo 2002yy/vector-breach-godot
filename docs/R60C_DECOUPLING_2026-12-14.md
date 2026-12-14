@@ -76,21 +76,38 @@
 测试：`TacticalBotTests` 43 PASS（新增 `navigation_state_recovery_budget`），
 `TacticalBombTests` 29 PASS，`ClassicMovement` 通过。
 
-## 5. 验证
+## 5. Combat 切片（第四次提交）
+
+新增 `scripts/ai/BotCombatExecutor.gd`，接管战斗执行：
+
+| 归属 | 内容 |
+| --- | --- |
+| 武器运行态 | 弹匣/备弹/持有、当前武器、换枪装备锁 |
+| 射击 | 单发/连发节奏、后坐力补偿、散布、射线与近战命中、事件回传 |
+| 换弹 | 换弹计时与备弹扣减 |
+| 边界 | 只执行 brain 给出的武器/射击意图，不改 `objective_target`、队伍指令或导航目标 |
+
+`TacticalBotBrain` 保留瞄准、姿态/闪避、目标选择与状态机；`_tick_engage` 只调用执行器。
+弹药耗尽分支去掉重复的副武器判断，统一由 `_update_weapon_selection` 决策、执行器执行。
+测试/探针沿用的弹药与武器字段保留为转发属性，存储只在执行器中。
+
+测试：`TacticalBotTests` 44 PASS（新增 `combat_executor_state`）、`TacticalBombTests` 29 PASS、
+`MainStateFlowTests` 52 PASS、`GatehouseMatchIntegrationTests` 6 PASS、`ClassicMovement` 通过。
+
+## 6. 验证
 
 - `test_bot_decision.gd`：22 项断言。
 - `test_task_executor.gd`：32 项断言。
-- `TacticalBotTests`：43 PASS（感知边界、快照与记忆、导航恢复预算；支援执行、hold 不巡逻、计划受阻不改爆点）。
-- `TacticalBombTests`：29 PASS；`ClassicMovement` 通过。
+- `TacticalBotTests`：44 PASS（感知边界、快照与记忆、导航恢复预算、战斗执行器）。
+- `TacticalBombTests`：29 PASS；`MainStateFlowTests` 52 PASS；`GatehouseMatchIntegrationTests` 6 PASS；`ClassicMovement` 通过。
 - 四组开关对照留到 R60-C 收尾统一执行，不在每个切片扩大实验矩阵。
 
-## 6. 限制
+## 7. 限制
 
-- Perception、Navigation 已迁移；Combat 尚未抽出。
-- 真实比赛证据仍沿用 R60-B 的四组数据；本切片的行为变化只在失败避让、计划过期与感知/导航归属。
+- Perception、Navigation、Combat 已迁移；剩余为收尾对照与死代码确认。
+- 真实比赛证据仍沿用 R60-B 的四组数据；本切片的行为变化只在失败避让、计划过期与感知/导航/战斗归属。
 - 默认关闭，未重新导出。
 
-## 7. 下一步
+## 8. 下一步
 
-1. Combat 执行器：把瞄准/射击/武器切换从 brain 移出，保持旧 AI 兼容。
-2. 收尾：四组开关对照 + 删除确认不再使用的重复逻辑，然后进入 R61。
+1. 收尾：四组开关对照 + 删除确认不再使用的重复逻辑，然后进入 R61。

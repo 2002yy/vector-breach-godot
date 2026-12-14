@@ -7,6 +7,7 @@ const PLAYER_SCENE = preload("res://scenes/player/Player.tscn")
 const ShapeBuilder = preload("res://scripts/level/ShapeBuilder.gd")
 const BotNavigationModel = preload("res://scripts/ai/BotNavigationModel.gd")
 const BotNavigationState = preload("res://scripts/ai/BotNavigationState.gd")
+const BotCombatExecutor = preload("res://scripts/ai/BotCombatExecutor.gd")
 
 var _failures: PackedStringArray = []
 var _passes: int = 0
@@ -16,6 +17,7 @@ func _ready() -> void:
 	await _run_test("prepared_topology_preserves_independent_navigation", _test_prepared_navigation)
 	await _run_test("oscillation_detection_and_bounded_waypoint_reselection", _test_route_progress)
 	await _run_test("navigation_state_recovery_budget", _test_navigation_state_recovery_budget)
+	await _run_test("combat_executor_state", _test_combat_executor_state)
 	await _run_test("bot_configuration_uses_route_and_classic_timing", _test_bot_configuration_uses_route_and_classic_timing)
 	await _run_test("freeze_holds_then_live_patrols", _test_freeze_holds_then_live_patrols)
 	await _run_test("long_navigation_edge_preserves_forward_progress", _test_long_navigation_edge)
@@ -121,6 +123,27 @@ func _test_navigation_state_recovery_budget() -> void:
 	_assert_equal(int(state.progress.attempts), 0, "cooldown expiry resets route progress")
 	_assert_true(state.tick(9.0), "blocked waypoint expiry asks for a repath")
 	_assert_true(state.blocked_points.is_empty(), "expired waypoint is released")
+
+
+func _test_combat_executor_state() -> void:
+	var profiles: Dictionary = preload("res://scripts/ai/TacticalBotBrain.gd").WEAPON_PROFILES
+	var executor := BotCombatExecutor.new()
+	executor.reset_inventory(profiles, "rifle", "pistol", true)
+	_assert_equal(executor.current_weapon_id, "rifle", "inventory starts on the primary")
+	_assert_equal(executor.ammo_in_mag, 30, "primary starts with a full magazine")
+	_assert_true(not executor.switch_to("sniper", 0.6), "unowned weapon cannot be equipped")
+	_assert_true(executor.switch_to("pistol", 0.26), "owned weapon can be equipped")
+	_assert_true(executor.equip_seconds > 0.0, "switch starts the equip lock")
+	executor.ammo_in_mag = 2
+	executor.weapon_ammo["pistol"] = 2
+	executor.start_reload(1.5)
+	_assert_true(
+		not executor.tick_reload(1.0, executor.current_profile(profiles)),
+		"reload keeps ticking"
+	)
+	_assert_true(executor.tick_reload(0.6, executor.current_profile(profiles)), "reload completes")
+	_assert_equal(executor.ammo_in_mag, 12, "reload fills from reserve")
+	_assert_equal(int(executor.weapon_reserve.get("pistol", 0)), 14, "reload spends reserve")
 
 func _run_test(test_name: String, callable: Callable) -> void:
 	var before := _failures.size()
