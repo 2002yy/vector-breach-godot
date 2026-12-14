@@ -534,6 +534,26 @@ func _test_team_plan_authority() -> void:
 	var committed := commit_plan.update(2.0, commit_ctx)
 	_assert_true(not bool(committed["changed"]), "a carrier already close to B is not switched away")
 
+	var missing_plan = TeamPlan.new()
+	missing_plan.configure("T")
+	missing_plan.register_initial([
+		{"id": 11, "site": "B", "role": "plant"},
+		{"id": 12, "site": "B", "role": "support"},
+		{"id": 13, "site": "A", "role": "diversion"},
+	])
+	var missing_ctx := {
+		"phase": "live", "seconds_left": 80.0, "attack_site": "B",
+		"members": [
+			{"id": 11, "site": "B", "carrier": true, "travel": {"A": 6.0}},
+			{"id": 12, "site": "B", "carrier": false, "travel": {"A": 10.0, "B": 5.0}},
+			{"id": 13, "site": "A", "carrier": false, "travel": {"A": 4.0, "B": 14.0}},
+		],
+	}
+	missing_plan.note_report("B", 1.0)
+	missing_plan.note_report("B", 1.1)
+	var missing := missing_plan.update(2.0, missing_ctx)
+	_assert_true(not bool(missing["changed"]), "missing current-site travel is not treated as unreachable")
+
 	var t_plan = TeamPlan.new()
 	t_plan.configure("T")
 	t_plan.register_initial([

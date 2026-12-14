@@ -293,6 +293,9 @@ func _desired_t_switch(now: float, ctx: Dictionary) -> Dictionary:
 		return {}
 	# A carrier already close to the current plant keeps the plan; a switch that
 	# cannot finish the crossing plus a plant inside the clock is not a plan.
+	# Missing travel data is not proof of unreachability: never switch on it.
+	if not carrier_travel.has(attack_site) or not carrier_travel.has(other):
+		return {}
 	var current_travel := float(carrier_travel.get(attack_site, INF))
 	var other_travel := float(carrier_travel.get(other, INF))
 	if current_travel <= T_SWITCH_COMMIT_TRAVEL_S:

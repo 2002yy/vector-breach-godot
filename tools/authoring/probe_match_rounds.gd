@@ -173,6 +173,7 @@ func _on_round_ended(winner: String, reason: String) -> void:
 	var behavior := 0
 	var executed := {}
 	var failures := {}
+	var plan_stale := 0
 	var successes := 0
 	var interruptions := 0
 	var resumes := 0
@@ -189,6 +190,7 @@ func _on_round_ended(winner: String, reason: String) -> void:
 		if not done.is_empty():
 			executed[done] = int(executed.get(done, 0)) + 1
 		successes += int(brain.get("_execution_successes"))
+		plan_stale += int(brain.get("_plan_stale_count"))
 		var executor = brain.get("_executor")
 		if executor != null:
 			interruptions += int(executor.get("interruptions"))
@@ -201,6 +203,7 @@ func _on_round_ended(winner: String, reason: String) -> void:
 	_current["behavior_switches"] = behavior
 	_current["executed_actions"] = executed
 	_current["execution_failures"] = failures
+	_current["plan_stale"] = plan_stale
 	_current["execution_successes"] = successes
 	_current["interruptions"] = interruptions
 	_current["resumes"] = resumes

@@ -17,6 +17,9 @@ var blocked_points: Dictionary = {}
 var blocked_seconds := 0.0
 var replans := 0
 var unreachable := false
+## Why the last find_path returned empty: invalid_node, start_blocked,
+## goal_blocked or no_route. Cleared when a route is found.
+var last_unreachable_reason := ""
 ## Time the current task has spent blocked, consumed by the decision layer.
 var blocked_total_seconds := 0.0
 
@@ -35,6 +38,7 @@ func reset() -> void:
 	blocked_seconds = 0.0
 	replans = 0
 	unreachable = false
+	last_unreachable_reason = ""
 	blocked_total_seconds = 0.0
 
 

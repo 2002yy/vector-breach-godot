@@ -187,6 +187,10 @@ func find_path(start_index: int, goal_index: int, danger_events: Array[Dictionar
 	return empty_path
 
 
+func is_point_blocked(index: int) -> bool:
+	return _blocked_points.has(index)
+
+
 func set_point_blocked(index: int, blocked: bool) -> void:
 	if index < 0 or index >= points.size():
 		return
