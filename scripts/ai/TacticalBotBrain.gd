@@ -146,6 +146,9 @@ var _rotated_site := false
 ## still fight, reload and disengage, but it never rewrites the target that an
 ## active order set.
 var team_order_active: bool = false
+## Set when a plan-owned route is blocked: the team layer decides whether to
+## rotate; the brain never rewrites the strategic target on its own.
+var team_navigation_blocked: bool = false
 var team_order_role: String = ""
 var team_order_site: String = ""
 var team_order_target: Vector3 = Vector3.INF
@@ -337,24 +340,26 @@ func _tick_internal(delta: float) -> void:
 		_executor.observe_plan(team_order_version)
 		if _executor.status == "running":
 			_executor.tick(delta, _task_observation(String(_executor.action)))
-		if _executor.status == "failed":
-			var failure := String(_executor.failure_reason)
-			_execution_failures[failure] = int(_execution_failures.get(failure, 0)) + 1
-			if failure != "plan_stale":
-				# A changed plan is not a personal failure: re-pick immediately.
-				# Real execution failures back off so the same target is not retried
-				# every few seconds.
-				_decision_avoid_action = String(_executor.action)
-				var attempts := int(_executor.attempts)
-				_decision_avoid_seconds = 4.0 + 4.0 * float(attempts)
-				if attempts >= 3:
-					_decision_avoid_seconds = 30.0
-			_decision_action = ""
-		elif _executor.status == "succeeded":
-			_execution_successes += 1
-			_decision_action = ""
-			_decision_dwell = 0.0
-			_blocked_total_seconds = 0.0
+		var outcome: Dictionary = _executor.consume_result()
+		if not outcome.is_empty():
+			if String(outcome.get("status", "")) == "failed":
+				var failure := String(outcome.get("failure_reason", ""))
+				_execution_failures[failure] = int(_execution_failures.get(failure, 0)) + 1
+				if failure != "plan_stale":
+					# A changed plan is not a personal failure: re-pick immediately.
+					# Real execution failures back off so the same task key is not
+					# retried every few seconds.
+					_decision_avoid_action = String(outcome.get("action", ""))
+					var attempts := int(outcome.get("attempts", 0))
+					_decision_avoid_seconds = 4.0 + 4.0 * float(attempts)
+					if attempts >= 3:
+						_decision_avoid_seconds = 30.0
+				_decision_action = ""
+			else:
+				_execution_successes += 1
+				_decision_action = ""
+				_decision_dwell = 0.0
+				_blocked_total_seconds = 0.0
 	_try_pickup_weapon_nearby()
 	if state == State.RELOAD:
 		_cancel_owned_objective()
@@ -520,7 +525,12 @@ func _decide(delta: float, visible: bool) -> Dictionary:
 	_decision_intent = _decision_action
 	_last_decision = result
 	if _decision_action != _executor.action or _executor.status != "running":
-		_executor.begin(_decision_action, team_order_version)
+		_executor.begin(
+			_decision_action,
+			team_order_version,
+			_task_key(_decision_action),
+			_task_timeout(_decision_action)
+		)
 	return result
 
 
@@ -610,6 +620,45 @@ func _task_observation(action: String) -> Dictionary:
 			return {}
 
 
+func _task_key(action: String) -> String:
+	var target := ""
+	match action:
+		"objective":
+			if objective_target.is_finite():
+				target = "%d,%d" % [int(objective_target.x), int(objective_target.z)]
+		"support":
+			var support_target := (
+				team_order_target if team_order_target.is_finite() else objective_target
+			)
+			if support_target.is_finite():
+				target = "%d,%d" % [int(support_target.x), int(support_target.z)]
+		"investigate":
+			if _last_known_position.is_finite():
+				target = "%d,%d" % [int(_last_known_position.x), int(_last_known_position.z)]
+		"engage":
+			if _target != null and is_instance_valid(_target):
+				target = str(_target.get_instance_id())
+	return action + "|" + target
+
+
+func _task_timeout(action: String) -> float:
+	match action:
+		"objective":
+			return 180.0
+		"support":
+			return 60.0
+		"investigate":
+			return 60.0
+		"engage":
+			return 45.0
+		"reload":
+			return 20.0
+		"retreat", "save":
+			return 30.0
+		_:
+			return 0.0
+
+
 func _state_action() -> String:
 	match state:
 		State.ENGAGE, State.ACQUIRE:
@@ -682,6 +731,7 @@ func configure_objective(role: String, target: Vector3, site_label: String = "",
 	utility_decisions = GameState.bot_decision_enabled
 	_blocked_total_seconds = 0.0
 	_unreachable_seconds = 0.0
+	team_navigation_blocked = false
 	_executor.reset()
 
 
@@ -701,6 +751,7 @@ func apply_team_order(
 	team_order_reason = order_reason
 	save_order_active = role == "save"
 	_blocked_total_seconds = 0.0
+	team_navigation_blocked = false
 	if role == "save":
 		team_order_target = target
 		objective_role = "defend_site"
@@ -862,6 +913,7 @@ func get_snapshot() -> Dictionary:
 		"executed_state": _executed_state,
 		"behavior_switches": _behavior_switches,
 		"blocked_total_seconds": _blocked_total_seconds,
+		"team_navigation_blocked": team_navigation_blocked,
 		"execution": _executor.snapshot(),
 		"execution_failures": _execution_failures.duplicate(true),
 		"execution_successes": _execution_successes,
@@ -885,6 +937,7 @@ func _reset_runtime() -> void:
 	_behavior_switches = 0
 	_blocked_total_seconds = 0.0
 	_unreachable_seconds = 0.0
+	team_navigation_blocked = false
 	_executor.reset()
 	_execution_failures.clear()
 	_execution_successes = 0
@@ -2264,10 +2317,16 @@ func _reselect_blocked_route(steering_target: Vector3) -> void:
 		and not _rotated_site
 		and RoundManager.time_remaining > 20.0
 	):
-		objective_target = alternate_site_target
-		plant_site_label = alternate_site_label
-		_rotated_site = true
-		tactical_reason = "当前进点路线受阻，携弹改走另一爆点"
+		if team_order_active:
+			# The plan owns the strategic plant site. Report the blocked route
+			# and let the team layer decide whether to rotate.
+			team_navigation_blocked = true
+			tactical_reason = "当前进点路线受阻，已上报团队计划"
+		else:
+			objective_target = alternate_site_target
+			plant_site_label = alternate_site_label
+			_rotated_site = true
+			tactical_reason = "当前进点路线受阻，携弹改走另一爆点"
 	# A dropped C4's recoverer is leased through _is_c4_recoverer; this blocked
 	# result allows a different living teammate to take over without duplication.
 
