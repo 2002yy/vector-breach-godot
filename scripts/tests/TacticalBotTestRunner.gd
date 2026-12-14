@@ -6,6 +6,7 @@ const ACTOR_SCENE = preload("res://scenes/combat/TacticalActor.tscn")
 const PLAYER_SCENE = preload("res://scenes/player/Player.tscn")
 const ShapeBuilder = preload("res://scripts/level/ShapeBuilder.gd")
 const BotNavigationModel = preload("res://scripts/ai/BotNavigationModel.gd")
+const BotNavigationState = preload("res://scripts/ai/BotNavigationState.gd")
 
 var _failures: PackedStringArray = []
 var _passes: int = 0
@@ -14,6 +15,7 @@ func _ready() -> void:
 	await _run_test("shared_weapon_pose_navigation_limits", _test_shared_movement)
 	await _run_test("prepared_topology_preserves_independent_navigation", _test_prepared_navigation)
 	await _run_test("oscillation_detection_and_bounded_waypoint_reselection", _test_route_progress)
+	await _run_test("navigation_state_recovery_budget", _test_navigation_state_recovery_budget)
 	await _run_test("bot_configuration_uses_route_and_classic_timing", _test_bot_configuration_uses_route_and_classic_timing)
 	await _run_test("freeze_holds_then_live_patrols", _test_freeze_holds_then_live_patrols)
 	await _run_test("long_navigation_edge_preserves_forward_progress", _test_long_navigation_edge)
@@ -99,6 +101,26 @@ func _test_dense_native_navigation() -> void:
 
 func _test_route_progress() -> void:
 	RouteFixtures.oscillation_and_blocked_nodes(self)
+
+
+func _test_navigation_state_recovery_budget() -> void:
+	var model := BotNavigationModel.new()
+	model.configure(
+		{"points": [[0, 1, 0], [0, 1, 2], [0, 1, 4]], "links": [[0, 1], [1, 2]]}
+	)
+	var state := BotNavigationState.new()
+	state.configure(model)
+	var stalled := Vector3(0, 1, 2)
+	_assert_true(not state.note_stalled(stalled), "first stall only replans")
+	_assert_equal(int(state.blocked_points.size()), 1, "the stalled waypoint is rejected")
+	state.progress.attempts = 3
+	_assert_true(state.note_stalled(stalled), "exhausted budget reports blocked")
+	_assert_true(state.is_blocked(), "blocked cooldown starts")
+	_assert_true(state.tick(3.0), "cooldown expiry asks for a repath")
+	_assert_true(not state.is_blocked(), "cooldown clears")
+	_assert_equal(int(state.progress.attempts), 0, "cooldown expiry resets route progress")
+	_assert_true(state.tick(9.0), "blocked waypoint expiry asks for a repath")
+	_assert_true(state.blocked_points.is_empty(), "expired waypoint is released")
 
 func _run_test(test_name: String, callable: Callable) -> void:
 	var before := _failures.size()

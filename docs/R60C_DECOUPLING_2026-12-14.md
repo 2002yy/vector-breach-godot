@@ -57,22 +57,40 @@
 测试：`TacticalBotTests` 42 PASS（新增 `perception_snapshot_and_memory`、
 `perception_hides_unseen_target`），`TacticalBombTests` 29 PASS，`ClassicMovement` 通过。
 
-## 4. 验证
+## 4. Navigation 切片（第三次提交）
+
+新增 `scripts/ai/BotNavigationState.gd`，接管每个 bot 的导航运行态：
+
+| 归属 | 内容 |
+| --- | --- |
+| 路线进度 | 复用 `BotRouteProgress`，由导航态持有、观察与重置 |
+| 受阻检测 | 记录停滞航点（12 s）、累计当前任务的受阻时间 |
+| 局部恢复 | 三次改路预算、3 s 让出冷却、`note_stalled()` 标记并拒绝坏点 |
+| 失败反馈 | `is_blocked()` / `unreachable` / `replans` 供决策层读取 |
+
+`TacticalBotBrain` 保留寻路（`BotNavigationModel`）、路径解析与移动执行；战略目标
+（爆点、转点、`team_navigation_blocked`）仍在 brain/TeamPlan。测试与探针沿用的
+`_route_progress`、`_route_blocked_seconds`、`_navigation_unreachable` 改为转发属性，
+存储只在导航态中，行为与旧实现一致。
+
+测试：`TacticalBotTests` 43 PASS（新增 `navigation_state_recovery_budget`），
+`TacticalBombTests` 29 PASS，`ClassicMovement` 通过。
+
+## 5. 验证
 
 - `test_bot_decision.gd`：22 项断言。
 - `test_task_executor.gd`：32 项断言。
-- `TacticalBotTests`：42 PASS（感知边界、快照与记忆；支援执行、hold 不巡逻、计划受阻不改爆点）。
+- `TacticalBotTests`：43 PASS（感知边界、快照与记忆、导航恢复预算；支援执行、hold 不巡逻、计划受阻不改爆点）。
 - `TacticalBombTests`：29 PASS；`ClassicMovement` 通过。
 - 四组开关对照留到 R60-C 收尾统一执行，不在每个切片扩大实验矩阵。
 
-## 5. 限制
+## 6. 限制
 
-- Perception 已迁移；Navigation/Combat 尚未抽出。
-- 真实比赛证据仍沿用 R60-B 的四组数据；本切片的行为变化只在失败避让、计划过期与感知归属。
+- Perception、Navigation 已迁移；Combat 尚未抽出。
+- 真实比赛证据仍沿用 R60-B 的四组数据；本切片的行为变化只在失败避让、计划过期与感知/导航归属。
 - 默认关闭，未重新导出。
 
-## 6. 下一步
+## 7. 下一步
 
-1. Navigation 受阻恢复：把 `_reselect_blocked_route` 的恢复策略收到导航模块，brain 只读结果。
-2. Combat 执行器：把瞄准/射击/武器切换从 brain 移出，保持旧 AI 兼容。
-3. 收尾：四组开关对照 + 删除确认不再使用的重复逻辑，然后进入 R61。
+1. Combat 执行器：把瞄准/射击/武器切换从 brain 移出，保持旧 AI 兼容。
+2. 收尾：四组开关对照 + 删除确认不再使用的重复逻辑，然后进入 R61。

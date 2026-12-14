@@ -10,8 +10,10 @@
 第二切片：新增 `BotPerception.gd`，统一可见目标扫描、视线/烟雾/闪光判定与记忆
 （目标、最后已知位置、听觉、受击、危险、队友报点）；brain 只保留薄兼容包装与协调。
 快照只暴露当前可见敌人的身份/距离，目标消失即复位；危险记忆沿用 `danger_memory_seconds`。
-`test_bot_decision` 22 项、`test_task_executor` 32 项、`TacticalBotTests` 42 PASS、
-`TacticalBombTests` 29 PASS。后续按 Navigation → Combat 抽取，收尾做四组对照。
+第三切片：新增 `BotNavigationState.gd`，接管路线进度、受阻航点、局部恢复预算与失败反馈；
+brain 保留寻路与移动执行，战略目标仍归 brain/TeamPlan。
+`test_bot_decision` 22 项、`test_task_executor` 32 项、`TacticalBotTests` 43 PASS、
+`TacticalBombTests` 29 PASS。后续按 Combat 抽取，收尾做四组对照。
 见 `R60C_DECOUPLING_2026-12-14.md`。
 
 基线 R60-B #168（已合并 `0b24a96`）。第一切片 #169（已合并 `e5d2efc`）。
