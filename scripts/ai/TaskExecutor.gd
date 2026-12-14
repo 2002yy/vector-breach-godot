@@ -126,8 +126,11 @@ func fail(reason: String) -> void:
 		return
 	status = "failed"
 	failure_reason = reason
-	_failure_counts[task_key] = int(_failure_counts.get(task_key, 0)) + 1
-	attempts = int(_failure_counts[task_key])
+	if reason != "plan_stale":
+		# A plan update is not an execution failure: it must not consume the
+		# task's retry budget. Only real execution failures accumulate.
+		_failure_counts[task_key] = int(_failure_counts.get(task_key, 0)) + 1
+		attempts = int(_failure_counts[task_key])
 	_pending_result = {
 		"status": "failed",
 		"action": action,

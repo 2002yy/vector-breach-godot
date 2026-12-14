@@ -95,5 +95,15 @@ func _run() -> void:
 	executor.tick(1.1, {})
 	_check(String(executor.failure_reason) == "timeout", "task timeout is enforced")
 
+	executor.reset()
+	executor.begin("objective", 1, "objective|A")
+	executor.tick(0.1, {"unreachable": true})
+	executor.consume_result()
+	executor.begin("objective", 1, "objective|A")
+	executor.observe_plan(2)
+	_check(int(executor.attempts) == 1, "plan change does not consume the failure budget")
+	var stale: Dictionary = executor.consume_result()
+	_check(String(stale.get("failure_reason", "")) == "plan_stale", "plan stale is still reported")
+
 	print("TASK_EXECUTOR_OK checks=", checks, " failures=", failures)
 	quit(0 if failures == 0 else 1)

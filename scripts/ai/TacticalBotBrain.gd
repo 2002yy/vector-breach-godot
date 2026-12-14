@@ -127,7 +127,7 @@ var _decision_action := ""
 var _decision_intent := ""
 var _decision_dwell := 0.0
 var _decision_switches := 0
-var _decision_avoid_action := ""
+var _decision_avoid_key := ""
 var _decision_avoid_seconds := 0.0
 var _last_decision: Dictionary = {}
 var _executed_action := ""
@@ -349,7 +349,7 @@ func _tick_internal(delta: float) -> void:
 					# A changed plan is not a personal failure: re-pick immediately.
 					# Real execution failures back off so the same task key is not
 					# retried every few seconds.
-					_decision_avoid_action = String(outcome.get("action", ""))
+					_decision_avoid_key = String(outcome.get("task_key", ""))
 					var attempts := int(outcome.get("attempts", 0))
 					_decision_avoid_seconds = 4.0 + 4.0 * float(attempts)
 					if attempts >= 3:
@@ -504,16 +504,17 @@ func _decision_context(visible: bool) -> Dictionary:
 		"navigation_unreachable": _navigation_unreachable,
 		"damage_seconds": _damage_seconds,
 		"team_order_active": team_order_active,
-		"avoid_action": _decision_avoid_action,
+		"avoid_key": _decision_avoid_key,
 		"avoid_seconds": _decision_avoid_seconds,
 		"avoid_attempts": _executor.attempts,
+		"action_keys": _action_keys(),
 	}
 
 
 func _decide(delta: float, visible: bool) -> Dictionary:
 	_decision_avoid_seconds = maxf(0.0, _decision_avoid_seconds - delta)
 	if _decision_avoid_seconds == 0.0:
-		_decision_avoid_action = ""
+		_decision_avoid_key = ""
 	var result := BotDecision.decide(_decision_context(visible), _decision_action, _decision_dwell)
 	if bool(result.get("switched", false)):
 		_decision_switches += 1
@@ -524,7 +525,11 @@ func _decide(delta: float, visible: bool) -> Dictionary:
 	_decision_action = String(result.action)
 	_decision_intent = _decision_action
 	_last_decision = result
-	if _decision_action != _executor.action or _executor.status != "running":
+	if (
+		_decision_action != _executor.action
+		or _task_key(_decision_action) != _executor.task_key
+		or _executor.status != "running"
+	):
 		_executor.begin(
 			_decision_action,
 			team_order_version,
@@ -639,6 +644,18 @@ func _task_key(action: String) -> String:
 			if _target != null and is_instance_valid(_target):
 				target = str(_target.get_instance_id())
 	return action + "|" + target
+
+
+func _action_keys() -> Dictionary:
+	return {
+		"objective": _task_key("objective"),
+		"support": _task_key("support"),
+		"investigate": _task_key("investigate"),
+		"engage": _task_key("engage"),
+		"reload": _task_key("reload"),
+		"retreat": _task_key("retreat"),
+		"save": _task_key("save"),
+	}
 
 
 func _task_timeout(action: String) -> float:
@@ -929,7 +946,7 @@ func _reset_runtime() -> void:
 	_decision_intent = ""
 	_decision_dwell = 0.0
 	_decision_switches = 0
-	_decision_avoid_action = ""
+	_decision_avoid_key = ""
 	_decision_avoid_seconds = 0.0
 	_last_decision = {}
 	_executed_action = ""

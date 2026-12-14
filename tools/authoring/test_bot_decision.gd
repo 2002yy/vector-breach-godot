@@ -154,18 +154,50 @@ func _run() -> void:
 	_check(String(blocked_emergency.action) == "objective", "defuse window keeps the objective")
 
 	var avoided := Decision.decide(
-		_ctx({"avoid_action": "objective", "avoid_seconds": 3.0, "avoid_attempts": 2}),
+		_ctx(
+			{
+				"avoid_key": "objective|A",
+				"avoid_seconds": 3.0,
+				"avoid_attempts": 2,
+				"action_keys": {"objective": "objective|A"},
+			}
+		),
 		"objective",
 		0.0
 	)
-	_check(String(avoided.action) == "hold", "repeated task failures make the task illegal")
+	_check(String(avoided.action) == "hold", "repeated failures make that task illegal")
 
 	var avoided_once := Decision.decide(
-		_ctx({"avoid_action": "objective", "avoid_seconds": 3.0, "avoid_attempts": 0}),
+		_ctx(
+			{
+				"avoid_key": "objective|A",
+				"avoid_seconds": 3.0,
+				"avoid_attempts": 0,
+				"action_keys": {"objective": "objective|A"},
+			}
+		),
 		"",
 		0.0
 	)
 	_check(float(_row(avoided_once, "objective").score) < 62.0, "first failure lowers the task score")
+
+	var other_target := Decision.decide(
+		_ctx(
+			{
+				"avoid_key": "objective|A",
+				"avoid_seconds": 3.0,
+				"avoid_attempts": 2,
+				"action_keys": {"objective": "objective|B"},
+			}
+		),
+		"",
+		0.0
+	)
+	_check(
+		bool(_row(other_target, "objective").get("allowed", false))
+		and float(_row(other_target, "objective").score) == 62.0,
+		"another target keeps its own budget"
+	)
 
 	print("BOT_DECISION_OK checks=", checks, " failures=", failures)
 	quit(0 if failures == 0 else 1)
