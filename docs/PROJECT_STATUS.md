@@ -4,7 +4,7 @@
 
 空间清理（2026-10-29）：两次清理共删除10个被替代的导出/负测PCK，逻辑合计约13.55GiB；实际空间以清理收据的时间快照为准。原版资产、活动缓存、最新基线与桌面试玩包及所有日志收据保留；历史证据路径中的旧PCK可能需重建。见 [清理与保护核验](REPOSITORY_CLEANUP_2026-10-29.md)。清理后已恢复开发；旧章节中的可用空间为当时快照。
 
-## 当前批：R61 难度、性格与战术风格（进行中）
+## 当前批：R61 行为基础修正（视角/注意力优先）
 
 R60-C 已关闭（2026-12-14）：Perception / Navigation / Combat 三个职责已抽出，旧 AI 路径
 保持默认关闭且行为兼容。四组开关对照（Inferno seed 1，每组 2 回合）：
@@ -14,19 +14,25 @@ R60-C 已关闭（2026-12-14）：Perception / Navigation / Combat 三个职责�
 
 R61 第一切片（#174，`62917eb`）：计划版本变化时按任务键判断，
 无关的计划更新不再取消正在执行的任务；both 组 `plan_stale` 26/17 → 10/5、
-决策切换 484/28 → 60/19。`test_task_executor` 36 项、`TacticalBotTests` 44 PASS。
-证据 `D:\AgentGamePipeline\evidence\r61\`，见 `R61_PLAN_UPDATE_2026-12-14.md`。
+决策切换 484/28 → 60/19。证据 `D:\AgentGamePipeline\evidence\r61\`，
+见 `R61_PLAN_UPDATE_2026-12-14.md`。
 
-R61-A 第二切片（`r61a/attack-commitment`）：新增 `probe_attack_commitment.gd` 追踪携弹者。
-修复 LOS 闪烁重置反应计时（`sight_grace_seconds`）、utility 移动任务忽略可见近敌
-（`self_defense_range_meters`，交战但不改任务键）、最后接近段被动态枪声危险反复绕路
-（`commitment_range_meters`）。`TacticalBotTests` 46 PASS、`TacticalBombTests` 29、
-`MainStateFlowTests` 52、`GatehouseMatchIntegrationTests` 6、`ClassicMovement` 通过。
-both 组仍 2 回合无安放：`diag7` 显示携弹者在爆点约 8 m 处被未见方向火力击杀，
-剩余阻塞是进点生存/交火配合（烟闪、等队友补枪、先清角度），不是任务切换。
-证据 `D:\AgentGamePipeline\evidence\r61a\`，见 `R61A_ATTACK_COMMITMENT_2026-12-14.md`。
-下一步：先以更长样本确认非方差，再做进点配合切片，然后进入 R61-B 难度参数。
-不重新导出，`team_brain_enabled` 与 `bot_decision_enabled` 仍默认 false。
+R61-A（#175，`c8a80cb`）：LOS 闪烁不再重置反应计时；utility 移动任务遇到可见近敌
+进入自保交火但不改任务键；携弹者最后接近段忽略动态枪声绕路。
+`TacticalBotTests` 46 PASS。证据 `D:\AgentGamePipeline\evidence\r61a\`，
+见 `R61A_ATTACK_COMMITMENT_2026-12-14.md`。
+
+R61-B P0 视角切片（`r61b/view-attention`）：新增 `BotViewControl.gd`，视角与移动分离；
+移动时肩部观察（±40°），合法视野/遮挡/反应时间不变。`TacticalBotTests` 48 PASS
+（新增视角/移动独立、侧翼敌人只在扫描开启时可见）。自然对照（`r61b/death.json`）
+修正了此前判断：两回合无安放不是携弹者被未见角度击杀，而是约剩余 42 秒时计划
+`scouted_switch:A`，`objective_target` 从 B 跳到 60.3 m 外的 A，携弹者随后停在 B
+点 `investigate`/`hold` 到回合结束。见 `R61B_VIEW_ATTENTION_2026-12-15.md`。
+
+下一步（按修正路线）：先做独立 PR 的 TeamPlan 改点约束（携弹者已接近当前爆点/
+到新点路程不划算时不切点），再重跑自然对照；之后 P1 地图语义、P2 决策分频；
+难度、性格与神经网络实验暂缓。不重新导出，`team_brain_enabled` 与
+`bot_decision_enabled` 仍默认 false。
 
 ## 前批：R60-C 职责解耦（已关闭，2026-12-14）
 

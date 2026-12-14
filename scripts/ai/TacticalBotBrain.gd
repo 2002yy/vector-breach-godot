@@ -4,6 +4,7 @@ const GrenadeProjectile = preload("res://scripts/combat/GrenadeProjectile.gd")
 const BotNavigationModel = preload("res://scripts/ai/BotNavigationModel.gd")
 const BotNavigationState = preload("res://scripts/ai/BotNavigationState.gd")
 const BotCombatExecutor = preload("res://scripts/ai/BotCombatExecutor.gd")
+const BotViewControl = preload("res://scripts/ai/BotViewControl.gd")
 const Catalog = preload("res://scripts/combat/WeaponCatalog.gd")
 const BotDecision = preload("res://scripts/ai/BotDecision.gd")
 const TaskExecutor = preload("res://scripts/ai/TaskExecutor.gd")
@@ -200,6 +201,7 @@ var _navigation_unreachable: bool:
 var _target: CharacterBody3D
 var _perception = BotPerception.new()
 var _combat := BotCombatExecutor.new()
+var _view := BotViewControl.new()
 var _watch_yaw := 0.0
 var _watch_time := 0.0
 var _spray_decision: String = "burst"
@@ -311,6 +313,7 @@ func setup(owner_actor: CharacterBody3D) -> void:
 	_rng.seed = owner_actor.get_instance_id()
 	_perception.configure(owner_actor)
 	_perception.danger_memory_seconds = danger_memory_seconds
+	_view.configure(owner_actor)
 	_navigation_state.configure(_navigation)
 
 func configure(record: Dictionary) -> void:
@@ -326,6 +329,11 @@ func configure(record: Dictionary) -> void:
 	commitment_range_meters = clampf(
 		float(record.get("aiCommitmentRange", commitment_range_meters)), 0.0, 80.0
 	)
+	_view.scan_enabled = bool(record.get("aiViewScan", _view.scan_enabled))
+	_view.scan_amplitude = clampf(
+		float(record.get("aiViewScanAmplitude", _view.scan_amplitude)), 0.0, 1.4
+	)
+	_view.scan_rate = clampf(float(record.get("aiViewScanRate", _view.scan_rate)), 0.2, 6.0)
 	aim_acquisition_time = clampf(float(record.get("aiAimAcquisitionTime", aim_acquisition_time)), 0.05, 1.2)
 	rifle_damage = clampi(int(record.get("aiDamage", rifle_damage)), 1, 100)
 	primary_weapon_id = String(record.get("aiPrimaryWeapon", record.get("weapon", "rifle")))
@@ -957,6 +965,9 @@ func get_snapshot() -> Dictionary:
 		"weapon_slot": int(WEAPON_PROFILES.get(_current_weapon_id, {}).get("slot", 0)),
 		"burst_size": _burst_size,
 		"spray_decision": _spray_decision,
+		"view_mode": _view.mode,
+		"view_yaw": _view.yaw,
+		"view_scan": _view.scan_enabled,
 		"route_points": _route_points.size(),
 		"navigation_nodes": _navigation.points.size(),
 		"navigation_links": _navigation.link_count,
@@ -1052,6 +1063,8 @@ func _reset_runtime() -> void:
 	_perception.reset()
 	_watch_time = 0.0
 	_watch_yaw = actor.rotation.y if actor != null else 0.0
+	if actor != null:
+		_view.reset(_watch_yaw)
 	_combat.reset_runtime()
 	_navigation_path.clear()
 	_navigation_path_index = 0
@@ -1409,8 +1422,7 @@ func _move_to_or_hold(
 		if formation_hold and _yield_to_passing_teammate(delta, destination):
 			return
 		_stop(delta)
-		_watch_time += delta
-		actor.rotation.y = lerp_angle(actor.rotation.y, _watch_yaw + sin(_watch_time * 0.7) * 0.65, minf(delta * 2.0, 1.0))
+		_view.idle(_watch_yaw, delta)
 	else:
 		_watch_time = 0.0
 		_move_toward(destination, delta, c4_recovery)
@@ -2018,8 +2030,8 @@ func _move_toward(destination: Vector3, delta: float, c4_recovery: bool = false)
 		speed = minf(move_speed * 0.72, 4.0)
 	actor.call("set_ai_crouching", crouch)
 	actor.call("set_ai_walking", bool(_active_navigation_link.get("quiet", false)))
-	_aim_at(actor.global_position + direction, delta, 0.18)
-	_watch_yaw = actor.rotation.y
+	_watch_yaw = atan2(-direction.x, -direction.z)
+	_view.travel(direction, delta)
 	actor.call("apply_ai_navigation", direction, speed, steering_target.y, delta)
 
 func _stop(delta: float) -> void:
@@ -2033,12 +2045,7 @@ func _stop(delta: float) -> void:
 	_recovery_seconds = 0.0
 
 func _aim_at(target_position: Vector3, delta: float, duration: float) -> void:
-	var direction := target_position - actor.global_position
-	direction.y = 0.0
-	if direction.length_squared() <= 0.001:
-		return
-	var desired_yaw := atan2(-direction.x, -direction.z)
-	actor.rotation.y = lerp_angle(actor.rotation.y, desired_yaw, clampf(delta / maxf(duration, 0.01), 0.0, 1.0))
+	_view.look_at(target_position, delta, duration)
 
 func _uses_committed_route() -> bool:
 	if not bomb_carrier or String(actor.get("team")) != "T":

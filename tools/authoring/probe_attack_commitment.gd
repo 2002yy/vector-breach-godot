@@ -23,6 +23,8 @@ var _rounds: Array = []
 var _current: Dictionary = {}
 var _last_signature := ""
 var _frame := 0
+var _last_carrier_id := 0
+var _last_carrier_position := Vector3.ZERO
 
 
 func _initialize() -> void:
@@ -74,6 +76,7 @@ func _run() -> void:
 	_sandbox = _main.get_node("CombatSandbox")
 	_round_manager = root.get_node("RoundManager")
 	_round_manager.connect("round_ended", _on_round_ended)
+	root.get_node("CombatEvents").connect("death_reported", _on_death)
 	_begin_round()
 	await _advance(10)
 
@@ -125,8 +128,10 @@ func _begin_round() -> void:
 		"plant_attempts": 0,
 		"planted": false,
 		"plant_site": "",
+		"deaths": [],
 	}
 	_last_signature = ""
+	_last_carrier_id = 0
 
 
 func _sample_carrier() -> void:
@@ -145,6 +150,8 @@ func _sample_carrier() -> void:
 	var brain := carrier.get_node("TacticalBotBrain")
 	var body := carrier as CharacterBody3D
 	var position: Vector3 = body.global_position
+	_last_carrier_id = carrier.get_instance_id()
+	_last_carrier_position = position
 	var objective: Vector3 = brain.get("objective_target")
 	var distance: float = position.distance_to(objective) if objective.is_finite() else INF
 	var perception = brain.get("_perception")
@@ -202,6 +209,32 @@ func _sample_carrier() -> void:
 	if String(_round_manager.call("get_state_name")) == "Bomb Planted":
 		_current["planted"] = true
 		_current["plant_site"] = String(_round_manager.get("bomb_site"))
+
+
+func _on_death(event: Dictionary) -> void:
+	if _current.is_empty() or String(event.get("victim_team", "")) != "T":
+		return
+	var killer_position: Array = []
+	var killer_distance := -1.0
+	var killer_id := int(event.get("killer_id", 0))
+	if killer_id != 0:
+		var killer := instance_from_id(killer_id) as Node3D
+		if killer != null:
+			killer_position = [snappedf(killer.global_position.x, 0.1), snappedf(killer.global_position.z, 0.1)]
+			killer_distance = snappedf(
+				_last_carrier_position.distance_to(killer.global_position), 0.1
+			)
+	(_current["deaths"] as Array).append({
+		"time_left": snappedf(float(_round_manager.get("time_remaining")), 0.1),
+		"victim_id": int(event.get("victim_id", 0)),
+		"carrier": int(event.get("victim_id", 0)) == _last_carrier_id,
+		"killer_team": String(event.get("killer_team", "")),
+		"weapon": String(event.get("weapon_id", "")),
+		"headshot": bool(event.get("headshot", false)),
+		"penetrated": bool(event.get("penetrated", false)),
+		"killer_pos": killer_position,
+		"distance": killer_distance,
+	})
 
 
 func _on_round_ended(winner: String, reason: String) -> void:

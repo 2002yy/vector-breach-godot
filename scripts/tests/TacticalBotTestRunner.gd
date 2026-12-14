@@ -20,6 +20,8 @@ func _ready() -> void:
 	await _run_test("combat_executor_state", _test_combat_executor_state)
 	await _run_test("utility_objective_self_defense_keeps_task", _test_utility_objective_self_defense)
 	await _run_test("attack_commitment_route", _test_attack_commitment_route)
+	await _run_test("view_and_movement_are_independent", _test_view_and_movement)
+	await _run_test("view_scan_finds_side_enemy", _test_view_scan_finds_side_enemy)
 	await _run_test("bot_configuration_uses_route_and_classic_timing", _test_bot_configuration_uses_route_and_classic_timing)
 	await _run_test("freeze_holds_then_live_patrols", _test_freeze_holds_then_live_patrols)
 	await _run_test("long_navigation_edge_preserves_forward_progress", _test_long_navigation_edge)
@@ -177,6 +179,79 @@ func _test_attack_commitment_route() -> void:
 		"non-carrier still avoids dynamic danger"
 	)
 	await _cleanup_fixture(fixture)
+
+
+func _test_view_and_movement() -> void:
+	var fixture := await _make_fixture()
+	var actor: CharacterBody3D = fixture.actor
+	GameState.player_team = "T"
+	actor.call(
+		"configure_from_record", {"team": "T", "aiEnabled": true, "aiCombatEnabled": false}
+	)
+	RoundManager.set_live()
+	var brain: Node = actor.get_node("TacticalBotBrain")
+	var start := actor.global_position
+	brain.call("configure_objective", "support", Vector3(10.0, 1.15, 6.0), "A")
+	var max_offset := 0.0
+	for _frame in range(100):
+		await get_tree().physics_frame
+		if Vector2(actor.velocity.x, actor.velocity.z).length() > 0.6:
+			var movement_yaw := atan2(-actor.velocity.x, -actor.velocity.z)
+			max_offset = maxf(
+				max_offset, absf(wrapf(actor.rotation.y - movement_yaw, -PI, PI))
+			)
+	_assert_true(actor.global_position.distance_to(start) > 1.0, "the bot keeps moving")
+	_assert_true(max_offset > 0.25, "the view sweeps away from the movement direction")
+	await _cleanup_fixture(fixture)
+
+
+func _test_view_scan_finds_side_enemy() -> void:
+	var fixture := await _make_fixture()
+	var actor: CharacterBody3D = fixture.actor
+	var player: CharacterBody3D = fixture.player
+	GameState.player_team = "CT"
+	actor.call(
+		"configure_from_record", {"team": "T", "aiEnabled": true, "aiCombatEnabled": true}
+	)
+	RoundManager.set_live()
+	actor.rotation.y = -PI * 0.5
+	var brain: Node = actor.get_node("TacticalBotBrain")
+	brain.set("move_speed", 1.5)
+	brain.call("configure_objective", "support", Vector3(20.0, 1.15, 6.0), "A")
+	player.global_position = Vector3(5.0, 1.05, 16.0)
+	var seen := false
+	for _frame in range(260):
+		await get_tree().physics_frame
+		if bool(brain.get("_perception").visible):
+			seen = true
+			break
+	_assert_true(seen, "shoulder checks find an enemy beside the route")
+	await _cleanup_fixture(fixture)
+
+	# Control: with the sweep disabled the same flank stays outside the view.
+	var control := await _make_fixture()
+	var control_actor: CharacterBody3D = control.actor
+	var control_player: CharacterBody3D = control.player
+	GameState.player_team = "CT"
+	control_actor.call(
+		"configure_from_record",
+		{"team": "T", "aiEnabled": true, "aiCombatEnabled": true}
+	)
+	RoundManager.set_live()
+	control_actor.rotation.y = -PI * 0.5
+	var control_brain: Node = control_actor.get_node("TacticalBotBrain")
+	control_brain.set("move_speed", 1.5)
+	control_brain.get("_view").set("scan_enabled", false)
+	control_brain.call("configure_objective", "support", Vector3(20.0, 1.15, 6.0), "A")
+	control_player.global_position = Vector3(5.0, 1.05, 16.0)
+	var control_seen := false
+	for _frame in range(260):
+		await get_tree().physics_frame
+		if bool(control_brain.get("_perception").visible):
+			control_seen = true
+			break
+	_assert_true(not control_seen, "without the sweep the same flank is not observed")
+	await _cleanup_fixture(control)
 
 
 func _test_combat_executor_state() -> void:
