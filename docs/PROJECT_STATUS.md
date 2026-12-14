@@ -40,7 +40,15 @@ travel，携弹者距当前点 ≤8 s 或到新点加安放余量超过剩余时
 仅 TeamBrain 组 1/2 → **2/2 安放**；evidence `D:\AgentGamePipeline\evidence\r61b\`
 `plan-switch*.json`，见 `R61B_PLAN_SWITCH_2026-12-15.md`。both 组 R1 仍失败
 （`unreachable=8`、切换 223），需单独诊断路线/经济与 utility 避让。
-下一步：诊断 both R1 的 unreachable/切换，再做 P1 地图语义与 P2 分频。
+R61-C P0 收尾（`r61c/p0-diagnostics`）：`plan_stale` 从 `_execution_failures` 分离；
+路径为空记录原因（invalid_node/start_blocked/goal_blocked/no_route）；TeamPlan 缺当前点
+travel 时不转点。新探针 `probe_decision_churn.gd`。三次 both 运行切换 21–109，
+中位数间隔 2–3 s，最近两次均 T 安放获胜；`进攻队员3` 在 live 开始时
+`objective|38,22` 运行期 `no_route` 每回合一次（离线同图 T→A 为 425 节点，待 P1 跟进），
+末段出现真实 `blocked`。证据 `D:\AgentGamePipeline\evidence\r61c\`，见
+`R61C_DIAGNOSTICS_2026-12-15.md`。下一步：P1 地图语义，再用语义驱动视角；
+之后 P2 决策分频。难度、性格与 MLMove 暂缓。不重新导出，`team_brain_enabled` 与
+`bot_decision_enabled` 仍默认 false。
 
 ## 前批：R60-C 职责解耦（已关闭，2026-12-14）
 

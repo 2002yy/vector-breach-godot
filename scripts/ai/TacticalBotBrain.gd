@@ -146,6 +146,8 @@ var _behavior_switches := 0
 var _unreachable_seconds := 0.0
 var _executor = TaskExecutor.new()
 var _execution_failures: Dictionary = {}
+var _plan_stale_count := 0
+var _last_execution_result: Dictionary = {}
 var _execution_successes := 0
 var team_money: int = -1
 var _economy_team_size: int = 3
@@ -417,13 +419,17 @@ func _tick_internal(delta: float) -> void:
 			_executor.tick(delta, _task_observation(String(_executor.action)))
 		var outcome: Dictionary = _executor.consume_result()
 		if not outcome.is_empty():
+			_last_execution_result = outcome.duplicate(true)
 			if String(outcome.get("status", "")) == "failed":
 				var failure := String(outcome.get("failure_reason", ""))
-				_execution_failures[failure] = int(_execution_failures.get(failure, 0)) + 1
-				if failure != "plan_stale":
-					# A changed plan is not a personal failure: re-pick immediately.
-					# Real execution failures back off so the same task key is not
-					# retried every few seconds.
+				if failure == "plan_stale":
+					# A plan change rebuilt the task; it says nothing about how
+					# the bot executed it, so keep it out of the failure counts.
+					_plan_stale_count += 1
+				else:
+					_execution_failures[failure] = int(_execution_failures.get(failure, 0)) + 1
+					# Real execution failures back off so the same task key is
+					# not retried every few seconds.
 					_decision_avoid_key = String(outcome.get("task_key", ""))
 					var attempts := int(outcome.get("attempts", 0))
 					_decision_avoid_seconds = 4.0 + 4.0 * float(attempts)
@@ -584,6 +590,7 @@ func _decision_context(visible: bool) -> Dictionary:
 		"route_blocked_seconds": _navigation_state.blocked_total_seconds,
 		"route_blocked_cooldown": _navigation_state.blocked_seconds,
 		"navigation_unreachable": _navigation_state.unreachable,
+		"navigation_unreachable_reason": _navigation_state.last_unreachable_reason,
 		"damage_seconds": _perception.damage_seconds,
 		"team_order_active": team_order_active,
 		"avoid_key": _decision_avoid_key,
@@ -1024,6 +1031,8 @@ func get_snapshot() -> Dictionary:
 		"team_navigation_blocked": team_navigation_blocked,
 		"execution": _executor.snapshot(),
 		"execution_failures": _execution_failures.duplicate(true),
+		"plan_stale_count": _plan_stale_count,
+		"last_execution_result": _last_execution_result.duplicate(true),
 		"execution_successes": _execution_successes,
 		"decision": _last_decision,
 	}
@@ -1048,6 +1057,8 @@ func _reset_runtime() -> void:
 	team_navigation_blocked = false
 	_executor.reset()
 	_execution_failures.clear()
+	_plan_stale_count = 0
+	_last_execution_result.clear()
 	_execution_successes = 0
 	_c4_direct_seconds = 0.0
 	_c4_direct_allowed = false
@@ -2065,6 +2076,16 @@ func _route_danger_events() -> Array[Dictionary]:
 	return _perception.danger_events
 
 
+func _empty_path_reason(start_index: int, goal_index: int) -> String:
+	if start_index < 0 or goal_index < 0:
+		return "invalid_node"
+	if _navigation.is_point_blocked(start_index):
+		return "start_blocked"
+	if _navigation.is_point_blocked(goal_index):
+		return "goal_blocked"
+	return "no_route"
+
+
 func _resolve_navigation_target(destination: Vector3, c4_recovery: bool = false) -> Vector3:
 	_navigation_state.unreachable = false
 	var danger_events := _route_danger_events()
@@ -2113,10 +2134,11 @@ func _resolve_navigation_target(destination: Vector3, c4_recovery: bool = false)
 			previous_start = _navigation_path[_navigation_path_index - 1]
 			previous_next = _navigation_path[_navigation_path_index]
 		_navigation_destination = destination
-		_navigation_path = _navigation.find_path(
-			_navigation.nearest_index(actor.global_position),
-			_navigation.nearest_index(destination),
-			danger_events
+		var start_index := _navigation.nearest_index(actor.global_position)
+		var goal_index := _navigation.nearest_index(destination)
+		_navigation_path = _navigation.find_path(start_index, goal_index, danger_events)
+		_navigation_state.last_unreachable_reason = (
+			"" if not _navigation_path.is_empty() else _empty_path_reason(start_index, goal_index)
 		)
 		_navigation_path_index = 0
 		# Refresh danger weights without walking back to the start of this edge.
