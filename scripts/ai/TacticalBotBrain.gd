@@ -3,7 +3,7 @@ extends Node
 const GrenadeProjectile = preload("res://scripts/combat/GrenadeProjectile.gd")
 const BotNavigationModel = preload("res://scripts/ai/BotNavigationModel.gd")
 const BotNavigationState = preload("res://scripts/ai/BotNavigationState.gd")
-const MeleeRules = preload("res://scripts/combat/MeleeRules.gd")
+const BotCombatExecutor = preload("res://scripts/ai/BotCombatExecutor.gd")
 const Catalog = preload("res://scripts/combat/WeaponCatalog.gd")
 const BotDecision = preload("res://scripts/ai/BotDecision.gd")
 const TaskExecutor = preload("res://scripts/ai/TaskExecutor.gd")
@@ -88,7 +88,6 @@ var aim_acquisition_time: float = 0.30
 var aim_tracking_time: float = 0.16
 var hearing_memory_seconds: float = 4.0
 var magazine_size: int = 30
-var ammo_in_mag: int = 30
 var reload_duration: float = 2.35
 var rifle_damage: int = 18
 var burst_size: int = 3
@@ -191,22 +190,78 @@ var _navigation_unreachable: bool:
 		_navigation_state.unreachable = value
 var _target: CharacterBody3D
 var _perception = BotPerception.new()
+var _combat := BotCombatExecutor.new()
 var _watch_yaw := 0.0
 var _watch_time := 0.0
-var _shot_cooldown: float = 0.0
-var _burst_pause: float = 0.0
-var _shots_in_burst: int = 0
-var _reload_seconds: float = 0.0
-var _shot_count: int = 0
-var _rng := RandomNumberGenerator.new()
-var _weapon_ammo: Dictionary = {}
-var _weapon_reserve: Dictionary = {}
-var _weapon_owned: Dictionary = {}
-var _current_weapon_id: String = "rifle"
-var _equip_seconds: float = 0.0
-var _burst_size: int = 3
-var _next_burst_pause: float = 0.45
 var _spray_decision: String = "burst"
+# Compatibility shims: tests and authoring probes still read/write the old
+# combat names. BotCombatExecutor remains the single owner of the values.
+var ammo_in_mag: int:
+	get:
+		return _combat.ammo_in_mag
+	set(value):
+		_combat.ammo_in_mag = value
+var _shot_cooldown: float:
+	get:
+		return _combat.shot_cooldown
+	set(value):
+		_combat.shot_cooldown = value
+var _burst_pause: float:
+	get:
+		return _combat.burst_pause
+	set(value):
+		_combat.burst_pause = value
+var _shots_in_burst: int:
+	get:
+		return _combat.shots_in_burst
+	set(value):
+		_combat.shots_in_burst = value
+var _shot_count: int:
+	get:
+		return _combat.shot_count
+	set(value):
+		_combat.shot_count = value
+var _weapon_ammo: Dictionary:
+	get:
+		return _combat.weapon_ammo
+	set(value):
+		_combat.weapon_ammo = value
+var _weapon_reserve: Dictionary:
+	get:
+		return _combat.weapon_reserve
+	set(value):
+		_combat.weapon_reserve = value
+var _weapon_owned: Dictionary:
+	get:
+		return _combat.weapon_owned
+	set(value):
+		_combat.weapon_owned = value
+var _current_weapon_id: String:
+	get:
+		return _combat.current_weapon_id
+	set(value):
+		_combat.current_weapon_id = value
+var _equip_seconds: float:
+	get:
+		return _combat.equip_seconds
+	set(value):
+		_combat.equip_seconds = value
+var _burst_size: int:
+	get:
+		return _combat.burst_size
+	set(value):
+		_combat.burst_size = value
+var _next_burst_pause: float:
+	get:
+		return _combat.next_burst_pause
+	set(value):
+		_combat.next_burst_pause = value
+var _recoil_compensated_shots: int:
+	get:
+		return _combat.recoil_compensated_shots
+	set(value):
+		_combat.recoil_compensated_shots = value
+var _rng := RandomNumberGenerator.new()
 var _dodge_timer: float = 0.0
 var _dodge_active: float = 0.0
 var _dodge_direction: Vector3 = Vector3.ZERO
@@ -240,13 +295,7 @@ var _purchased_this_round: bool = false
 var _smoke_thrown_for_objective: bool = false
 var _flash_thrown_for_target: int = 0
 var _he_thrown_for_target: int = 0
-var _recoil_compensated_shots: int = 0
 var save_gun_active: bool = false
-
-const RECOIL_COMPENSATION_PATTERN := [
-	0.0, 0.004, 0.009, 0.015, 0.022, 0.03, 0.038, 0.046, 0.052, 0.056,
-	0.058, 0.058, 0.057, 0.055, 0.052, 0.049, 0.046, 0.043, 0.041, 0.04,
-]
 
 func setup(owner_actor: CharacterBody3D) -> void:
 	actor = owner_actor
@@ -320,8 +369,7 @@ func _tick_internal(delta: float) -> void:
 	if not enabled or bool(actor.get("is_dead")):
 		_cancel_owned_objective()
 		return
-	_shot_cooldown = maxf(0.0, _shot_cooldown - delta)
-	_burst_pause = maxf(0.0, _burst_pause - delta)
+	_combat.tick(delta)
 	_grenade_cooldown = maxf(0.0, _grenade_cooldown - delta)
 	_repath_seconds = maxf(0.0, _repath_seconds - delta)
 	_c4_direct_seconds = maxf(0.0, _c4_direct_seconds - delta)
@@ -547,7 +595,7 @@ func _tick_utility_action(delta: float, decision: Dictionary) -> void:
 			_tick_engage(delta)
 		"reload":
 			state = State.RELOAD
-			_reload_seconds = float(_current_profile().get("reload", reload_duration))
+			_combat.start_reload(float(_current_profile().get("reload", reload_duration)))
 		"retreat":
 			state = State.RETREAT
 			_retreat_seconds = maxf(_retreat_seconds, 2.0)
@@ -977,10 +1025,7 @@ func _reset_runtime() -> void:
 	_perception.reset()
 	_watch_time = 0.0
 	_watch_yaw = actor.rotation.y if actor != null else 0.0
-	_shot_cooldown = 0.0
-	_burst_pause = 0.0
-	_shots_in_burst = 0
-	_reload_seconds = 0.0
+	_combat.reset_runtime()
 	_navigation_path.clear()
 	_navigation_path_index = 0
 	_navigation_destination = Vector3.INF
@@ -996,8 +1041,6 @@ func _reset_runtime() -> void:
 	_rotated_site = false
 	tactical_reason = "执行出生分工"
 	_reset_weapon_ammo()
-	_equip_seconds = 0.0
-	_burst_size = 3
 	_spray_decision = "burst"
 	_dodge_timer = _rng.randf_range(dodge_interval * 0.5, dodge_interval)
 	_dodge_active = 0.0
@@ -1031,7 +1074,6 @@ func _reset_runtime() -> void:
 	_smoke_thrown_for_objective = false
 	_flash_thrown_for_target = 0
 	_he_thrown_for_target = 0
-	_recoil_compensated_shots = 0
 	economy_mode = "force"
 	save_gun_active = false
 	team_money = -1
@@ -1085,9 +1127,8 @@ func _tick_engage(delta: float) -> void:
 	if Vector2(actor.velocity.x, actor.velocity.z).length() > 0.42:
 		return
 	if _current_weapon_id != "knife" and ammo_in_mag <= 0:
-		if _weapon_has_ammo(secondary_weapon_id) and secondary_weapon_id != _current_weapon_id:
-			_switch_to_weapon(secondary_weapon_id)
-			return
+		# Weapon selection already handled the secondary/knife fallback. Here the
+		# only legal outcomes are a reload or the safety exit.
 		if int(_weapon_reserve.get(_current_weapon_id, 0)) <= 0:
 			tactical_reason = "弹药耗尽，使用战术刀或寻找可用掉落武器"
 			if has_knife:
@@ -1096,7 +1137,7 @@ func _tick_engage(delta: float) -> void:
 				_begin_save_gun(delta)
 			return
 		state = State.RELOAD
-		_reload_seconds = float(_current_profile().get("reload", reload_duration))
+		_combat.start_reload(float(_current_profile().get("reload", reload_duration)))
 		return
 	var forward: Vector3 = -actor.global_transform.basis.z
 	var eye_position := actor.call("get_eye_position") as Vector3
@@ -1112,48 +1153,26 @@ func _fire_shot(target_point: Vector3) -> void:
 	if float(actor.call("get_flash_intensity")) > 0.05:
 		return
 	var profile := _current_profile()
-	var weapon_name := String(profile.get("label", "AI步枪"))
-	var weapon_slot := int(profile.get("slot", 0))
-	var max_range := float(profile.get("max_range", view_distance))
-	if _current_weapon_id == "knife":
-		_fire_melee(target_point, profile, weapon_name, weapon_slot)
+	var event := _combat.fire(
+		actor,
+		target_point,
+		profile,
+		float(profile.get("max_range", view_distance)),
+		recoil_compensation,
+		_rng,
+		rifle_damage,
+		String(profile.get("label", "AI步枪")),
+		int(profile.get("slot", 0))
+	)
+	if event.is_empty():
 		return
-	ammo_in_mag = maxi(0, ammo_in_mag - 1)
-	_weapon_ammo[_current_weapon_id] = ammo_in_mag
-	_shot_count += 1
-	_shots_in_burst += 1
-	_shot_cooldown = float(profile.get("fire_interval", shot_interval))
-	var origin := actor.call("get_eye_position") as Vector3
-	var direction: Vector3 = (target_point - origin).normalized()
-	var right: Vector3 = direction.cross(Vector3.UP).normalized()
-	var up: Vector3 = right.cross(direction).normalized()
-	if recoil_compensation > 0.0 and _shots_in_burst > 1:
-		var pattern_index := mini(_shots_in_burst - 1, RECOIL_COMPENSATION_PATTERN.size() - 1)
-		var compensation_drop: float = float(RECOIL_COMPENSATION_PATTERN[pattern_index]) * (recoil_compensation / 0.006)
-		direction = (direction + Vector3.DOWN * compensation_drop).normalized()
-		_recoil_compensated_shots += 1
-	var error_scale := 0.0045 + float(_shots_in_burst - 1) * 0.0025
-	direction = (direction + right * _rng.randf_range(-error_scale, error_scale) + up * _rng.randf_range(-error_scale, error_scale)).normalized()
-	var shot := _resolve_weapon_rays(origin, direction, max_range, profile)
-	shot.merge({"weapon_slot": weapon_slot, "weapon_name": weapon_name,
-		"shooter_name": String(actor.get("display_name")), "shooter_team": String(actor.get("team"))})
-	actor.call("emit_ai_shot", shot, origin)
-	record_dynamic_danger(origin, 0.4)
-	if _shots_in_burst >= _burst_size:
-		_shots_in_burst = 0
-		_burst_pause = _next_burst_pause
+	actor.call("emit_ai_shot", event.get("shot", {}), event.get("origin", Vector3.ZERO))
+	if bool(event.get("record_danger", false)):
+		record_dynamic_danger(event.get("origin", Vector3.ZERO), 0.4)
 
 func _tick_reload(delta: float) -> void:
 	_stop(delta)
-	_reload_seconds = maxf(0.0, _reload_seconds - delta)
-	if _reload_seconds == 0.0:
-		var profile := _current_profile()
-		var magazine := int(profile.get("magazine", magazine_size))
-		var reserve := int(_weapon_reserve.get(_current_weapon_id, 0))
-		var loaded := mini(magazine - ammo_in_mag, reserve)
-		ammo_in_mag += maxi(0, loaded)
-		_weapon_reserve[_current_weapon_id] = maxi(0, reserve - loaded)
-		_weapon_ammo[_current_weapon_id] = ammo_in_mag
+	if _combat.tick_reload(delta, _current_profile(), magazine_size):
 		state = State.ACQUIRE
 
 func _tick_hold_angle(delta: float) -> void:
@@ -1832,17 +1851,13 @@ func _update_weapon_selection(distance: float) -> void:
 		_switch_to_weapon(desired)
 
 func _switch_to_weapon(weapon_id: String) -> void:
-	if not _weapon_is_owned(weapon_id) or weapon_id == _current_weapon_id:
-		return
-	_current_weapon_id = weapon_id
-	actor.call("set_ai_scoped", false)
-	ammo_in_mag = int(_weapon_ammo.get(weapon_id, 0))
-	_shots_in_burst = 0
-	_burst_pause = maxf(_burst_pause, 0.12)
-	_equip_seconds = float(WEAPON_PROFILES.get(weapon_id, {}).get("equip", 0.26))
+	if _combat.switch_to(
+		weapon_id, float(WEAPON_PROFILES.get(weapon_id, {}).get("equip", 0.26))
+	):
+		actor.call("set_ai_scoped", false)
 
 func _current_profile() -> Dictionary:
-	return WEAPON_PROFILES.get(_current_weapon_id, WEAPON_PROFILES["rifle"])
+	return _combat.current_profile(WEAPON_PROFILES)
 
 func get_movement_context() -> Dictionary:
 	return {
@@ -1851,17 +1866,13 @@ func get_movement_context() -> Dictionary:
 	}
 
 func _weapon_is_owned(weapon_id: String) -> bool:
-	return bool(_weapon_owned.get(weapon_id, false))
+	return _combat.is_owned(weapon_id)
 
 func _weapon_has_ammo(weapon_id: String) -> bool:
-	if not _weapon_is_owned(weapon_id):
-		return false
-	return int(_weapon_ammo.get(weapon_id, 0)) > 0 or weapon_id == "knife"
+	return _combat.has_ammo(weapon_id)
 
 func _weapon_has_supply(weapon_id: String) -> bool:
-	return _weapon_has_ammo(weapon_id) or (
-		_weapon_is_owned(weapon_id) and int(_weapon_reserve.get(weapon_id, 0)) > 0
-	)
+	return _combat.has_supply(weapon_id)
 
 func _resolve_combat_plan(distance: float) -> Dictionary:
 	if _current_weapon_id in ["sniper", "shotgun"]:
@@ -1909,79 +1920,9 @@ func _pick_retreat_target(enemy_position: Vector3) -> Vector3:
 			best_position = point
 	return best_position
 
-func _fire_melee(
-	target_point: Vector3, profile: Dictionary, weapon_name: String, weapon_slot: int
-) -> void:
-	_shot_count += 1
-	_shots_in_burst += 1
-	_shot_cooldown = float(profile.get("fire_interval", 0.42))
-	var origin := actor.call("get_eye_position") as Vector3
-	var direction := (target_point - origin).normalized()
-	var query := PhysicsRayQueryParameters3D.create(
-		origin, origin + direction * float(profile.get("max_range", 2.4)), 1
-	)
-	query.exclude = [actor.get_rid()]
-	var hit := actor.get_world_3d().direct_space_state.intersect_ray(query)
-	var damage_result: Dictionary = {}
-	if not hit.is_empty():
-		var collider: Variant = hit.get("collider", null)
-		if collider != null and collider.has_method("apply_hitscan_damage"):
-			var collider_team := ""
-			if collider is Node and (collider as Node).is_in_group("combat_actors"):
-				collider_team = String((collider as Node).get("team"))
-			elif collider is Node and (collider as Node).is_in_group("local_player"):
-				collider_team = GameState.player_team
-			if (
-				collider_team.is_empty()
-				or collider_team != String(actor.get("team"))
-				or CombatEvents.friendly_fire
-			):
-				damage_result = CombatEvents.apply_damage(
-					collider,
-					"apply_hitscan_damage",
-					[
-						MeleeRules.damage(int(profile.get("damage", 55)), actor, collider),
-						hit.get("position", Vector3.ZERO),
-						1.0,
-						false,
-						String(actor.get("team")),
-						origin
-					],
-					CombatEvents.actor_source(actor, "knife", "melee")
-				)
-	(
-		actor
-		. call(
-			"emit_ai_shot",
-			{
-				"hit": bool(damage_result.get("hit", false)),
-				"position": hit.get("position", origin + direction * 2.4),
-				"damage_result": damage_result,
-				"weapon_slot": weapon_slot,
-				"weapon_name": weapon_name,
-				"shooter_name": String(actor.get("display_name")),
-				"shooter_team": String(actor.get("team")),
-			},
-			origin
-		)
-	)
-	if _shots_in_burst >= _burst_size:
-		_shots_in_burst = 0
-		_burst_pause = _next_burst_pause
-
 
 func _reset_weapon_ammo() -> void:
-	_weapon_ammo.clear()
-	_weapon_reserve.clear()
-	_weapon_owned.clear()
-	for weapon_id in WEAPON_PROFILES:
-		var profile: Dictionary = WEAPON_PROFILES[weapon_id]
-		_weapon_ammo[weapon_id] = int(profile.get("magazine", 30)) if int(profile.get("magazine", 30)) >= 0 else -1
-		_weapon_reserve[weapon_id] = int(profile.get("reserve", 0))
-		_weapon_owned[weapon_id] = weapon_id in [primary_weapon_id, secondary_weapon_id] or (weapon_id == "knife" and has_knife)
-	_current_weapon_id = primary_weapon_id if _weapon_is_owned(primary_weapon_id) else (secondary_weapon_id if _weapon_is_owned(secondary_weapon_id) else "knife")
-	ammo_in_mag = int(_weapon_ammo.get(_current_weapon_id, 0))
-	_equip_seconds = 0.0
+	_combat.reset_inventory(WEAPON_PROFILES, primary_weapon_id, secondary_weapon_id, has_knife)
 
 func _tick_patrol(delta: float) -> void:
 	if _route_points.is_empty():
@@ -2227,61 +2168,3 @@ func _reselect_blocked_route(steering_target: Vector3) -> void:
 			tactical_reason = "当前进点路线受阻，携弹改走另一爆点"
 	# A dropped C4's recoverer is leased through _is_c4_recoverer; this blocked
 	# result allows a different living teammate to take over without duplication.
-
-
-func _resolve_weapon_rays(
-	origin: Vector3, direction: Vector3, max_range: float, profile: Dictionary
-) -> Dictionary:
-	var count := int(profile.get("pellets", 1))
-	var events := {}
-	var point := origin + direction * max_range
-	for pellet in range(count):
-		var ray := Catalog.pellet_direction(
-			direction, pellet, count, float(profile.get("pellet_spread", 0.0))
-		)
-		var query := PhysicsRayQueryParameters3D.create(origin, origin + ray * max_range, 1)
-		query.exclude = [actor.get_rid()]
-		var hit := actor.get_world_3d().direct_space_state.intersect_ray(query)
-		if hit.is_empty():
-			continue
-		point = hit.position
-		var collider: Node = hit.get("collider") as Node
-		if collider == null or not collider.has_method("apply_hitscan_damage"):
-			continue
-		var team := (
-			GameState.player_team
-			if collider.is_in_group("local_player")
-			else String(collider.get("team"))
-		)
-		if team == String(actor.get("team")) and not CombatEvents.friendly_fire:
-			continue
-		var falloff := pow(
-			float(profile.get("range_modifier", 1.0)), origin.distance_to(point) / 10.0
-		)
-		var damage: Dictionary = CombatEvents.apply_damage(
-			collider,
-			"apply_hitscan_damage",
-			[
-				maxi(1, roundi(float(profile.get("damage", rifle_damage)) * falloff)),
-				point,
-				float(profile.get("armor_penetration", 0.77)),
-				false,
-				String(actor.get("team")),
-				origin
-			],
-			CombatEvents.actor_source(actor, _current_weapon_id)
-		)
-		if not bool(damage.get("hit", false)):
-			continue
-		var key := collider.get_instance_id()
-		if events.has(key):
-			events[key].damage += int(damage.get("damage", 0))
-			events[key].killed = bool(events[key].killed) or bool(damage.killed)
-		else:
-			events[key] = damage
-	return {
-		"hit": not events.is_empty(),
-		"position": point,
-		"damage_events": events.values(),
-		"damage_result": events.values()[0] if not events.is_empty() else {}
-	}
