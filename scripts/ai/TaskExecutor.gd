@@ -157,11 +157,18 @@ func interrupt(reason: String) -> void:
 	interruptions += 1
 
 
-func observe_plan(version: int) -> void:
+func observe_plan(version: int, current_key: String = "") -> void:
 	if status != "running":
 		return
-	if version != plan_version:
-		fail("plan_stale")
+	if version == plan_version:
+		return
+	# An unrelated plan update (a support task, a reinforcement, an expired
+	# support order) must not cancel a task whose own key did not change.
+	# Only a new key means this task's target actually moved.
+	if not current_key.is_empty() and current_key == task_key:
+		plan_version = version
+		return
+	fail("plan_stale")
 
 
 func snapshot() -> Dictionary:

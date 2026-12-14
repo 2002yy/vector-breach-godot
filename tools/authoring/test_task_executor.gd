@@ -48,6 +48,15 @@ func _run() -> void:
 	_check(String(executor.failure_reason) == "plan_stale", "plan staleness is reported")
 
 	executor.reset()
+	executor.begin("objective", 3, "objective|A")
+	executor.observe_plan(4, "objective|A")
+	_check(String(executor.status) == "running", "unrelated plan update keeps the task")
+	_check(int(executor.plan_version) == 4, "unrelated plan update adopts the version")
+	executor.observe_plan(5, "objective|B")
+	_check(String(executor.status) == "failed", "a changed task key still cancels")
+	_check(String(executor.failure_reason) == "plan_stale", "changed target reports plan staleness")
+
+	executor.reset()
 	executor.begin("objective", 1)
 	executor.interrupt("engage")
 	_check(String(executor.status) == "interrupted", "temporary action interrupts the task")

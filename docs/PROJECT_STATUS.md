@@ -4,17 +4,21 @@
 
 空间清理（2026-10-29）：两次清理共删除10个被替代的导出/负测PCK，逻辑合计约13.55GiB；实际空间以清理收据的时间快照为准。原版资产、活动缓存、最新基线与桌面试玩包及所有日志收据保留；历史证据路径中的旧PCK可能需重建。见 [清理与保护核验](REPOSITORY_CLEANUP_2026-10-29.md)。清理后已恢复开发；旧章节中的可用空间为当时快照。
 
-## 当前批：R61 难度、性格与战术风格（下一步）
+## 当前批：R61 难度、性格与战术风格（进行中）
 
 R60-C 已关闭（2026-12-14）：Perception / Navigation / Combat 三个职责已抽出，旧 AI 路径
 保持默认关闭且行为兼容。四组开关对照（Inferno seed 1，每组 2 回合）：
 旧 AI `CT/CT`、TeamBrain `CT/T`（B 点安放）、BotDecision `CT/CT`、
-两者同开 `CT/CT`；四组均无 `SCRIPT ERROR`。两者同开的计划更新摩擦（`plan_stale`）
-是 R61 的第一个可测目标，不是 R60-C 的架构阻塞。证据
+两者同开 `CT/CT`；四组均无 `SCRIPT ERROR`。证据
 `D:\AgentGamePipeline\evidence\r60c\`，详见 `R60C_DECOUPLING_2026-12-14.md` §6。
 
-R61 从"计划更新打断个人任务"的节奏与恢复策略开始，再引入难度/性格/战术风格参数；
-不重新导出，`team_brain_enabled` 与 `bot_decision_enabled` 仍默认 false。
+R61 第一切片（`r61/plan-update`，head `fdcc9c0`）：计划版本变化时按任务键判断，
+无关的计划更新不再取消正在执行的任务；both 组 `plan_stale` 26/17 → 10/5、
+决策切换 484/28 → 60/19。`test_task_executor` 36 项、`TacticalBotTests` 44 PASS。
+证据 `D:\AgentGamePipeline\evidence\r61\`，见 `R61_PLAN_UPDATE_2026-12-14.md`。
+both 组仍未安放，下一步先做进攻承诺（接近爆点后减少 reload/retreat 抢断），
+再引入难度/性格/战术风格参数。不重新导出，`team_brain_enabled` 与
+`bot_decision_enabled` 仍默认 false。
 
 ## 前批：R60-C 职责解耦（已关闭，2026-12-14）
 
