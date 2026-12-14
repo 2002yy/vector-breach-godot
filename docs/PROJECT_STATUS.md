@@ -34,6 +34,14 @@ R61-B P0 视角切片（`r61b/view-attention`）：新增 `BotViewControl.gd`，
 难度、性格与神经网络实验暂缓。不重新导出，`team_brain_enabled` 与
 `bot_decision_enabled` 仍默认 false。
 
+R61-B 计划改点约束（`r61b/plan-switch`）：`_desired_t_switch()` 读取携弹者
+travel，携弹者距当前点 ≤8 s 或到新点加安放余量超过剩余时间时不切点。
+`TacticalBotTests` 48 PASS。自然对照：both 组 0/2 → **1/2 安放**（R2 T，B 点爆炸），
+仅 TeamBrain 组 1/2 → **2/2 安放**；evidence `D:\AgentGamePipeline\evidence\r61b\`
+`plan-switch*.json`，见 `R61B_PLAN_SWITCH_2026-12-15.md`。both 组 R1 仍失败
+（`unreachable=8`、切换 223），需单独诊断路线/经济与 utility 避让。
+下一步：诊断 both R1 的 unreachable/切换，再做 P1 地图语义与 P2 分频。
+
 ## 前批：R60-C 职责解耦（已关闭，2026-12-14）
 
 第一切片：任务身份（`avoid_key`、`plan_stale` 不耗预算、换目标更新 `task_key`）。
