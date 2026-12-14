@@ -7,6 +7,7 @@ const Catalog = preload("res://scripts/combat/WeaponCatalog.gd")
 const RouteProgress = preload("res://scripts/ai/BotRouteProgress.gd")
 const BotDecision = preload("res://scripts/ai/BotDecision.gd")
 const TaskExecutor = preload("res://scripts/ai/TaskExecutor.gd")
+const BotPerception = preload("res://scripts/ai/BotPerception.gd")
 
 enum State {
 	HOLD,
@@ -177,12 +178,9 @@ var _route_blocked_seconds := 0.0
 var _route_replans := 0
 var _navigation_unreachable := false
 var _target: CharacterBody3D
-var _acquired_target_id := 0
+var _perception = BotPerception.new()
 var _watch_yaw := 0.0
 var _watch_time := 0.0
-var _last_known_position: Vector3 = Vector3.ZERO
-var _heard_seconds: float = 999.0
-var _visible_seconds: float = 0.0
 var _shot_cooldown: float = 0.0
 var _burst_pause: float = 0.0
 var _shots_in_burst: int = 0
@@ -208,11 +206,6 @@ var _crouch_count: int = 0
 var _hold_angle_timer: float = 0.0
 var _retreat_seconds: float = 0.0
 var _retreat_target: Vector3 = Vector3.ZERO
-var _lost_sight_seconds: float = 999.0
-var _damage_seconds: float = 999.0
-var _damage_count: int = 0
-var _damage_position: Vector3 = Vector3.ZERO
-var _danger_events: Array[Dictionary] = []
 var objective_role: String = ""
 var objective_target: Vector3 = Vector3.INF
 var plant_site_label: String = ""
@@ -230,8 +223,6 @@ var _c4_known_position: Vector3 = Vector3.INF
 var _c4_known_state: String = ""
 var _bomb_interacting: bool = false
 var _bomb_interaction_type: String = ""
-var _teammate_reports: Array[Dictionary] = []
-var _spot_emitted_target: int = 0
 var _grenade_cooldown: float = 0.0
 var _purchased_this_round: bool = false
 var _smoke_thrown_for_objective: bool = false
@@ -248,6 +239,7 @@ const RECOIL_COMPENSATION_PATTERN := [
 func setup(owner_actor: CharacterBody3D) -> void:
 	actor = owner_actor
 	_rng.seed = owner_actor.get_instance_id()
+	_perception.configure(owner_actor)
 
 func configure(record: Dictionary) -> void:
 	enabled = bool(record.get("aiEnabled", false))
@@ -319,16 +311,12 @@ func _tick_internal(delta: float) -> void:
 	_grenade_cooldown = maxf(0.0, _grenade_cooldown - delta)
 	_repath_seconds = maxf(0.0, _repath_seconds - delta)
 	_c4_direct_seconds = maxf(0.0, _c4_direct_seconds - delta)
-	_heard_seconds += delta
-	_damage_seconds += delta
-	_lost_sight_seconds += delta
-	_tick_danger_memory(delta)
+	_perception.tick(delta)
 	_tick_blocked_navigation(delta)
 	if _navigation_unreachable:
 		_unreachable_seconds += delta
 	else:
 		_unreachable_seconds = 0.0
-	_tick_teammate_reports(delta)
 	_refresh_c4_knowledge()
 	if not RoundManager.can_player_move():
 		if RoundManager.can_buy():
@@ -373,28 +361,24 @@ func _tick_internal(delta: float) -> void:
 		_tick_bomb_interaction(delta)
 		return
 
-	_target = _find_local_target()
-	var target_id := _target.get_instance_id() if _target != null else 0
-	if target_id != _acquired_target_id:
-		_visible_seconds = 0.0
-		_acquired_target_id = target_id
-	var visible := _target != null and _can_see(_target)
+	_target = _perception.scan(_perception_config())
+	var visible: bool = _perception.visible
 	if visible:
-		_lost_sight_seconds = 0.0
-		_last_known_position = _target.global_position
-		_visible_seconds += delta
+		_perception.lost_sight_seconds = 0.0
+		_perception.last_known_position = _target.global_position
+		_perception.visible_seconds += delta
 		_hold_angle_timer = hold_angle_seconds
 		if (
 			_target != null
-			and _visible_seconds >= reaction_time
-			and _spot_emitted_target != _target.get_instance_id()
+			and _perception.visible_seconds >= reaction_time
+			and _perception.spot_emitted_target != _target.get_instance_id()
 		):
-			_spot_emitted_target = _target.get_instance_id()
+			_perception.spot_emitted_target = _target.get_instance_id()
 			var enemy_team := GameState.player_team
 			if _target.is_in_group("combat_actors"):
 				enemy_team = String(_target.get("team"))
 			actor.call("emit_ai_spot", _target.global_position, enemy_team)
-		if _visible_seconds < reaction_time:
+		if _perception.visible_seconds < reaction_time:
 			state = State.ACQUIRE
 			_aim_at(_target.global_position + Vector3.UP * 0.18, delta, aim_acquisition_time)
 			_stop(delta)
@@ -407,8 +391,8 @@ func _tick_internal(delta: float) -> void:
 		state = State.ENGAGE
 		_tick_engage(delta)
 		return
-	_visible_seconds = 0.0
-	_spot_emitted_target = 0
+	_perception.visible_seconds = 0.0
+	_perception.spot_emitted_target = 0
 
 	if _hold_angle_timer > 0.0:
 		state = State.HOLD_ANGLE
@@ -430,21 +414,21 @@ func _tick_internal(delta: float) -> void:
 		_begin_save_gun(delta)
 		return
 
-	if not _teammate_reports.is_empty() and _heard_seconds > hearing_memory_seconds:
+	if not _perception.teammate_reports.is_empty() and _perception.heard_seconds > hearing_memory_seconds:
 		state = State.INVESTIGATE
-		var report_position := _nearest_teammate_report()
+		var report_position := _perception.nearest_report()
 		if actor.global_position.distance_to(report_position) <= 1.0:
 			_stop(delta)
 		else:
 			_move_toward(report_position, delta)
 		return
 
-	if _heard_seconds <= hearing_memory_seconds:
+	if _perception.heard_seconds <= hearing_memory_seconds:
 		state = State.INVESTIGATE
-		if actor.global_position.distance_to(_last_known_position) <= 1.0:
+		if actor.global_position.distance_to(_perception.last_known_position) <= 1.0:
 			_stop(delta)
 		else:
-			_move_toward(_last_known_position, delta)
+			_move_toward(_perception.last_known_position, delta)
 		return
 	state = State.PATROL if not _route_points.is_empty() else State.HOLD
 	if state == State.PATROL:
@@ -498,11 +482,11 @@ func _decision_context(visible: bool) -> Dictionary:
 		"site_anchor": team_order_active and team_order_role == "defend_site" and not bomb_carrier,
 		"bomb_carrier": bomb_carrier,
 		"save_gun": _should_save_gun(),
-		"report_available": not _teammate_reports.is_empty(),
+		"report_available": not _perception.teammate_reports.is_empty(),
 		"route_blocked_seconds": _blocked_total_seconds,
 		"route_blocked_cooldown": _route_blocked_seconds,
 		"navigation_unreachable": _navigation_unreachable,
-		"damage_seconds": _damage_seconds,
+		"damage_seconds": _perception.damage_seconds,
 		"team_order_active": team_order_active,
 		"avoid_key": _decision_avoid_key,
 		"avoid_seconds": _decision_avoid_seconds,
@@ -620,7 +604,7 @@ func _task_observation(action: String) -> Dictionary:
 		"engage":
 			return {"reached": _target == null or not is_instance_valid(_target)}
 		"investigate":
-			return {"reached": actor.global_position.distance_to(_last_known_position) <= 1.2}
+			return {"reached": actor.global_position.distance_to(_perception.last_known_position) <= 1.2}
 		_:
 			return {}
 
@@ -638,8 +622,8 @@ func _task_key(action: String) -> String:
 			if support_target.is_finite():
 				target = "%d,%d" % [int(support_target.x), int(support_target.z)]
 		"investigate":
-			if _last_known_position.is_finite():
-				target = "%d,%d" % [int(_last_known_position.x), int(_last_known_position.z)]
+			if _perception.last_known_position.is_finite():
+				target = "%d,%d" % [int(_perception.last_known_position.x), int(_perception.last_known_position.z)]
 		"engage":
 			if _target != null and is_instance_valid(_target):
 				target = str(_target.get_instance_id())
@@ -694,11 +678,33 @@ func _state_action() -> String:
 			return "hold"
 
 
+func _perception_config() -> Dictionary:
+	return {
+		"combat_enabled": combat_enabled,
+		"view_distance": view_distance,
+		"field_of_view_degrees": field_of_view_degrees,
+		"own_team": String(actor.get("team")),
+		"player_team": GameState.player_team,
+	}
+
+
+func _can_see(candidate: CharacterBody3D) -> bool:
+	return _perception._can_see(candidate, _perception_config())
+
+
+func _find_local_target() -> CharacterBody3D:
+	return _perception.scan(_perception_config())
+
+
+func _tick_teammate_reports(delta: float) -> void:
+	_perception.tick_reports(delta)
+
+
 func _tick_utility_investigate(delta: float) -> void:
 	state = State.INVESTIGATE
-	var destination := _last_known_position
-	if not _teammate_reports.is_empty() and _heard_seconds > hearing_memory_seconds:
-		destination = _nearest_teammate_report()
+	var destination: Vector3 = _perception.last_known_position
+	if not _perception.teammate_reports.is_empty() and _perception.heard_seconds > hearing_memory_seconds:
+		destination = _perception.nearest_report()
 	if actor.global_position.distance_to(destination) <= 1.0:
 		_stop(delta)
 	else:
@@ -706,39 +712,24 @@ func _tick_utility_investigate(delta: float) -> void:
 
 
 func notify_sound(world_position: Vector3, audible_radius: float, source_team: String) -> bool:
-	if not enabled or source_team == String(actor.get("team")):
+	if not enabled:
 		return false
-	if actor.global_position.distance_to(world_position) > audible_radius:
-		return false
-	_last_known_position = world_position
-	_heard_seconds = 0.0
-	record_dynamic_danger(world_position, 0.55)
-	return true
+	return _perception.hear(
+		world_position, audible_radius, source_team, String(actor.get("team"))
+	)
 
 func notify_damage(hit_position: Vector3, source_team: String, source_position: Vector3 = Vector3.INF) -> void:
 	if actor == null or not enabled:
 		return
-	_damage_count += 1
-	_damage_seconds = 0.0
-	_damage_position = hit_position
-	if source_team.is_empty() or source_team == String(actor.get("team")):
-		return
-	_last_known_position = source_position if source_position.is_finite() else hit_position
-	_heard_seconds = 0.0
-	_hold_angle_timer = maxf(_hold_angle_timer, hold_angle_seconds)
-	record_dynamic_danger(_last_known_position, 0.9)
+	if _perception.note_damage(
+		hit_position, source_team, source_position, String(actor.get("team"))
+	):
+		_hold_angle_timer = maxf(_hold_angle_timer, hold_angle_seconds)
 
 func record_dynamic_danger(world_position: Vector3, intensity: float = 0.7) -> void:
 	if actor == null:
 		return
-	_danger_events.append({
-		"position": world_position,
-		"intensity": clampf(intensity, 0.0, 1.0),
-		"radius": 9.0,
-		"remaining": danger_memory_seconds,
-	})
-	if _danger_events.size() > 8:
-		_danger_events.pop_front()
+	_perception.record_danger(world_position, intensity, 9.0, danger_memory_seconds)
 
 func configure_objective(role: String, target: Vector3, site_label: String = "", carrier: bool = false) -> void:
 	objective_role = role
@@ -828,11 +819,7 @@ func set_ai_combat_enabled(enabled_combat: bool) -> void:
 func notify_teammate_report(world_position: Vector3, enemy_team: String) -> void:
 	if actor == null or not enabled:
 		return
-	if enemy_team.is_empty() or enemy_team == String(actor.get("team")):
-		return
-	_teammate_reports.append({"position": world_position, "remaining": 4.5})
-	if _teammate_reports.size() > 6:
-		_teammate_reports.pop_front()
+	_perception.report(world_position, enemy_team, String(actor.get("team")))
 
 func get_objective_snapshot() -> Dictionary:
 	return {
@@ -843,7 +830,7 @@ func get_objective_snapshot() -> Dictionary:
 		"interacting": _bomb_interacting,
 		"interaction_type": _bomb_interaction_type,
 		"defuse_kit": has_defuse_kit,
-		"teammate_reports": _teammate_reports.size(),
+		"teammate_reports": _perception.teammate_reports.size(),
 	}
 
 func get_weapon_pickup_record(prefer_primary: bool = false) -> Dictionary:
@@ -891,24 +878,25 @@ func get_snapshot() -> Dictionary:
 		"route_blocked": _route_blocked_seconds > 0.0,
 		"navigation_destination": _navigation_destination,
 		"recovering": _recovery_seconds > 0.0,
-		"last_known_position": _last_known_position,
-		"heard_seconds": _heard_seconds,
-		"target_visible_seconds": _visible_seconds,
-		"damage_count": _damage_count,
-		"damage_seconds": _damage_seconds,
-		"damage_position": _damage_position,
+		"last_known_position": _perception.last_known_position,
+		"heard_seconds": _perception.heard_seconds,
+		"target_visible_seconds": _perception.visible_seconds,
+		"damage_count": _perception.damage_count,
+		"damage_seconds": _perception.damage_seconds,
+		"damage_position": _perception.damage_position,
+		"perception": _perception.snapshot(),
 		"hold_angle_seconds": _hold_angle_timer,
 		"dodges": _dodge_count,
 		"crouches": _crouch_count,
 		"retreating": _retreat_seconds > 0.0,
-		"danger_events": _danger_events.size(),
+		"danger_events": _perception.danger_events.size(),
 		"equip_seconds": _equip_seconds,
 		"objective_role": objective_role,
 		"objective_target": objective_target,
 		"bomb_carrier": bomb_carrier,
 		"defuse_kit": has_defuse_kit,
 		"bomb_interacting": _bomb_interacting,
-		"teammate_reports": _teammate_reports.size(),
+		"teammate_reports": _perception.teammate_reports.size(),
 		"money": ai_money,
 		"grenades": grenade_counts.duplicate(true),
 		"recoil_compensation": recoil_compensation,
@@ -969,12 +957,9 @@ func _reset_runtime() -> void:
 	purchase_reason = "等待队伍预算"
 	state = State.HOLD
 	_target = null
-	_acquired_target_id = 0
+	_perception.reset()
 	_watch_time = 0.0
 	_watch_yaw = actor.rotation.y if actor != null else 0.0
-	_last_known_position = actor.global_position if actor != null else Vector3.ZERO
-	_heard_seconds = 999.0
-	_visible_seconds = 0.0
 	_shot_cooldown = 0.0
 	_burst_pause = 0.0
 	_shots_in_burst = 0
@@ -1014,11 +999,6 @@ func _reset_runtime() -> void:
 	_hold_angle_timer = 0.0
 	_retreat_seconds = 0.0
 	_retreat_target = Vector3.ZERO
-	_lost_sight_seconds = 999.0
-	_damage_seconds = 999.0
-	_damage_count = 0
-	_damage_position = Vector3.ZERO
-	_danger_events.clear()
 	objective_role = ""
 	objective_target = Vector3.INF
 	plant_site_label = ""
@@ -1034,8 +1014,6 @@ func _reset_runtime() -> void:
 	_c4_known_state = ""
 	_bomb_interacting = false
 	_bomb_interaction_type = ""
-	_teammate_reports.clear()
-	_spot_emitted_target = 0
 	grenade_counts = {"he_grenade": 0, "flash_grenade": 0, "smoke_grenade": 0, "fire_grenade": 0}
 	_grenade_cooldown = 0.0
 	_purchased_this_round = false
@@ -1047,56 +1025,6 @@ func _reset_runtime() -> void:
 	save_gun_active = false
 	team_money = -1
 	team_loss_streak = 0
-
-func _find_local_target() -> CharacterBody3D:
-	if not combat_enabled:
-		return null
-	var my_team := String(actor.get("team"))
-	var best_target: CharacterBody3D = null
-	var best_distance := INF
-	var visible_target: CharacterBody3D = null
-	var visible_distance := INF
-	var candidate := actor.get_tree().get_first_node_in_group("local_player")
-	if candidate is CharacterBody3D and not bool(candidate.get("is_dead")) and my_team != GameState.player_team:
-		best_target = candidate as CharacterBody3D
-		best_distance = actor.global_position.distance_squared_to(candidate.global_position)
-		if _can_see(best_target):
-			visible_target = best_target
-			visible_distance = best_distance
-	for candidate_variant in actor.get_tree().get_nodes_in_group("combat_actors"):
-		if not candidate_variant is CharacterBody3D:
-			continue
-		var combatant := candidate_variant as CharacterBody3D
-		if combatant == actor or bool(combatant.get("is_dead")) or String(combatant.get("team")) == my_team:
-			continue
-		var distance := actor.global_position.distance_squared_to(combatant.global_position)
-		if distance < visible_distance and _can_see(combatant):
-			visible_target = combatant
-			visible_distance = distance
-		if distance < best_distance:
-			best_target = combatant
-			best_distance = distance
-	return visible_target if visible_target != null else best_target
-
-func _can_see(target: CharacterBody3D) -> bool:
-	if float(actor.call("get_flash_intensity")) > 0.05:
-		return false
-	var eye := actor.call("get_eye_position") as Vector3
-	var target_point := target.global_position + Vector3.UP * 0.18
-	var delta := target_point - eye
-	if delta.length() > view_distance or delta.length_squared() <= 0.001:
-		return false
-	var forward := -actor.global_transform.basis.z
-	if forward.dot(delta.normalized()) < cos(deg_to_rad(field_of_view_degrees * 0.5)):
-		return false
-	if _segment_blocked_by_smoke(eye, target_point):
-		return false
-	# Cast slightly through the target. Godot can omit a body when the ray ends
-	# inside its collision shape, which made close-range visibility unreliable.
-	var query := PhysicsRayQueryParameters3D.create(eye, target_point + delta.normalized() * 0.75, 1)
-	query.exclude = [actor.get_rid()]
-	var hit := actor.get_world_3d().direct_space_state.intersect_ray(query)
-	return not hit.is_empty() and hit.get("collider", null) == target
 
 func _tick_engage(delta: float) -> void:
 	# Quiet belongs to the navigation edge, not a persistent combat posture.
@@ -1219,7 +1147,7 @@ func _tick_reload(delta: float) -> void:
 
 func _tick_hold_angle(delta: float) -> void:
 	_stop(delta)
-	_aim_at(_last_known_position, delta, aim_tracking_time)
+	_aim_at(_perception.last_known_position, delta, aim_tracking_time)
 	_hold_angle_timer = maxf(0.0, _hold_angle_timer - delta)
 	if _hold_angle_timer <= 0.0:
 		state = State.HOLD
@@ -1227,7 +1155,7 @@ func _tick_hold_angle(delta: float) -> void:
 func _tick_retreat(delta: float) -> void:
 	_retreat_seconds = maxf(0.0, _retreat_seconds - delta)
 	if _target != null:
-		var aim_point := _last_known_position
+		var aim_point: Vector3 = _perception.last_known_position
 		if float(actor.call("get_flash_intensity")) <= 0.05:
 			aim_point = _target.global_position
 		_aim_at(aim_point + Vector3.UP * 0.18, delta, aim_tracking_time)
@@ -1318,7 +1246,7 @@ func _tick_t_side_objective(delta: float) -> void:
 		_stop(delta)
 		return
 	if not _rotated_site and alternate_site_target.is_finite() and RoundManager.time_remaining > 40.0:
-		for report in _teammate_reports:
+		for report in _perception.teammate_reports:
 			if (
 				(report.position as Vector3).distance_to(objective_target) < 10.0
 				and actor.global_position.distance_to(objective_target) > 12.0
@@ -1385,13 +1313,13 @@ func _tick_team_support(delta: float) -> bool:
 					destination = objective_target
 				_move_to_or_hold(delta, destination, true)
 				return true
-	elif not _teammate_reports.is_empty():
+	elif not _perception.teammate_reports.is_empty():
 		if team_order_active:
 			# The plan owns the strategic target; chasing an individual report
 			# here is exactly the double-writer conflict R59-A is removing.
 			return false
 		tactical_reason = "根据队友报点转点补枪"
-		_move_to_or_hold(delta, _nearest_teammate_report(), true)
+		_move_to_or_hold(delta, _perception.nearest_report(), true)
 		return true
 	return false
 
@@ -1567,7 +1495,7 @@ func _c4_recovery_cost(recovery_position: Vector3 = Vector3.INF) -> float:
 	var path: Array[int] = _navigation.find_path(
 		_navigation.nearest_index(actor.global_position),
 		_navigation.nearest_index(destination),
-		_danger_events
+		_perception.danger_events
 	)
 	if path.is_empty():
 		return INF
@@ -1576,10 +1504,10 @@ func _c4_recovery_cost(recovery_position: Vector3 = Vector3.INF) -> float:
 	for index in range(1, path.size()):
 		var previous := path[index - 1]
 		var current := path[index]
-		var link := _navigation.find_link(previous, current, _danger_events)
+		var link := _navigation.find_link(previous, current, _perception.danger_events)
 		if link.is_empty():
 			return INF
-		cost += _navigation.edge_cost(previous, current, link, _danger_events)
+		cost += _navigation.edge_cost(previous, current, link, _perception.danger_events)
 	return cost
 
 func _is_c4_recoverer() -> bool:
@@ -1823,27 +1751,6 @@ func _maybe_throw_objective_smoke() -> void:
 	if _throw_ai_grenade("smoke_grenade", smoke_landing):
 		_smoke_thrown_for_objective = true
 
-func _tick_teammate_reports(delta: float) -> void:
-	var retained: Array[Dictionary] = []
-	for report_variant in _teammate_reports:
-		var report := report_variant.duplicate(true)
-		report["remaining"] = float(report.get("remaining", 0.0)) - delta
-		if float(report.get("remaining", 0.0)) > 0.0:
-			retained.append(report)
-	_teammate_reports = retained
-
-func _nearest_teammate_report() -> Vector3:
-	var best_position := _last_known_position
-	var best_distance := INF
-	for report_variant in _teammate_reports:
-		var report := report_variant as Dictionary
-		var report_position := report.get("position", Vector3.ZERO) as Vector3
-		var distance := actor.global_position.distance_squared_to(report_position)
-		if distance < best_distance:
-			best_distance = distance
-			best_position = report_position
-	return best_position
-
 func _update_combat_stance(delta: float) -> void:
 	_crouch_active = maxf(0.0, _crouch_active - delta)
 	if _crouch_active > 0.0:
@@ -1895,9 +1802,9 @@ func _update_weapon_selection(distance: float) -> void:
 	if has_knife:
 		if _current_weapon_id == "knife":
 			desired = "knife"
-			if distance > melee_commit_range_meters or _damage_seconds < 1.2:
+			if distance > melee_commit_range_meters or _perception.damage_seconds < 1.2:
 				desired = primary_weapon_id
-		elif distance <= minf(melee_switch_range_meters, 2.0) and _damage_seconds > 1.2:
+		elif distance <= minf(melee_switch_range_meters, 2.0) and _perception.damage_seconds > 1.2:
 			desired = "knife"
 	if (
 		desired == primary_weapon_id
@@ -2065,15 +1972,6 @@ func _reset_weapon_ammo() -> void:
 	ammo_in_mag = int(_weapon_ammo.get(_current_weapon_id, 0))
 	_equip_seconds = 0.0
 
-func _tick_danger_memory(delta: float) -> void:
-	var retained: Array[Dictionary] = []
-	for event_variant in _danger_events:
-		var event := event_variant.duplicate(true)
-		event["remaining"] = float(event.get("remaining", 0.0)) - delta
-		if float(event.get("remaining", 0.0)) > 0.0:
-			retained.append(event)
-	_danger_events = retained
-
 func _tick_patrol(delta: float) -> void:
 	if _route_points.is_empty():
 		_stop(delta)
@@ -2202,7 +2100,7 @@ func _resolve_navigation_target(destination: Vector3, c4_recovery: bool = false)
 		_navigation_path = _navigation.find_path(
 			_navigation.nearest_index(actor.global_position),
 			_navigation.nearest_index(destination),
-			_danger_events
+			_perception.danger_events
 		)
 		_navigation_path_index = 0
 		# Refresh danger weights without walking back to the start of this edge.
@@ -2219,7 +2117,7 @@ func _resolve_navigation_target(destination: Vector3, c4_recovery: bool = false)
 			_active_navigation_link = _navigation.find_link(
 				_navigation_path[_navigation_path_index - 1],
 				_navigation_path[_navigation_path_index],
-				_danger_events
+				_perception.danger_events
 			)
 		var arrival_radius := float(_active_navigation_link.get("arrivalRadius", 0.55 if bool(_active_navigation_link.get("precise", false)) else 1.05))
 		var planar_distance := Vector2(actor.global_position.x, actor.global_position.z).distance_to(Vector2(point.x, point.z))
@@ -2280,19 +2178,6 @@ func _nearest_route_index() -> int:
 			best_distance = distance
 			best_index = index
 	return best_index
-
-func _segment_blocked_by_smoke(from: Vector3, to: Vector3) -> bool:
-	var segment := to - from
-	var length_squared := segment.length_squared()
-	if length_squared <= 0.001:
-		return false
-	for smoke in actor.get_tree().get_nodes_in_group("smoke_volumes"):
-		if smoke is Node3D:
-			var t := clampf(((smoke as Node3D).global_position - from).dot(segment) / length_squared, 0.0, 1.0)
-			if (from + segment * t).distance_to((smoke as Node3D).global_position) <= 3.1:
-				return true
-	return false
-
 
 func _tick_blocked_navigation(delta: float) -> void:
 	var was_blocked := _route_blocked_seconds > 0.0

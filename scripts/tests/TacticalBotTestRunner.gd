@@ -51,6 +51,7 @@ func _ready() -> void:
 	await _run_test("utility_support_executes_plan_target", _test_utility_support_executes_plan_target)
 	await _run_test("utility_hold_does_not_patrol", _test_utility_hold_does_not_patrol)
 	await _run_test("team_order_blocks_route_rotation", _test_team_order_blocks_route_rotation)
+	await _run_test("perception_snapshot_and_memory", _test_perception_snapshot_and_memory)
 	if _failures.is_empty():
 		print("[TacticalBotTests] PASS (%d tests)" % _passes)
 		get_tree().quit(0)
@@ -480,6 +481,33 @@ func _test_team_order_blocks_route_rotation() -> void:
 	_assert_equal(
 		brain.get("objective_target"), Vector3(0, 1.15, 6), "solo carrier rotates when blocked"
 	)
+	await _cleanup_fixture(fixture)
+
+
+func _test_perception_snapshot_and_memory() -> void:
+	var fixture := await _make_fixture()
+	var actor: CharacterBody3D = fixture.actor
+	actor.call(
+		"configure_from_record", {"team": "T", "aiEnabled": true, "aiCombatEnabled": false}
+	)
+	RoundManager.set_live()
+	var brain: Node = actor.get_node("TacticalBotBrain")
+	brain.call("notify_sound", Vector3(4, 1, 2), 50.0, "CT")
+	var snap: Dictionary = brain.get("_perception").snapshot()
+	_assert_true(is_equal_approx(float(snap.heard_seconds), 0.0), "sound refreshes hearing memory")
+	_assert_equal(snap.last_known_position, Vector3(4, 1, 2), "sound stores the last known position")
+	brain.call("notify_damage", Vector3(1, 1, 1), "CT", Vector3(5, 1, 5))
+	snap = brain.get("_perception").snapshot()
+	_assert_equal(int(snap.damage_count), 1, "damage is recorded once")
+	brain.call("notify_teammate_report", Vector3(2, 1, 2), "CT")
+	_assert_equal(
+		int(brain.get("_perception").snapshot().teammate_reports), 1, "report enters legal intel"
+	)
+	brain.call("_tick_teammate_reports", 5.0)
+	_assert_equal(
+		int(brain.get("_perception").snapshot().teammate_reports), 0, "expired report is dropped"
+	)
+	_assert_true(brain.get_snapshot().has("perception"), "public snapshot exposes perception")
 	await _cleanup_fixture(fixture)
 
 

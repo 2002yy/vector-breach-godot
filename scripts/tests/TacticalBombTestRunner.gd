@@ -903,7 +903,7 @@ func _test_flash_rules() -> void:
 	_assert_true(float(actor.get("_flash_seconds")) > 2.0, "short flash preserves existing duration")
 	_assert_true(float(actor.call("get_flash_intensity")) > 0.5, "weak flash preserves intensity")
 	brain.set("_target", target)
-	brain.set("_last_known_position", Vector3(-6, 1.15, -6))
+	brain.get("_perception").set("last_known_position", Vector3(-6, 1.15, -6))
 	target.position.x = 6
 	brain.set("_retreat_seconds", 0.0)
 	brain.call("_tick_retreat", 0.1)
