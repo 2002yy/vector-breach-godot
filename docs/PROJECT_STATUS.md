@@ -4,7 +4,19 @@
 
 空间清理（2026-10-29）：两次清理共删除10个被替代的导出/负测PCK，逻辑合计约13.55GiB；实际空间以清理收据的时间快照为准。原版资产、活动缓存、最新基线与桌面试玩包及所有日志收据保留；历史证据路径中的旧PCK可能需重建。见 [清理与保护核验](REPOSITORY_CLEANUP_2026-10-29.md)。清理后已恢复开发；旧章节中的可用空间为当时快照。
 
-## 当前批：R60-C 职责解耦（2026-12-14）
+## 当前批：R61 难度、性格与战术风格（下一步）
+
+R60-C 已关闭（2026-12-14）：Perception / Navigation / Combat 三个职责已抽出，旧 AI 路径
+保持默认关闭且行为兼容。四组开关对照（Inferno seed 1，每组 2 回合）：
+旧 AI `CT/CT`、TeamBrain `CT/T`（B 点安放）、BotDecision `CT/CT`、
+两者同开 `CT/CT`；四组均无 `SCRIPT ERROR`。两者同开的计划更新摩擦（`plan_stale`）
+是 R61 的第一个可测目标，不是 R60-C 的架构阻塞。证据
+`D:\AgentGamePipeline\evidence\r60c\`，详见 `R60C_DECOUPLING_2026-12-14.md` §6。
+
+R61 从"计划更新打断个人任务"的节奏与恢复策略开始，再引入难度/性格/战术风格参数；
+不重新导出，`team_brain_enabled` 与 `bot_decision_enabled` 仍默认 false。
+
+## 前批：R60-C 职责解耦（已关闭，2026-12-14）
 
 第一切片：任务身份（`avoid_key`、`plan_stale` 不耗预算、换目标更新 `task_key`）。
 第二切片：新增 `BotPerception.gd`，统一可见目标扫描、视线/烟雾/闪光判定与记忆
@@ -14,12 +26,12 @@
 brain 保留寻路与移动执行，战略目标仍归 brain/TeamPlan。
 第四切片：新增 `BotCombatExecutor.gd`，接管武器运行态、射击/换弹/换枪执行；brain 保留瞄准、
 姿态与目标选择，战斗执行不改战略目标。
-`test_bot_decision` 22 项、`test_task_executor` 32 项、`TacticalBotTests` 44 PASS、
+`test_bot_decision` 25 项检查、`test_task_executor` 32 项、`TacticalBotTests` 44 PASS、
 `TacticalBombTests` 29 PASS、`MainStateFlowTests` 52 PASS、
-`GatehouseMatchIntegrationTests` 6 PASS。收尾做四组对照。
-见 `R60C_DECOUPLING_2026-12-14.md`。
+`GatehouseMatchIntegrationTests` 6 PASS。见 `R60C_DECOUPLING_2026-12-14.md`。
 
-基线 R60-B #168（已合并 `0b24a96`）。第一切片 #169（已合并 `e5d2efc`）。
+合并链：R60-B #168 `0b24a96`；#169 `e5d2efc`；Perception #170 `dd92c0c`；
+Navigation #171 `faa9b5a`；Combat #172 `38fc659`。
 
 ## 前批：R60-B 行为执行与任务反馈（2026-12-14）
 

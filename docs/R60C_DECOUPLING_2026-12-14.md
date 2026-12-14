@@ -94,20 +94,42 @@
 测试：`TacticalBotTests` 44 PASS（新增 `combat_executor_state`）、`TacticalBombTests` 29 PASS、
 `MainStateFlowTests` 52 PASS、`GatehouseMatchIntegrationTests` 6 PASS、`ClassicMovement` 通过。
 
-## 6. 验证
+## 6. 四组开关对照（收尾）
 
-- `test_bot_decision.gd`：22 项断言。
+`tools/authoring/probe_match_rounds.gd`，Inferno（`inferno-classic-local`），seed 1，
+每组 2 回合，CT 侧为静止人类；计数器是全部 bot 的合计。证据：
+`D:\AgentGamePipeline\evidence\r60c\{old,team,decision,both}.json`。
+
+| 组 | 开关 | 回合结果 | 安放 | 执行失败 | 中断/恢复 | 墙钟 |
+| --- | --- | --- | --- | --- | --- | --- |
+| 旧 AI | 全关 | CT / CT（TIME） | 无 | 无 | 0/0 | 119.5 s |
+| TeamBrain | 双方开 | CT / T（BOMB EXPLODED） | 第 2 回合 B 点 | 无 | 0/0 | 118.8 s |
+| BotDecision | decision_on | CT / CT（TIME） | 无 | unreachable 2 / 2 | 5/5、7/7 | 334.7 s |
+| 两者 | 双方开 + decision_on | CT / CT（TIME） | 无 | plan_stale 26 / 17，unreachable 3 / 2 | 5/4、1/1 | 407.1 s |
+
+四组均无 `SCRIPT ERROR`，重锁等待 0 s，退出码 0。解读：
+
+- 旧 AI 行为兼容：两回合仍是 TIME，与 R60-B 的旧 AI 基线一致。
+- TeamBrain 单独可完成安放并赢下回合，说明计划层与新导航/战斗执行协作正常。
+- BotDecision 单独会记录决策与失败反馈（unreachable），但不能替代团队计划完成安放。
+- 两者同开时计划更新频繁（plan_stale），2 回合内未安放。这是"计划更新打断个人任务"
+  的行为摩擦，属于 R61 首先要调的策略/节奏问题，不是 R60-C 的架构阻塞；2 回合样本
+  只用于兼容与协作检查，不作为胜率结论。
+
+## 7. 验证
+
+- `test_bot_decision.gd`：25 项检查，0 失败。
 - `test_task_executor.gd`：32 项断言。
 - `TacticalBotTests`：44 PASS（感知边界、快照与记忆、导航恢复预算、战斗执行器）。
 - `TacticalBombTests`：29 PASS；`MainStateFlowTests` 52 PASS；`GatehouseMatchIntegrationTests` 6 PASS；`ClassicMovement` 通过。
-- 四组开关对照留到 R60-C 收尾统一执行，不在每个切片扩大实验矩阵。
 
-## 7. 限制
+## 8. 限制
 
-- Perception、Navigation、Combat 已迁移；剩余为收尾对照与死代码确认。
-- 真实比赛证据仍沿用 R60-B 的四组数据；本切片的行为变化只在失败避让、计划过期与感知/导航/战斗归属。
-- 默认关闭，未重新导出。
+- Perception、Navigation、Combat 已迁移；重复的副武器判断已删除，剩余薄包装是测试/探针
+  仍在使用的兼容层，不做机械删除。
+- 四组对照是小样本兼容检查，不是胜率或平衡结论。
+- 默认关闭，未重新导出；出厂包仍是 20261213 版本。
 
-## 8. 下一步
+## 9. 下一步
 
-1. 收尾：四组开关对照 + 删除确认不再使用的重复逻辑，然后进入 R61。
+1. 进入 R61：难度、性格与战术风格。先用两者同开的 `plan_stale` 摩擦做第一个可测切片。
