@@ -2,9 +2,9 @@ extends Node
 
 const GrenadeProjectile = preload("res://scripts/combat/GrenadeProjectile.gd")
 const BotNavigationModel = preload("res://scripts/ai/BotNavigationModel.gd")
+const BotNavigationState = preload("res://scripts/ai/BotNavigationState.gd")
 const MeleeRules = preload("res://scripts/combat/MeleeRules.gd")
 const Catalog = preload("res://scripts/combat/WeaponCatalog.gd")
-const RouteProgress = preload("res://scripts/ai/BotRouteProgress.gd")
 const BotDecision = preload("res://scripts/ai/BotDecision.gd")
 const TaskExecutor = preload("res://scripts/ai/TaskExecutor.gd")
 const BotPerception = preload("res://scripts/ai/BotPerception.gd")
@@ -134,7 +134,6 @@ var _last_decision: Dictionary = {}
 var _executed_action := ""
 var _executed_state := "HOLD"
 var _behavior_switches := 0
-var _blocked_total_seconds := 0.0
 var _unreachable_seconds := 0.0
 var _executor = TaskExecutor.new()
 var _execution_failures: Dictionary = {}
@@ -172,11 +171,24 @@ var _recovery_seconds: float = 0.0
 var _recovery_direction: Vector3 = Vector3.ZERO
 var _recovery_flip: bool = false
 var _stuck_recoveries: int = 0
-var _route_progress := RouteProgress.new()
-var _blocked_navigation_points: Dictionary = {}
-var _route_blocked_seconds := 0.0
-var _route_replans := 0
-var _navigation_unreachable := false
+var _navigation_state := BotNavigationState.new()
+# Compatibility shims: tests and authoring probes still read/write these names.
+# The navigation state remains the single owner of the values.
+var _route_progress:
+	get:
+		return _navigation_state.progress
+	set(value):
+		_navigation_state.progress = value
+var _route_blocked_seconds: float:
+	get:
+		return _navigation_state.blocked_seconds
+	set(value):
+		_navigation_state.blocked_seconds = value
+var _navigation_unreachable: bool:
+	get:
+		return _navigation_state.unreachable
+	set(value):
+		_navigation_state.unreachable = value
 var _target: CharacterBody3D
 var _perception = BotPerception.new()
 var _watch_yaw := 0.0
@@ -241,6 +253,7 @@ func setup(owner_actor: CharacterBody3D) -> void:
 	_rng.seed = owner_actor.get_instance_id()
 	_perception.configure(owner_actor)
 	_perception.danger_memory_seconds = danger_memory_seconds
+	_navigation_state.configure(_navigation)
 
 func configure(record: Dictionary) -> void:
 	enabled = bool(record.get("aiEnabled", false))
@@ -315,7 +328,7 @@ func _tick_internal(delta: float) -> void:
 	_perception.danger_memory_seconds = danger_memory_seconds
 	_perception.tick(delta)
 	_tick_blocked_navigation(delta)
-	if _navigation_unreachable:
+	if _navigation_state.unreachable:
 		_unreachable_seconds += delta
 	else:
 		_unreachable_seconds = 0.0
@@ -349,7 +362,7 @@ func _tick_internal(delta: float) -> void:
 				_execution_successes += 1
 				_decision_action = ""
 				_decision_dwell = 0.0
-				_blocked_total_seconds = 0.0
+				_navigation_state.blocked_total_seconds = 0.0
 	_try_pickup_weapon_nearby()
 	if state == State.RELOAD:
 		_cancel_owned_objective()
@@ -485,9 +498,9 @@ func _decision_context(visible: bool) -> Dictionary:
 		"bomb_carrier": bomb_carrier,
 		"save_gun": _should_save_gun(),
 		"report_available": not _perception.teammate_reports.is_empty(),
-		"route_blocked_seconds": _blocked_total_seconds,
-		"route_blocked_cooldown": _route_blocked_seconds,
-		"navigation_unreachable": _navigation_unreachable,
+		"route_blocked_seconds": _navigation_state.blocked_total_seconds,
+		"route_blocked_cooldown": _navigation_state.blocked_seconds,
+		"navigation_unreachable": _navigation_state.unreachable,
 		"damage_seconds": _perception.damage_seconds,
 		"team_order_active": team_order_active,
 		"avoid_key": _decision_avoid_key,
@@ -588,7 +601,7 @@ func _task_observation(action: String) -> Dictionary:
 			return {
 				"invalid": not _should_run_bomb_objective(),
 				"unreachable": _unreachable_seconds >= 1.0,
-				"blocked_seconds": _blocked_total_seconds,
+				"blocked_seconds": _navigation_state.blocked_total_seconds,
 			}
 		"support":
 			if not team_order_active:
@@ -596,8 +609,8 @@ func _task_observation(action: String) -> Dictionary:
 			var target := team_order_target if team_order_target.is_finite() else objective_target
 			return {
 				"reached": target.is_finite() and actor.global_position.distance_to(target) <= 1.8,
-				"unreachable": _navigation_unreachable,
-				"blocked_seconds": _blocked_total_seconds,
+				"unreachable": _navigation_state.unreachable,
+				"blocked_seconds": _navigation_state.blocked_total_seconds,
 			}
 		"reload":
 			return {"reached": state != State.RELOAD}
@@ -741,7 +754,7 @@ func configure_objective(role: String, target: Vector3, site_label: String = "",
 	plant_site_label = site_label
 	bomb_carrier = carrier
 	utility_decisions = GameState.bot_decision_enabled
-	_blocked_total_seconds = 0.0
+	_navigation_state.blocked_total_seconds = 0.0
 	_unreachable_seconds = 0.0
 	team_navigation_blocked = false
 	_executor.reset()
@@ -762,7 +775,7 @@ func apply_team_order(
 	team_order_version = plan_version
 	team_order_reason = order_reason
 	save_order_active = role == "save"
-	_blocked_total_seconds = 0.0
+	_navigation_state.blocked_total_seconds = 0.0
 	team_navigation_blocked = false
 	if role == "save":
 		team_order_target = target
@@ -876,10 +889,10 @@ func get_snapshot() -> Dictionary:
 		"active_navigation_link": _active_navigation_link.duplicate(true),
 		"stuck_seconds": _no_progress_seconds,
 		"stuck_recoveries": _stuck_recoveries,
-		"route_replans": _route_replans,
-		"route_attempts": _route_progress.attempts,
-		"route_stalled_seconds": _route_progress.stalled_seconds,
-		"route_blocked": _route_blocked_seconds > 0.0,
+		"route_replans": _navigation_state.replans,
+		"route_attempts": _navigation_state.progress.attempts,
+		"route_stalled_seconds": _navigation_state.progress.stalled_seconds,
+		"route_blocked": _navigation_state.is_blocked(),
 		"navigation_destination": _navigation_destination,
 		"recovering": _recovery_seconds > 0.0,
 		"last_known_position": _perception.last_known_position,
@@ -921,7 +934,7 @@ func get_snapshot() -> Dictionary:
 		"executed_action": _executed_action,
 		"executed_state": _executed_state,
 		"behavior_switches": _behavior_switches,
-		"blocked_total_seconds": _blocked_total_seconds,
+		"blocked_total_seconds": _navigation_state.blocked_total_seconds,
 		"team_navigation_blocked": team_navigation_blocked,
 		"execution": _executor.snapshot(),
 		"execution_failures": _execution_failures.duplicate(true),
@@ -944,7 +957,7 @@ func _reset_runtime() -> void:
 	_executed_action = ""
 	_executed_state = "HOLD"
 	_behavior_switches = 0
-	_blocked_total_seconds = 0.0
+	_navigation_state.blocked_total_seconds = 0.0
 	_unreachable_seconds = 0.0
 	team_navigation_blocked = false
 	_executor.reset()
@@ -979,13 +992,7 @@ func _reset_runtime() -> void:
 	_recovery_direction = Vector3.ZERO
 	_recovery_flip = false
 	_stuck_recoveries = 0
-	_route_progress.reset()
-	for index in _blocked_navigation_points:
-		_navigation.set_point_blocked(int(index), false)
-	_blocked_navigation_points.clear()
-	_route_blocked_seconds = 0.0
-	_route_replans = 0
-	_navigation_unreachable = false
+	_navigation_state.reset()
 	_rotated_site = false
 	tactical_reason = "执行出生分工"
 	_reset_weapon_ammo()
@@ -1990,18 +1997,18 @@ func _tick_patrol(delta: float) -> void:
 	_move_toward(destination, delta)
 
 func _move_toward(destination: Vector3, delta: float, c4_recovery: bool = false) -> void:
-	if _route_blocked_seconds > 0.0:
+	if _navigation_state.is_blocked():
 		state = State.HOLD
 		if not _yield_to_passing_teammate(delta, actor.global_position):
 			_stop(delta)
 		return
 	var steering_target := _resolve_navigation_target(destination, c4_recovery)
-	if _route_progress.observe(actor.global_position, destination, delta):
+	if _navigation_state.progress.observe(actor.global_position, destination, delta):
 		_reselect_blocked_route(steering_target)
-		if _route_blocked_seconds > 0.0:
+		if _navigation_state.is_blocked():
 			_stop(delta)
 			return
-	if _navigation_unreachable:
+	if _navigation_state.unreachable:
 		_stop(delta)
 		return
 	var planar := steering_target - actor.global_position
@@ -2055,7 +2062,7 @@ func _aim_at(target_position: Vector3, delta: float, duration: float) -> void:
 	actor.rotation.y = lerp_angle(actor.rotation.y, desired_yaw, clampf(delta / maxf(duration, 0.01), 0.0, 1.0))
 
 func _resolve_navigation_target(destination: Vector3, c4_recovery: bool = false) -> Vector3:
-	_navigation_unreachable = false
+	_navigation_state.unreachable = false
 	if c4_recovery:
 		var recovery_target := _c4_known_position
 		if _c4_direct_start.is_finite():
@@ -2112,7 +2119,7 @@ func _resolve_navigation_target(destination: Vector3, c4_recovery: bool = false)
 			_navigation_path_index = 1
 		_repath_seconds = 0.65
 	if _navigation_path.is_empty():
-		_navigation_unreachable = true
+		_navigation_state.unreachable = true
 		tactical_reason = "当前无可达路线，等待重新评估"
 		return destination
 	while _navigation_path_index < _navigation_path.size():
@@ -2184,38 +2191,23 @@ func _nearest_route_index() -> int:
 	return best_index
 
 func _tick_blocked_navigation(delta: float) -> void:
-	var was_blocked := _route_blocked_seconds > 0.0
-	_route_blocked_seconds = maxf(0.0, _route_blocked_seconds - delta)
+	var was_blocked := _navigation_state.is_blocked()
+	if _navigation_state.tick(delta):
+		_repath_seconds = 0.0
 	if was_blocked:
 		# Cooldown is the remaining recovery window; this is the accumulated
 		# time the current task has spent blocked, used by the decision layer.
-		_blocked_total_seconds += delta
-	if was_blocked and _route_blocked_seconds == 0.0:
-		_route_progress.reset()
-		_repath_seconds = 0.0
-	for index in _blocked_navigation_points.keys():
-		_blocked_navigation_points[index] = float(_blocked_navigation_points[index]) - delta
-		if float(_blocked_navigation_points[index]) <= 0.0:
-			_navigation.set_point_blocked(int(index), false)
-			_blocked_navigation_points.erase(index)
-			_repath_seconds = 0.0
+		_navigation_state.blocked_total_seconds += delta
 
 
 func _reselect_blocked_route(steering_target: Vector3) -> void:
-	_route_replans += 1
-	# Temporarily reject the actual stalled waypoint, including its tiny adjacent
-	# grid cells. A finite cost penalty alone still reselected the same bad step.
-	for index in range(_navigation.points.size()):
-		if _navigation.points[index].distance_to(steering_target) <= 0.8:
-			_navigation.set_point_blocked(index, true)
-			_blocked_navigation_points[index] = 12.0
+	var exhausted := _navigation_state.note_stalled(steering_target)
 	_navigation_path.clear()
 	_navigation_path_index = 0
 	_repath_seconds = 0.0
 	tactical_reason = "局部往返未推进，临时避开受阻节点重新选路"
-	if _route_progress.attempts < 3:
+	if not exhausted:
 		return
-	_route_blocked_seconds = 3.0
 	tactical_reason = "三次改路失败，报告路线受阻并让出通道"
 	if (
 		bomb_carrier
