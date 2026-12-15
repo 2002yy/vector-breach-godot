@@ -66,6 +66,15 @@ func is_blocked() -> bool:
 	return blocked_seconds > 0.0
 
 
+## Release the temporary recovery blockers. Used when they cut the only route:
+## a detour blocker must never turn a passable route into "unreachable".
+func clear_blocked_points() -> void:
+	if model != null:
+		for index in blocked_points:
+			model.set_point_blocked(int(index), false)
+	blocked_points.clear()
+
+
 ## The route stopped making progress. Reject the stalled waypoint and, once the
 ## retry budget is exhausted, report blocked so the brain can yield or escalate.
 func note_stalled(steering_target: Vector3) -> bool:

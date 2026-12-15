@@ -25,6 +25,7 @@ func _ready() -> void:
 	await _run_test("view_scan_finds_side_enemy", _test_view_scan_finds_side_enemy)
 	await _run_test("map_semantics_extracts_space", _test_map_semantics_space)
 	await _run_test("view_attention_uses_space_and_intel", _test_view_attention_uses_space)
+	await _run_test("temporary_recovery_blockers_do_not_become_unreachable", _test_temporary_recovery_blockers)
 	await _run_test("bot_configuration_uses_route_and_classic_timing", _test_bot_configuration_uses_route_and_classic_timing)
 	await _run_test("freeze_holds_then_live_patrols", _test_freeze_holds_then_live_patrols)
 	await _run_test("long_navigation_edge_preserves_forward_progress", _test_long_navigation_edge)
@@ -330,6 +331,33 @@ func _test_view_attention_uses_space() -> void:
 		attended += wrapf(intel_view.yaw - base, -PI, PI)
 	attended /= 180.0
 	_assert_true(absf(attended) > 0.6, "legal intel biases the travel view toward the known point")
+	await _cleanup_fixture(fixture)
+
+
+func _test_temporary_recovery_blockers() -> void:
+	var fixture := await _make_fixture()
+	var actor: CharacterBody3D = fixture.actor
+	actor.global_position = Vector3(0, 1.15, 6)
+	actor.call(
+		"configure_from_record",
+		{
+			"team": "T",
+			"aiEnabled": true,
+			"aiCombatEnabled": false,
+			"navigationGraph": {
+				"points": [[0, 1.15, 6], [0, 1.15, 3], [0, 1.15, 0]],
+				"links": [[0, 1], [1, 2]],
+			},
+		}
+	)
+	RoundManager.set_live()
+	var brain: Node = actor.get_node("TacticalBotBrain")
+	var state = brain.get("_navigation_state")
+	state.note_stalled(Vector3(0, 1.15, 3))
+	_assert_true(state.blocked_points.size() > 0, "stalled waypoint is temporarily blocked")
+	brain.call("_resolve_navigation_target", Vector3(0, 1.15, 0))
+	_assert_true(not state.unreachable, "temporary blockers do not make the route unreachable")
+	_assert_true(state.blocked_points.is_empty(), "blockers are released when they cut the only route")
 	await _cleanup_fixture(fixture)
 
 

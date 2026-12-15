@@ -52,10 +52,15 @@ cover_near、transitioned，1.5 m 缓存）；`BotViewControl.travel` 按空间�
 摆幅，合法情报（受击/听觉/队友报点）把观察中心偏向已知点。`TacticalBotTests` 50 PASS；
 自然对照 both 组 2 回合均 T 安放获胜。证据 `D:\AgentGamePipeline\evidence\r61d\`，
 见 `R61D_MAP_SEMANTICS_2026-12-15.md`。
-下一步：P2 决策分频（物理/视角 60 Hz、感知 10–20 Hz、个人决策 5–10 Hz、团队规划
-1–2 Hz + 事件），并继续跟进 `进攻队员3` 运行期 `no_route` 与末段 `blocked`。
-难度、性格与 MLMove 暂缓。不重新导出，`team_brain_enabled` 与 `bot_decision_enabled`
-仍默认 false。
+R61-E 导航运行期缺陷（`r61e/nav-route`）：每回合固定出现的 `进攻队员3`
+`objective|38,22` `no_route` 定位为出生点临时受阻点（`_reselect_blocked_route`
+标记的 2 个点）切断唯一通路，并非静态图断开。修复为受阻点导致空路径时先释放
+临时受阻点重查一次，仍空才报 unreachable。`TacticalBotTests` 51 PASS；1 回合
+both 复测真实失败 0（此前每回合 1 次），T ELIMINATION 获胜。
+证据 `D:\AgentGamePipeline\evidence\r61e\route3.json`，见 `R61E_NAV_ROUTE_2026-12-15.md`。
+下一步：P1 地图语义审查修正（高度/楼层缓存、射线排除动态角色、共享静态缓存），
+再做 P2 决策分频。难度、性格与 MLMove 暂缓。不重新导出，`team_brain_enabled` 与
+`bot_decision_enabled` 仍默认 false。
 
 ## 前批：R60-C 职责解耦（已关闭，2026-12-14）
 

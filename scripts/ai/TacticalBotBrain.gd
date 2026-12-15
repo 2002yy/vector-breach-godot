@@ -2162,6 +2162,11 @@ func _resolve_navigation_target(destination: Vector3, c4_recovery: bool = false)
 		var start_index := _navigation.nearest_index(actor.global_position)
 		var goal_index := _navigation.nearest_index(destination)
 		_navigation_path = _navigation.find_path(start_index, goal_index, danger_events)
+		if _navigation_path.is_empty() and not _navigation_state.blocked_points.is_empty():
+			# Temporary recovery blockers must not cut the only route and turn
+			# a detour into a false unreachable state; release them and retry.
+			_navigation_state.clear_blocked_points()
+			_navigation_path = _navigation.find_path(start_index, goal_index, danger_events)
 		_navigation_state.last_unreachable_reason = (
 			"" if not _navigation_path.is_empty() else _empty_path_reason(start_index, goal_index)
 		)
