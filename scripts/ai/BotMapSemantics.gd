@@ -3,22 +3,32 @@ extends RefCounted
 ## Lightweight spatial semantics derived from the existing navigation graph and
 ## short probes against the world geometry. It never replaces navigation and
 ## keeps no hand-authored labels: a cell is classified on first use and cached.
+##
+## The cache stores static world semantics only: the key includes the floor
+## bucket (X/Y/Z), every dynamic character is excluded from the probes, and
+## bots share one cache per World3D. Personal transition state stays per bot.
 
 const PROBE_RANGE := 3.0
 const PROBE_DIRECTIONS := 8
 const CACHE_CELL := 1.5
+const FLOOR_CELL := 2.0
 const MAX_CACHE := 2048
+
+static var _shared_cache: Dictionary = {}
 
 var model: BotNavigationModel
 var actor: CharacterBody3D
-var _cache: Dictionary = {}
+var probe_count := 0
 var _last_class: Dictionary = {}
+
+
+static func clear_shared_cache() -> void:
+	_shared_cache.clear()
 
 
 func configure(navigation: BotNavigationModel, owner_actor: CharacterBody3D) -> void:
 	model = navigation
 	actor = owner_actor
-	_cache.clear()
 	_last_class.clear()
 
 
@@ -47,18 +57,24 @@ func sample(position: Vector3) -> Dictionary:
 			"cover_near": false,
 			"transitioned": false,
 		}
-	var key := Vector2i(
-		roundi(position.x / CACHE_CELL), roundi(position.z / CACHE_CELL)
+	var world := actor.get_world_3d() if actor.is_inside_tree() else null
+	var world_id := world.get_instance_id() if world != null else 0
+	var key := Vector3i(
+		roundi(position.x / CACHE_CELL),
+		roundi(position.y / FLOOR_CELL),
+		roundi(position.z / CACHE_CELL)
 	)
-	if _cache.has(key):
-		var cached: Dictionary = (_cache[key] as Dictionary).duplicate(true)
+	var world_cache: Dictionary = _shared_cache.get(world_id, {}) as Dictionary
+	if world_cache.has(key):
+		var cached: Dictionary = (world_cache[key] as Dictionary).duplicate(true)
 		cached["transitioned"] = _track_transition(String(cached.get("space_class", "room")))
 		return cached
+	var exclude := _dynamic_exclude()
 	var distances: Array[float] = []
 	for index in range(PROBE_DIRECTIONS):
 		var angle := TAU * float(index) / float(PROBE_DIRECTIONS)
 		var direction := Vector3(cos(angle), 0.0, sin(angle))
-		distances.append(_probe_distance(position, direction))
+		distances.append(_probe_distance(position, direction, exclude))
 	var total := 0.0
 	var widest_dir := 0
 	var max_distance := 0.0
@@ -102,9 +118,10 @@ func sample(position: Vector3) -> Dictionary:
 		"transitioned": false,
 	}
 	var changed := _track_transition(space_class)
-	if _cache.size() >= MAX_CACHE:
-		_cache.clear()
-	_cache[key] = data.duplicate(true)
+	if world_cache.size() >= MAX_CACHE:
+		world_cache.clear()
+	world_cache[key] = data.duplicate(true)
+	_shared_cache[world_id] = world_cache
 	var result := data.duplicate(true)
 	result["transitioned"] = changed
 	return result
@@ -128,7 +145,24 @@ func _track_transition(space_class: String) -> bool:
 	return not previous.is_empty() and previous != space_class
 
 
-func _probe_distance(origin: Vector3, direction: Vector3) -> float:
+## Characters are dynamic: they must never be cached as walls or corridors.
+func _dynamic_exclude() -> Array[RID]:
+	var exclude: Array[RID] = []
+	if actor == null or not actor.is_inside_tree():
+		return exclude
+	if not exclude.has(actor.get_rid()):
+		exclude.append(actor.get_rid())
+	for group in ["combat_actors", "local_player"]:
+		for node in actor.get_tree().get_nodes_in_group(group):
+			if node is CollisionObject3D:
+				var rid := (node as CollisionObject3D).get_rid()
+				if not exclude.has(rid):
+					exclude.append(rid)
+	return exclude
+
+
+func _probe_distance(origin: Vector3, direction: Vector3, exclude: Array[RID]) -> float:
+	probe_count += 1
 	if actor == null or not actor.is_inside_tree():
 		return PROBE_RANGE
 	var world := actor.get_world_3d()
@@ -136,8 +170,9 @@ func _probe_distance(origin: Vector3, direction: Vector3) -> float:
 		return PROBE_RANGE
 	var from := origin + Vector3.UP * 0.9
 	var query := PhysicsRayQueryParameters3D.create(
-		from, from + direction * PROBE_RANGE, 1, [actor.get_rid()]
+		from, from + direction * PROBE_RANGE, 1, exclude
 	)
+	query.collide_with_areas = false
 	var hit := world.direct_space_state.intersect_ray(query)
 	if hit.is_empty():
 		return PROBE_RANGE
