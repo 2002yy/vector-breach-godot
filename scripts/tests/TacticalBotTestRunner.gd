@@ -28,6 +28,8 @@ func _ready() -> void:
 	await _run_test("map_semantics_floor_and_static_cache", _test_map_semantics_cache)
 	await _run_test("view_attention_uses_space_and_intel", _test_view_attention_uses_space)
 	await _run_test("temporary_recovery_blockers_do_not_become_unreachable", _test_temporary_recovery_blockers)
+	await _run_test("multirate_schedule_staggers_perception_and_decision", _test_multirate_schedule)
+	await _run_test("schedule_emergency_events_and_real_time_timers", _test_schedule_emergency_and_timers)
 	await _run_test("bot_configuration_uses_route_and_classic_timing", _test_bot_configuration_uses_route_and_classic_timing)
 	await _run_test("freeze_holds_then_live_patrols", _test_freeze_holds_then_live_patrols)
 	await _run_test("long_navigation_edge_preserves_forward_progress", _test_long_navigation_edge)
@@ -427,6 +429,141 @@ func _test_temporary_recovery_blockers() -> void:
 	brain.call("_resolve_navigation_target", Vector3(0, 1.15, 0))
 	_assert_true(not state.unreachable, "temporary blockers do not make the route unreachable")
 	_assert_true(state.blocked_points.is_empty(), "blockers are released when they cut the only route")
+	# A second lock/clear of the same waypoint is observed as a repeat cycle,
+	# not silently absorbed into the recovery counters.
+	brain.set("_repath_seconds", 0.0)
+	state.note_stalled(Vector3(0, 1.15, 3))
+	brain.call("_resolve_navigation_target", Vector3(0, 1.15, 0))
+	_assert_true(state.blocked_points.is_empty(), "second temporary block is also released")
+	_assert_true(int(state.blocked_point_clears) >= 2, "both clears are counted")
+	_assert_true(
+		int(state.blocked_repeat_cycles) >= 1, "re-blocking a cleared waypoint is counted as a repeat cycle"
+	)
+	await _cleanup_fixture(fixture)
+
+
+func _test_multirate_schedule() -> void:
+	var fixture := await _make_fixture()
+	var actor: CharacterBody3D = fixture.actor
+	GameState.player_team = "T"
+	var graph := {
+		"points": [[0, 1.15, 6], [0, 1.15, 0], [0, 1.15, -6]],
+		"links": [[0, 1], [1, 2]],
+	}
+	actor.set_meta("squad_role_index", 0)
+	actor.call(
+		"configure_from_record",
+		{
+			"team": "T", "aiEnabled": true, "aiCombatEnabled": false, "navigationGraph": graph,
+		}
+	)
+	RoundManager.set_live()
+	var brain: Node = actor.get_node("TacticalBotBrain")
+	brain.call("configure_objective", "support", Vector3(0, 1.15, -6), "A", false)
+	brain.set("utility_decisions", true)
+	var start := actor.global_position
+	for _frame in range(120):
+		await get_tree().physics_frame
+	var snap: Dictionary = brain.get_snapshot()
+	var scans := int(snap.get("perception_scans", 0))
+	var decisions := int(snap.get("decision_evaluations", 0))
+	_assert_true(scans >= 35 and scans <= 45, "2 s at 20 Hz gives about 40 perception scans")
+	_assert_true(decisions >= 16 and decisions <= 24, "2 s at 10 Hz gives about 20 personal decisions")
+	_assert_true(actor.global_position.distance_to(start) > 0.5, "movement still executes every frame")
+	# Deterministic per-bot phase offsets: same identity gives the same phase,
+	# a different squad ordinal gives a different phase on both clocks.
+	var other := ACTOR_SCENE.instantiate() as CharacterBody3D
+	other.position = Vector3(10, 1.15, 6)
+	fixture.world.add_child(other)
+	other.call(
+		"configure_from_record",
+		{"name": "相位测试队友", "team": "T", "aiEnabled": true, "aiCombatEnabled": false, "navigationGraph": graph}
+	)
+	var other_brain: Node = other.get_node("TacticalBotBrain")
+	other.set_meta("squad_role_index", 1)
+	other_brain.call("_schedule_tick", 1.0 / 60.0)
+	var other_perception := float(other_brain.get("_perception_phase"))
+	var other_decision := float(other_brain.get("_decision_phase"))
+	_assert_true(other_perception >= 0.0 and other_perception < 1.0, "perception phase is a valid fraction")
+	_assert_true(other_decision >= 0.0 and other_decision < 1.0, "decision phase is a valid fraction")
+	_assert_true(other_perception != 0.0, "another bot does not start on the same perception phase")
+	_assert_true(other_decision != 0.0, "another bot does not start on the same decision phase")
+	other_brain.call("_reset_runtime")
+	other_brain.call("_schedule_tick", 1.0 / 60.0)
+	_assert_equal(
+		float(other_brain.get("_decision_phase")), other_decision, "phase offset is deterministic"
+	)
+	await _cleanup_fixture(fixture)
+
+
+func _test_schedule_emergency_and_timers() -> void:
+	var fixture := await _make_fixture()
+	var actor: CharacterBody3D = fixture.actor
+	GameState.player_team = "T"
+	var graph := {
+		"points": [[0, 1.15, 6], [0, 1.15, 0], [0, 1.15, -6]],
+		"links": [[0, 1], [1, 2]],
+	}
+	actor.set_meta("squad_role_index", 0)
+	actor.call(
+		"configure_from_record",
+		{"team": "T", "aiEnabled": true, "aiCombatEnabled": false, "navigationGraph": graph}
+	)
+	RoundManager.set_live()
+	var brain: Node = actor.get_node("TacticalBotBrain")
+	brain.call("configure_objective", "support", Vector3(0, 1.15, -6), "A", false)
+	brain.set("utility_decisions", true)
+	for _frame in range(12):
+		await get_tree().physics_frame
+	# Emergency damage event: with the regular decision clock not due, a new
+	# damage event still triggers a decision within a frame.
+	brain.set("_decision_accum", 0.0)
+	brain.set("_decision_force_cooldown", 0.0)
+	var before_evals := int(brain.get("_decision_evaluations"))
+	brain.call("notify_damage", actor.global_position, "T", Vector3.INF)
+	await get_tree().physics_frame
+	await get_tree().physics_frame
+	_assert_true(
+		int(brain.get("_decision_evaluations")) > before_evals,
+		"new damage triggers an early personal decision"
+	)
+	# Plan change also requests an early decision.
+	brain.set("_decision_accum", 0.0)
+	brain.set("_decision_force_cooldown", 0.0)
+	before_evals = int(brain.get("_decision_evaluations"))
+	brain.call(
+		"apply_team_order", "support_fight", "A", Vector3(0, 1.15, -6), 7, "test"
+	)
+	await get_tree().physics_frame
+	await get_tree().physics_frame
+	_assert_true(
+		int(brain.get("_decision_evaluations")) > before_evals,
+		"plan change triggers an early personal decision"
+	)
+	# Event cooldown: one damage event per frame must not evaluate every frame.
+	brain.set("_decision_force_cooldown", 0.0)
+	before_evals = int(brain.get("_decision_evaluations"))
+	for _frame in range(20):
+		brain.call("notify_damage", actor.global_position, "T", Vector3.INF)
+		await get_tree().physics_frame
+	var storm_evals := int(brain.get("_decision_evaluations")) - before_evals
+	_assert_true(storm_evals >= 3, "damage still gets timely decisions during a burst")
+	_assert_true(storm_evals <= 9, "event burst is coalesced instead of deciding every frame")
+	# Real-time timers: the avoid window and dwell advance on elapsed physics
+	# time even though decisions are only evaluated at 10 Hz.
+	brain.set("_decision_avoid_seconds", 0.4)
+	brain.set("_decision_avoid_key", "observe-timer")
+	brain.set("_decision_dwell", 0.0)
+	for _frame in range(28):
+		await get_tree().physics_frame
+	_assert_true(
+		float(brain.get("_decision_avoid_seconds")) == 0.0,
+		"decision avoid window expires in real elapsed time"
+	)
+	_assert_true(
+		float(brain.get("_decision_dwell")) >= 0.4,
+		"decision dwell tracks real elapsed time between 10 Hz decisions"
+	)
 	await _cleanup_fixture(fixture)
 
 

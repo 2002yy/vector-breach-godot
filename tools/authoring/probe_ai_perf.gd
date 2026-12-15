@@ -1,0 +1,213 @@
+extends SceneTree
+## P2 AI performance / behaviour probe.
+##
+## Runs the same real match as probe_match_rounds with AiProfile enabled and
+## records per round:
+##   * module timers/counters (brain tick, perception, decision, navigation,
+##     map semantics, combat, team plan) and path/ray/probe query counts
+##   * per-physics-frame wall time P50/P95/P99/max (ms)
+##   * acquisition-to-shot, damage-to-decision and plan-to-decision latency
+##     measured in simulation time
+##   * decision switches, execution failures, plan_stale, task successes and
+##     blocked-point lock/clear/repeat counters
+##
+## Usage:
+##   godot --headless --fixed-fps 60 --path <repo> \
+##     --script tools/authoring/probe_ai_perf.gd -- \
+##     <out.json> <level-id> <t_on|t_off> <ct_on|ct_off> <seed> <rounds> [decision_on]
+
+const AiProfile = preload("res://scripts/ai/AiProfile.gd")
+const MAX_WALL_SECONDS := 1100
+
+var _main: Node3D
+var _round_manager: Node
+var _game: Node
+var _rounds: Array = []
+var _current: Dictionary = {}
+var _last_frame_usec := 0
+var _frame_usecs: Array[int] = []
+var _started := 0
+
+
+func _initialize() -> void:
+	_run.call_deferred()
+
+
+func _run() -> void:
+	var args := OS.get_cmdline_user_args()
+	if args.size() < 6:
+		push_error("usage: <out.json> <level-id> <t_on|t_off> <ct_on|ct_off> <seed> <rounds> [decision_on]")
+		quit(1)
+		return
+	var output: String = args[0]
+	var level_id: String = args[1]
+	var t_on: bool = args[2] == "t_on"
+	var ct_on: bool = args[3] == "ct_on"
+	var seed: int = int(args[4])
+	var max_rounds: int = maxi(1, int(args[5]))
+	var decision_on: bool = args.size() > 6 and args[6] == "decision_on"
+	Engine.physics_ticks_per_second = 60
+	_started = Time.get_ticks_msec()
+	_game = root.get_node("GameState")
+	_game.set("match_serial", seed - 1)
+	_game.set("team_brain_enabled", t_on or ct_on)
+	_game.set("team_brain_t_enabled", t_on)
+	_game.set("team_brain_ct_enabled", ct_on)
+	_game.set("bot_decision_enabled", decision_on)
+	AiProfile.enabled = true
+	AiProfile.reset()
+
+	_main = load("res://scenes/Main.tscn").instantiate()
+	root.add_child(_main)
+	current_scene = _main
+	for _i in range(5):
+		await physics_frame
+
+	var option := {
+		"id": level_id, "name": level_id, "preview": "",
+		"description": "P2 AI performance probe", "recommended_use": "scheduling comparison",
+	}
+	var options: Array = _main.get("level_options")
+	options.append(option)
+	_main.set("selected_level_index", options.size() - 1)
+	_main.get_node("StartMenu").call("set_map_options", options, options.size() - 1)
+	_main.call("_on_team_selected", "CT")
+	await _main.call("_on_start_pressed")
+	var deadline := Time.get_ticks_msec() + 180000
+	while not _game.match_active and Time.get_ticks_msec() < deadline:
+		await process_frame
+	if not _game.match_active:
+		push_error("match did not start")
+		quit(1)
+		return
+	_round_manager = root.get_node("RoundManager")
+	_round_manager.connect("round_ended", _on_round_ended)
+	_begin_round_record()
+	await _advance(10)
+
+	var last_serial := int(_round_manager.get("round_serial"))
+	while _rounds.size() < max_rounds:
+		await physics_frame
+		var now := Time.get_ticks_usec()
+		if _last_frame_usec > 0:
+			var delta_usec := now - _last_frame_usec
+			if not _current.is_empty():
+				_frame_usecs.append(delta_usec)
+		_last_frame_usec = now
+		if Time.get_ticks_msec() - _started > MAX_WALL_SECONDS * 1000:
+			_current["stopped_by_wall_limit"] = true
+			break
+		if not _game.match_active:
+			break
+		var serial := int(_round_manager.get("round_serial"))
+		if serial != last_serial:
+			last_serial = serial
+			_begin_round_record()
+
+	var report := {
+		"schema": 1,
+		"kind": "ai_perf",
+		"level": level_id,
+		"t_on": t_on,
+		"ct_on": ct_on,
+		"seed": seed,
+		"decision_on": decision_on,
+		"rounds_requested": max_rounds,
+		"rounds": _rounds,
+	}
+	var file := FileAccess.open(output, FileAccess.WRITE)
+	if file == null:
+		push_error("cannot write " + output)
+		quit(1)
+		return
+	file.store_string(JSON.stringify(report, "\t"))
+	file.close()
+	print("AI_PERF_OK rounds=", _rounds.size(), " decision_on=", decision_on)
+	quit(0)
+
+
+func _advance(frames: int) -> void:
+	for _i in range(frames):
+		await physics_frame
+
+
+func _begin_round_record() -> void:
+	AiProfile.reset()
+	_frame_usecs.clear()
+	_last_frame_usec = 0
+	_current = {
+		"serial": int(_round_manager.get("round_serial")),
+		"frame_count": 0,
+	}
+
+
+func _percentile(sorted_values: Array, fraction: float) -> float:
+	if sorted_values.is_empty():
+		return 0.0
+	var index := clampi(int(float(sorted_values.size() - 1) * fraction), 0, sorted_values.size() - 1)
+	return float(sorted_values[index])
+
+
+func _frame_stats() -> Dictionary:
+	var values := _frame_usecs.duplicate()
+	values.sort()
+	var total := 0
+	for value in values:
+		total += int(value)
+	var count := maxi(1, values.size())
+	return {
+		"frames": values.size(),
+		"mean_ms": snappedf(float(total) / float(count) / 1000.0, 0.001),
+		"p50_ms": snappedf(_percentile(values, 0.50) / 1000.0, 0.001),
+		"p95_ms": snappedf(_percentile(values, 0.95) / 1000.0, 0.001),
+		"p99_ms": snappedf(_percentile(values, 0.99) / 1000.0, 0.001),
+		"max_ms": snappedf(_percentile(values, 1.0) / 1000.0, 0.001),
+	}
+
+
+func _on_round_ended(winner: String, reason: String) -> void:
+	if _current.is_empty():
+		return
+	var ai_profile := AiProfile.snapshot()
+	var timers: Dictionary = ai_profile.get("timers_usec", {}) as Dictionary
+	var timers_ms := {}
+	for key in timers:
+		timers_ms[key] = snappedf(float(timers[key]) / 1000.0, 0.001)
+	_current["winner"] = winner
+	_current["reason"] = reason
+	_current["planted"] = String(_round_manager.call("get_state_name")) == "Bomb Planted"
+	_current["bomb_site"] = String(_round_manager.get("bomb_site"))
+	_current["time_left"] = snappedf(float(_round_manager.get("time_remaining")), 0.1)
+	_current["frame_stats"] = _frame_stats()
+	_current["ai_counters"] = ai_profile.get("counters", {})
+	_current["ai_timers_ms"] = timers_ms
+	_current["ai_samples"] = ai_profile.get("samples", {})
+	var bots: Array = []
+	for node in get_nodes_in_group("combat_actors"):
+		var brain := node.get_node_or_null("TacticalBotBrain")
+		if brain == null or not bool(brain.get("enabled")):
+			continue
+		var snap: Dictionary = brain.call("get_snapshot")
+		bots.append({
+			"name": String(node.get("display_name")),
+			"team": String(node.get("team")),
+			"alive": not bool(node.get("is_dead")),
+			"state": String(snap.get("state", "")),
+			"decision_switches": int(snap.get("decision_switches", 0)),
+			"behavior_switches": int(snap.get("behavior_switches", 0)),
+			"decision_actions": snap.get("decision_action", ""),
+			"execution_failures": snap.get("execution_failures", {}).duplicate(true),
+			"execution_successes": int(snap.get("execution_successes", 0)),
+			"plan_stale_count": int(snap.get("plan_stale_count", 0)),
+			"blocked_point_marks": int(snap.get("blocked_point_marks", 0)),
+			"blocked_point_expiries": int(snap.get("blocked_point_expiries", 0)),
+			"blocked_point_clears": int(snap.get("blocked_point_clears", 0)),
+			"blocked_repeat_cycles": int(snap.get("blocked_repeat_cycles", 0)),
+			"shots": int(snap.get("shots", 0)),
+			"perception_scans": int(snap.get("perception_scans", 0)),
+			"decision_evaluations": int(snap.get("decision_evaluations", 0)),
+			"route_replans": int(snap.get("route_replans", 0)),
+		})
+	_current["bots"] = bots
+	_rounds.append(_current.duplicate(true))
+	_current = {}

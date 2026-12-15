@@ -10,6 +10,7 @@ extends RefCounted
 
 const Catalog = preload("res://scripts/combat/WeaponCatalog.gd")
 const MeleeRules = preload("res://scripts/combat/MeleeRules.gd")
+const AiProfile = preload("res://scripts/ai/AiProfile.gd")
 
 const RECOIL_COMPENSATION_PATTERN := [
 	0.0, 0.004, 0.009, 0.015, 0.022, 0.03, 0.038, 0.046, 0.052, 0.056,
@@ -189,6 +190,8 @@ func _fire_melee(
 		origin, origin + direction * float(profile.get("max_range", 2.4)), 1
 	)
 	query.exclude = [actor.get_rid()]
+	if AiProfile.enabled:
+		AiProfile.count("combat.rays")
 	var hit := actor.get_world_3d().direct_space_state.intersect_ray(query)
 	var damage_result: Dictionary = {}
 	if not hit.is_empty():
@@ -256,6 +259,8 @@ func _resolve_weapon_rays(
 		)
 		var query := PhysicsRayQueryParameters3D.create(origin, origin + ray * max_range, 1)
 		query.exclude = [actor.get_rid()]
+		if AiProfile.enabled:
+			AiProfile.count("combat.rays")
 		var hit := actor.get_world_3d().direct_space_state.intersect_ray(query)
 		if hit.is_empty():
 			continue

@@ -9,11 +9,15 @@ signal ai_footstep(world_position: Vector3, surface: String, quiet: bool)
 signal radio_report(caller: String, message: String)
 
 const Navigation = preload("res://scripts/ai/BotNavigationModel.gd")
+const AiProfile = preload("res://scripts/ai/AiProfile.gd")
 const TeamBrain = preload("res://scripts/ai/TeamBrain.gd")
 const TeamPlan = preload("res://scripts/ai/TeamPlan.gd")
 ## The plan director runs on a coarse cadence; a finer tick would only make the
 ## same assignment cheaper to compute, not better.
 const PLAN_TICK_INTERVAL_S := 0.5
+## Event triggers (plant, report, death) request an early plan evaluation but
+## share this short cooldown so a burst of events cannot evaluate every frame.
+const PLAN_EVENT_COOLDOWN_S := 0.05
 
 @export var dummy_scene: PackedScene
 @export var use_spawn_points: bool = true
@@ -40,6 +44,9 @@ var _t_plan: TeamPlan
 var _site_targets: Dictionary = {}
 var _plan_clock := 0.0
 var _plan_tick := 0.0
+var _plan_event_pending := false
+var _plan_event_cooldown := 0.0
+var _plan_last_planted := false
 
 func _ready() -> void:
 	if not RoundManager.round_ended.is_connected(_on_round_ended_capture):
@@ -52,11 +59,33 @@ func _physics_process(delta: float) -> void:
 		return
 	_plan_clock += delta
 	_plan_tick += delta
-	if _plan_tick < PLAN_TICK_INTERVAL_S:
+	_plan_event_cooldown = maxf(0.0, _plan_event_cooldown - delta)
+	var planted_now := RoundManager.state == RoundManager.RoundState.BOMB_PLANTED
+	if planted_now != _plan_last_planted:
+		_plan_last_planted = planted_now
+		request_plan_tick()
+	var interval_due := _plan_tick >= PLAN_TICK_INTERVAL_S
+	var event_due := _plan_event_pending and _plan_event_cooldown <= 0.0
+	if not interval_due and not event_due:
 		return
-	_plan_tick = 0.0
+	var periodic := interval_due
+	if periodic:
+		_plan_tick = 0.0
+	_plan_event_pending = false
+	if event_due and not periodic:
+		_plan_event_cooldown = PLAN_EVENT_COOLDOWN_S
+	var profile_began := Time.get_ticks_usec() if AiProfile.enabled else 0
 	_tick_team_plan("CT", _ct_plan, _plan_clock)
 	_tick_team_plan("T", _t_plan, _plan_clock)
+	if AiProfile.enabled:
+		AiProfile.count("plan.tick_loops")
+		AiProfile.add_usec("plan.tick_usec", Time.get_ticks_usec() - profile_began)
+
+
+func request_plan_tick() -> void:
+	if not GameState.team_brain_enabled or (_ct_plan == null and _t_plan == null):
+		return
+	_plan_event_pending = true
 
 
 func _tick_team_plan(team_name: String, plan: TeamPlan, now: float) -> void:
@@ -92,8 +121,12 @@ func _tick_team_plan(team_name: String, plan: TeamPlan, now: float) -> void:
 		"reason": "retake" if planted else "live",
 	}
 	var result := plan.update(now, context)
+	if AiProfile.enabled:
+		AiProfile.count("plan.updates")
 	if not bool(result.get("changed", false)):
 		return
+	if AiProfile.enabled:
+		AiProfile.count("plan.changes")
 	result["phase"] = context["phase"]
 	_apply_plan_orders(team_name, result)
 
@@ -228,8 +261,10 @@ func _record_plan_intel(team_name: String, world_position: Vector3) -> void:
 		return
 	if team_name == "CT" and _ct_plan != null:
 		_ct_plan.note_report(site, _plan_clock)
+		request_plan_tick()
 	elif team_name == "T" and _t_plan != null:
 		_t_plan.note_report(site, _plan_clock)
+		request_plan_tick()
 
 
 func load_for_level(level_data: Dictionary, staged: bool = false) -> void:
@@ -432,6 +467,9 @@ func _assign_bomb_roles(level_data: Dictionary) -> void:
 	_t_plan = null
 	_plan_clock = 0.0
 	_plan_tick = 0.0
+	_plan_event_pending = false
+	_plan_event_cooldown = 0.0
+	_plan_last_planted = false
 	if GameState.team_brain_enabled:
 		GameState.team_plan_version = 1
 		GameState.team_plan_travel_seconds = {}
@@ -610,6 +648,7 @@ func _on_actor_killed(_actor_name: String, _team: String, actor: CharacterBody3D
 	# A defender dying at a site is real intel that the site is under pressure.
 	if GameState.team_brain_for("CT") and _team == "CT" and _ct_plan != null:
 		_ct_plan.note_death(_nearest_site_label(actor.global_position), _plan_clock)
+		request_plan_tick()
 	if c4_device == null or not is_instance_valid(c4_device) or not bool(c4_device.call("is_carried_by", actor)):
 		return
 	if c4_device != null and is_instance_valid(c4_device) and String(c4_device.get("device_state")) == "carried":

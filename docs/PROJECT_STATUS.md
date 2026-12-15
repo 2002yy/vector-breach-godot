@@ -62,7 +62,22 @@ R61-F 地图语义缓存修正（`r61f/semantics-fix`）：缓存键加入 Y 高
 8 向探针排除全部 `combat_actors`、`local_player` 与自身；静态语义改为按 World3D
 共享缓存，个人 transition 状态独立。`TacticalBotTests` 52 PASS（新增下层 corridor/
 上层 open 分键、第二实例 probe_count=0、动态角色不成墙）。
-下一步：P2 决策分频与相位错峰。难度、性格与 MLMove 暂缓。不重新导出，
+P2 AI 性能分析与分频调度（`r62/p2-scheduling`，2026-12-16）：新增默认关闭的
+`AiProfile` 统计与 `probe_ai_perf.gd`。基线（Inferno seed 1 2 回合 both+decision）
+显示 93% brain 耗时来自每次决策重复调用 `_c4_recovery_cost` 全路径（51k 次/回合、
+840 万 `find_link`/回合）。修正为仅 CT 拆弹/回防且已安放时计算并按 0.5 s/1 m
+缓存；感知 20 Hz、个人决策 10 Hz、执行 60 Hz，确定性相位错峰；受击/计划/可见性/
+任务结果事件提前触发决策（0.05 s 冷却）；团队规划 0.5 s + 安放/报告/阵亡事件；
+计时保持真实 elapsed；新增临时受阻点封锁/释放/重复周期观测计数器。
+对照（同配置）：brain tick 266.6/263.1 s → 20.2/12.4 s（-92%/-95%），帧 P95
+116/106 ms → 8.9/8.0 ms，路径查询 43k → 3.2–3.5k，`find_link` 8.3M → 4.1–4.5 万，
+两回合均 T BOMB EXPLODED（与基线一致），真实执行失败 0（基线 R2 有 2 次 blocked），
+受阻重复周期 0。`TacticalBotTests` 54 PASS（新增分频/相位/事件风暴/真实计时
+断言）、`TacticalBombTests` 29、`MainStateFlowTests` 52、`Gatehouse` 6、
+`ClassicMovement`、`test_bot_decision` 25、`test_task_executor` 36。
+证据 `D:\AgentGamePipeline\evidence\p2\`，见 `P2_AI_SCHEDULING_2026-12-16.md`。
+P2 收口，停止基础架构扩张；下一步进入难度/性格与 MLMove 式学习实验（不下载完整
+数据集、不部署大模型；保持实验开关和跨窗口锁）。不重新导出，
 `team_brain_enabled` 与 `bot_decision_enabled` 仍默认 false。
 
 ## 前批：R60-C 职责解耦（已关闭，2026-12-14）

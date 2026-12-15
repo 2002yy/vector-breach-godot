@@ -7,6 +7,8 @@ extends RefCounted
 ## last known point, travel looks along the route with periodic shoulder checks
 ## so a flanking enemy can enter the legal FOV without stopping the bot.
 
+const AiProfile = preload("res://scripts/ai/AiProfile.gd")
+
 var actor: CharacterBody3D
 var yaw := 0.0
 var mode := "idle"
@@ -36,6 +38,14 @@ func reset(initial_yaw: float = 0.0) -> void:
 ## Combat or an explicit look-at: turn toward the point as fast as the given
 ## duration allows. The caller still owns when this intent wins.
 func look_at(point: Vector3, delta: float, duration: float) -> void:
+	var profile_began := Time.get_ticks_usec() if AiProfile.enabled else 0
+	_look_at_impl(point, delta, duration)
+	if AiProfile.enabled:
+		AiProfile.count("view.look_calls")
+		AiProfile.add_usec("view.look_usec", Time.get_ticks_usec() - profile_began)
+
+
+func _look_at_impl(point: Vector3, delta: float, duration: float) -> void:
 	if actor == null:
 		return
 	var direction := point - actor.global_position
@@ -50,6 +60,14 @@ func look_at(point: Vector3, delta: float, duration: float) -> void:
 ## the sweep width (narrow corridors keep more forward vision, open spaces and
 ## junctions sweep wider); legal intel biases the view toward the known point.
 func travel(direction: Vector3, delta: float, context: Dictionary = {}) -> void:
+	var profile_began := Time.get_ticks_usec() if AiProfile.enabled else 0
+	_travel_impl(direction, delta, context)
+	if AiProfile.enabled:
+		AiProfile.count("view.travel_calls")
+		AiProfile.add_usec("view.travel_usec", Time.get_ticks_usec() - profile_began)
+
+
+func _travel_impl(direction: Vector3, delta: float, context: Dictionary = {}) -> void:
 	if actor == null:
 		return
 	var flat := Vector3(direction.x, 0.0, direction.z)
@@ -87,6 +105,14 @@ func travel(direction: Vector3, delta: float, context: Dictionary = {}) -> void:
 
 ## Hold: keep a small scan around the last facing while stopped.
 func idle(base_yaw: float, delta: float) -> void:
+	var profile_began := Time.get_ticks_usec() if AiProfile.enabled else 0
+	_idle_impl(base_yaw, delta)
+	if AiProfile.enabled:
+		AiProfile.count("view.idle_calls")
+		AiProfile.add_usec("view.idle_usec", Time.get_ticks_usec() - profile_began)
+
+
+func _idle_impl(base_yaw: float, delta: float) -> void:
 	if actor == null:
 		return
 	mode = "idle"
