@@ -22,6 +22,14 @@ var unreachable := false
 var last_unreachable_reason := ""
 ## Time the current task has spent blocked, consumed by the decision layer.
 var blocked_total_seconds := 0.0
+## Observation counters for temporary blocked points locking/releasing:
+## a point that was cleared as a false no-route and later blocked again is a
+## repeat cycle worth surfacing rather than hiding.
+var blocked_point_marks := 0
+var blocked_point_expiries := 0
+var blocked_point_clears := 0
+var blocked_repeat_cycles := 0
+var _cleared_once: Dictionary = {}
 
 
 func configure(navigation: BotNavigationModel) -> void:
@@ -40,6 +48,11 @@ func reset() -> void:
 	unreachable = false
 	last_unreachable_reason = ""
 	blocked_total_seconds = 0.0
+	_cleared_once.clear()
+	blocked_point_marks = 0
+	blocked_point_expiries = 0
+	blocked_point_clears = 0
+	blocked_repeat_cycles = 0
 
 
 ## Advance the recovery clocks. Returns true when the brain should re-path now.
@@ -58,6 +71,7 @@ func tick(delta: float) -> bool:
 			if model != null:
 				model.set_point_blocked(int(index), false)
 			blocked_points.erase(index)
+			blocked_point_expiries += 1
 			repath = true
 	return repath
 
@@ -69,9 +83,16 @@ func is_blocked() -> bool:
 ## Release the temporary recovery blockers. Used when they cut the only route:
 ## a detour blocker must never turn a passable route into "unreachable".
 func clear_blocked_points() -> void:
+	if blocked_points.is_empty():
+		return
+	blocked_point_clears += 1
 	if model != null:
 		for index in blocked_points:
 			model.set_point_blocked(int(index), false)
+			if _cleared_once.has(int(index)):
+				blocked_repeat_cycles += 1
+			else:
+				_cleared_once[int(index)] = true
 	blocked_points.clear()
 
 
@@ -86,6 +107,7 @@ func note_stalled(steering_target: Vector3) -> bool:
 			if model.points[index].distance_to(steering_target) <= 0.8:
 				model.set_point_blocked(index, true)
 				blocked_points[index] = 12.0
+				blocked_point_marks += 1
 	if progress.attempts < 3:
 		return false
 	blocked_seconds = 3.0

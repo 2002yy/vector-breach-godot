@@ -5,6 +5,7 @@ extends RefCounted
 ## navigation and combat layers consume. Nothing else in the brain should query
 ## enemies or keep a second copy of these memories.
 
+const AiProfile = preload("res://scripts/ai/AiProfile.gd")
 const SIGHT_CLEARANCE := 0.75
 
 var actor: CharacterBody3D
@@ -79,6 +80,15 @@ func tick_reports(delta: float) -> void:
 
 
 func scan(config: Dictionary) -> CharacterBody3D:
+	var profile_began := Time.get_ticks_usec() if AiProfile.enabled else 0
+	var result := _scan_impl(config)
+	if AiProfile.enabled:
+		AiProfile.count("perception.scans")
+		AiProfile.add_usec("perception.scan_usec", Time.get_ticks_usec() - profile_began)
+	return result
+
+
+func _scan_impl(config: Dictionary) -> CharacterBody3D:
 	if actor == null or not bool(config.get("combat_enabled", true)):
 		target = null
 		visible = false
@@ -214,6 +224,8 @@ func _find_target(config: Dictionary) -> CharacterBody3D:
 			continue
 		if String(combatant.get("team")) == my_team:
 			continue
+		if AiProfile.enabled:
+			AiProfile.count("perception.candidates")
 		var distance := actor.global_position.distance_squared_to(combatant.global_position)
 		if distance < visible_distance and _can_see(combatant, config):
 			visible_target = combatant
@@ -225,6 +237,8 @@ func _find_target(config: Dictionary) -> CharacterBody3D:
 
 
 func _can_see(candidate: CharacterBody3D, config: Dictionary) -> bool:
+	if AiProfile.enabled:
+		AiProfile.count("perception.sight_checks")
 	if float(actor.call("get_flash_intensity")) > 0.05:
 		return false
 	var eye := actor.call("get_eye_position") as Vector3
@@ -246,6 +260,8 @@ func _can_see(candidate: CharacterBody3D, config: Dictionary) -> bool:
 		eye, target_point + delta.normalized() * SIGHT_CLEARANCE, 1
 	)
 	query.exclude = [actor.get_rid()]
+	if AiProfile.enabled:
+		AiProfile.count("perception.rays")
 	var hit := actor.get_world_3d().direct_space_state.intersect_ray(query)
 	return not hit.is_empty() and hit.get("collider", null) == candidate
 
@@ -255,7 +271,10 @@ func _blocked_by_smoke(from: Vector3, to: Vector3) -> bool:
 	var length_squared := segment.length_squared()
 	if length_squared <= 0.001:
 		return false
-	for smoke in actor.get_tree().get_nodes_in_group("smoke_volumes"):
+	var smoke_nodes := actor.get_tree().get_nodes_in_group("smoke_volumes")
+	if AiProfile.enabled:
+		AiProfile.count("perception.smoke_checks", smoke_nodes.size())
+	for smoke in smoke_nodes:
 		if smoke is Node3D:
 			var t := clampf(
 				((smoke as Node3D).global_position - from).dot(segment) / length_squared, 0.0, 1.0

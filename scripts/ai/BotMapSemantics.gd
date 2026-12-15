@@ -8,6 +8,7 @@ extends RefCounted
 ## bucket (X/Y/Z), every dynamic character is excluded from the probes, and
 ## bots share one cache per World3D. Personal transition state stays per bot.
 
+const AiProfile = preload("res://scripts/ai/AiProfile.gd")
 const PROBE_RANGE := 3.0
 const PROBE_DIRECTIONS := 8
 const CACHE_CELL := 1.5
@@ -46,6 +47,15 @@ func reset() -> void:
 ##   cover_near: a linked navigation edge offers cover
 ##   transitioned: space_class changed since the previous sample
 func sample(position: Vector3) -> Dictionary:
+	var profile_began := Time.get_ticks_usec() if AiProfile.enabled else 0
+	var result := _sample_impl(position)
+	if AiProfile.enabled:
+		AiProfile.count("semantics.samples")
+		AiProfile.add_usec("semantics.sample_usec", Time.get_ticks_usec() - profile_began)
+	return result
+
+
+func _sample_impl(position: Vector3) -> Dictionary:
 	if actor == null:
 		return {
 			"space_class": "room",
@@ -66,9 +76,13 @@ func sample(position: Vector3) -> Dictionary:
 	)
 	var world_cache: Dictionary = _shared_cache.get(world_id, {}) as Dictionary
 	if world_cache.has(key):
+		if AiProfile.enabled:
+			AiProfile.count("semantics.cache_hits")
 		var cached: Dictionary = (world_cache[key] as Dictionary).duplicate(true)
 		cached["transitioned"] = _track_transition(String(cached.get("space_class", "room")))
 		return cached
+	if AiProfile.enabled:
+		AiProfile.count("semantics.cache_misses")
 	var exclude := _dynamic_exclude()
 	var distances: Array[float] = []
 	for index in range(PROBE_DIRECTIONS):
@@ -163,6 +177,8 @@ func _dynamic_exclude() -> Array[RID]:
 
 func _probe_distance(origin: Vector3, direction: Vector3, exclude: Array[RID]) -> float:
 	probe_count += 1
+	if AiProfile.enabled:
+		AiProfile.count("semantics.probes")
 	if actor == null or not actor.is_inside_tree():
 		return PROBE_RANGE
 	var world := actor.get_world_3d()

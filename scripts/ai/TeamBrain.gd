@@ -9,6 +9,7 @@ extends RefCounted
 ## The functions are pure so the behaviour can be tested without a match, and so
 ## the old assignment can stay in place behind `GameState.team_brain_enabled`.
 
+const AiProfile = preload("res://scripts/ai/AiProfile.gd")
 const ROTATE_MARGIN_S := 3.0
 const PRESSURE_WEIGHT := 12.0
 const ROUTE_WEIGHT := 0.1
@@ -23,6 +24,15 @@ const DEFUSE_SECONDS_WITHOUT_KIT := 10.0
 
 
 static func route_seconds(navigation, from: Vector3, to: Vector3, move_speed: float = 5.5) -> float:
+	var profile_began := Time.get_ticks_usec() if AiProfile.enabled else 0
+	var result := _route_seconds_impl(navigation, from, to, move_speed)
+	if AiProfile.enabled:
+		AiProfile.count("plan.route_seconds_calls")
+		AiProfile.add_usec("plan.route_seconds_usec", Time.get_ticks_usec() - profile_began)
+	return result
+
+
+static func _route_seconds_impl(navigation, from: Vector3, to: Vector3, move_speed: float = 5.5) -> float:
 	"""Estimated seconds to walk from `from` to `to` along the actor's own graph.
 
 	Straight-line distance is only the fallback: walls and ramps are exactly what

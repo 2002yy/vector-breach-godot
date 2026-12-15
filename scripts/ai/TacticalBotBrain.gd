@@ -1,6 +1,7 @@
 extends Node
 
 const GrenadeProjectile = preload("res://scripts/combat/GrenadeProjectile.gd")
+const AiProfile = preload("res://scripts/ai/AiProfile.gd")
 const BotNavigationModel = preload("res://scripts/ai/BotNavigationModel.gd")
 const BotNavigationState = preload("res://scripts/ai/BotNavigationState.gd")
 const BotCombatExecutor = preload("res://scripts/ai/BotCombatExecutor.gd")
@@ -208,6 +209,38 @@ var _view := BotViewControl.new()
 var _map_semantics := BotMapSemantics.new()
 var _watch_yaw := 0.0
 var _watch_time := 0.0
+# Simulation-time latency hooks (only recorded while AiProfile.enabled).
+var _sim_time := 0.0
+var _acquire_started_at := -1.0
+var _damage_response_at := -1.0
+var _plan_change_at := -1.0
+## P2 multi-rate scheduling. Movement, view and combat execution stay on the
+## physics frame; perception and personal decisions run on real-time clocks with
+## a deterministic per-bot phase offset. Key events can request an early
+## decision under a short cooldown so events cannot storm.
+const FORCE_DECISION_COOLDOWN_S := 0.05
+const DECISION_TRAVEL_CACHE_SECONDS := 0.5
+const DECISION_TRAVEL_CACHE_MOVE_METERS := 1.0
+var perception_hz: float = 20.0
+var decision_hz: float = 10.0
+var _perception_interval := 0.05
+var _decision_interval := 0.1
+var _perception_accum := 0.0
+var _decision_accum := 0.0
+var _schedule_initialized := false
+var _perception_phase := 0.0
+var _decision_phase := 0.0
+var _decision_force_pending := false
+var _decision_force_cooldown := 0.0
+var _last_damage_count := 0
+var _last_plan_version_seen := 0
+var _decision_last_visible_target := 0
+var _perception_scans := 0
+var _decision_evaluations := 0
+var _decision_travel_origin := Vector3.INF
+var _decision_travel_position := Vector3.INF
+var _decision_travel_until := -1.0
+var _decision_travel_seconds := INF
 var _spray_decision: String = "burst"
 # Compatibility shims: tests and authoring probes still read/write the old
 # combat names. BotCombatExecutor remains the single owner of the values.
@@ -350,6 +383,8 @@ func configure(record: Dictionary) -> void:
 	crouch_during_combat_chance = clampf(float(record.get("aiCrouchChance", crouch_during_combat_chance)), 0.0, 1.0)
 	has_defuse_kit = bool(record.get("defuseKit", has_defuse_kit))
 	combat_enabled = bool(record.get("aiCombatEnabled", combat_enabled))
+	perception_hz = clampf(float(record.get("aiPerceptionHz", perception_hz)), 5.0, 60.0)
+	decision_hz = clampf(float(record.get("aiDecisionHz", decision_hz)), 2.0, 60.0)
 	ai_money = clampi(int(record.get("aiMoney", ai_money)), 0, 16000)
 	recoil_compensation = clampf(float(record.get("aiRecoilCompensation", recoil_compensation)), 0.0, 0.05)
 	_route_points = BotNavigationModel.parse_points(record.get("routePoints", []))
@@ -382,6 +417,7 @@ func configure(record: Dictionary) -> void:
 	ammo_in_mag = int(_weapon_ammo.get(_current_weapon_id, 0))
 
 func tick(delta: float) -> void:
+	var profile_began := Time.get_ticks_usec() if AiProfile.enabled else 0
 	var before_state := state
 	_tick_internal(delta)
 	_executed_state = String(State.keys()[state])
@@ -389,38 +425,68 @@ func tick(delta: float) -> void:
 		_behavior_switches += 1
 	if not utility_decisions:
 		_executed_action = _state_action()
+	if AiProfile.enabled:
+		AiProfile.count("brain.ticks")
+		AiProfile.add_usec("brain.tick_usec", Time.get_ticks_usec() - profile_began)
 
 
 func _tick_internal(delta: float) -> void:
 	if actor == null:
 		return
+	_sim_time += delta
 	# Scope is an active AI aiming state, never inferred from merely owning AWP.
 	actor.call("set_ai_scoped", false)
 	if not enabled or bool(actor.get("is_dead")):
 		_cancel_owned_objective()
 		return
+	if utility_decisions:
+		_decision_dwell += delta
+	_decision_avoid_seconds = maxf(0.0, _decision_avoid_seconds - delta)
+	if _decision_avoid_seconds == 0.0:
+		_decision_avoid_key = ""
+	var profile_began := Time.get_ticks_usec() if AiProfile.enabled else 0
 	_combat.tick(delta)
+	if AiProfile.enabled:
+		AiProfile.count("combat.ticks")
+		AiProfile.add_usec("combat.tick_usec", Time.get_ticks_usec() - profile_began)
 	_grenade_cooldown = maxf(0.0, _grenade_cooldown - delta)
 	_repath_seconds = maxf(0.0, _repath_seconds - delta)
 	_c4_direct_seconds = maxf(0.0, _c4_direct_seconds - delta)
 	_perception.danger_memory_seconds = danger_memory_seconds
+	profile_began = Time.get_ticks_usec() if AiProfile.enabled else 0
 	_perception.tick(delta)
+	if AiProfile.enabled:
+		AiProfile.count("perception.ticks")
+		AiProfile.add_usec("perception.tick_usec", Time.get_ticks_usec() - profile_began)
+	profile_began = Time.get_ticks_usec() if AiProfile.enabled else 0
 	_tick_blocked_navigation(delta)
+	if AiProfile.enabled:
+		AiProfile.add_usec("brain.blocked_nav_usec", Time.get_ticks_usec() - profile_began)
 	if _navigation_state.unreachable:
 		_unreachable_seconds += delta
 	else:
 		_unreachable_seconds = 0.0
+	profile_began = Time.get_ticks_usec() if AiProfile.enabled else 0
 	_refresh_c4_knowledge()
+	if AiProfile.enabled:
+		AiProfile.add_usec("brain.c4_knowledge_usec", Time.get_ticks_usec() - profile_began)
 	if not RoundManager.can_player_move():
 		if RoundManager.can_buy():
 			_tick_freeze_purchase()
 		state = State.HOLD
 		_stop(delta)
+		# Freeze time is not an event response latency measurement window.
+		_plan_change_at = -1.0
+		_damage_response_at = -1.0
 		return
 	if utility_decisions:
 		_executor.observe_plan(team_order_version, _task_key(_executor.action))
 		if _executor.status == "running":
+			profile_began = Time.get_ticks_usec() if AiProfile.enabled else 0
 			_executor.tick(delta, _task_observation(String(_executor.action)))
+			if AiProfile.enabled:
+				AiProfile.count("executor.ticks")
+				AiProfile.add_usec("executor.tick_usec", Time.get_ticks_usec() - profile_began)
 		var outcome: Dictionary = _executor.consume_result()
 		if not outcome.is_empty():
 			_last_execution_result = outcome.duplicate(true)
@@ -445,7 +511,12 @@ func _tick_internal(delta: float) -> void:
 				_decision_action = ""
 				_decision_dwell = 0.0
 				_navigation_state.blocked_total_seconds = 0.0
+			_decision_force_pending = true
+	profile_began = Time.get_ticks_usec() if AiProfile.enabled else 0
 	_try_pickup_weapon_nearby()
+	if AiProfile.enabled:
+		AiProfile.add_usec("brain.pickup_usec", Time.get_ticks_usec() - profile_began)
+	_schedule_tick(delta)
 	if state == State.RELOAD:
 		_cancel_owned_objective()
 		_tick_reload(delta)
@@ -458,9 +529,27 @@ func _tick_internal(delta: float) -> void:
 		_tick_bomb_interaction(delta)
 		return
 
-	_target = _perception.scan(_perception_config())
+	var scan_due := _perception_accum >= _perception_interval - 0.0001
+	if scan_due:
+		_perception_accum = 0.0
+		_perception_scans += 1
+		var previous_target_id: int = (
+			int(_perception.acquired_target_id) if _perception.visible else 0
+		)
+		profile_began = Time.get_ticks_usec() if AiProfile.enabled else 0
+		_target = _perception.scan(_perception_config())
+		if AiProfile.enabled:
+			AiProfile.add_usec("brain.scan_call_usec", Time.get_ticks_usec() - profile_began)
+			if _perception.visible and _perception.acquired_target_id != previous_target_id:
+				_acquire_started_at = _sim_time
 	var visible: bool = _perception.visible
+	if visible and (
+		_target == null or not is_instance_valid(_target) or bool(_target.get("is_dead"))
+	):
+		visible = false
 	if visible:
+		if AiProfile.enabled and _acquire_started_at < 0.0:
+			_acquire_started_at = _sim_time
 		_perception.lost_sight_seconds = 0.0
 		_perception.last_known_position = _target.global_position
 		_perception.visible_seconds += delta
@@ -481,7 +570,7 @@ func _tick_internal(delta: float) -> void:
 			_stop(delta)
 			return
 		if utility_decisions:
-			var decision := _decide(delta, true)
+			var decision := _scheduled_decision(delta, true)
 			var action := String(decision.get("action", "engage"))
 			if action != "engage" and action in ["objective", "support", "investigate"] and _should_self_defend():
 				# Keep the task (the executor key does not change) but fight a
@@ -502,13 +591,14 @@ func _tick_internal(delta: float) -> void:
 		# behind cover would otherwise hold the bot in ACQUIRE forever.
 		_perception.visible_seconds = 0.0
 		_perception.spot_emitted_target = 0
+		_acquire_started_at = -1.0
 	if _hold_angle_timer > 0.0:
 		state = State.HOLD_ANGLE
 		_tick_hold_angle(delta)
 		return
 
 	if utility_decisions:
-		_tick_utility_action(delta, _decide(delta, false))
+		_tick_utility_action(delta, _scheduled_decision(delta, false))
 		return
 
 	if _should_run_bomb_objective():
@@ -552,26 +642,29 @@ func _decision_context(visible: bool) -> Dictionary:
 	if magazine_size > 0:
 		ammo_ratio = clampf(float(ammo_in_mag) / float(magazine_size), 0.0, 1.0)
 	var target_distance := INF
-	if _target != null and is_instance_valid(_target):
+	if _target != null and is_instance_valid(_target) and not bool(_target.get("is_dead")):
 		target_distance = actor.global_position.distance_to(_target.global_position)
 	var bomb_planted := RoundManager.state == RoundManager.RoundState.BOMB_PLANTED
 	var support_order := team_order_active and team_order_role == "support_fight"
-	var bomb_position := _c4_known_position
-	if not bomb_position.is_finite() and objective_target.is_finite():
-		bomb_position = objective_target
-	var travel_seconds := INF
-	if bomb_position.is_finite():
-		travel_seconds = _c4_recovery_cost(bomb_position) / maxf(1.0, move_speed)
-	var defuse_seconds := 5.0 if has_defuse_kit else 10.0
-	var defuse_possible := (
-		bomb_planted and RoundManager.time_remaining > defuse_seconds + travel_seconds + 1.5
-	)
-	var must_defuse := (
+	# The defuse clock gate only feeds `must_defuse`; attackers and CT roles
+	# that are not retaking/defusing never need the path estimate.
+	var needs_defuse_gate := (
 		String(actor.get("team")) == "CT"
 		and bomb_planted
 		and objective_role in ["defuse", "retake"]
-		and defuse_possible
 	)
+	var travel_seconds := INF
+	if needs_defuse_gate:
+		var bomb_position := _c4_known_position
+		if not bomb_position.is_finite() and objective_target.is_finite():
+			bomb_position = objective_target
+		if bomb_position.is_finite():
+			travel_seconds = _decision_defuse_travel_seconds(bomb_position)
+	var defuse_seconds := 5.0 if has_defuse_kit else 10.0
+	var defuse_possible := (
+		needs_defuse_gate and RoundManager.time_remaining > defuse_seconds + travel_seconds + 1.5
+	)
+	var must_defuse := needs_defuse_gate and defuse_possible
 	return {
 		"visible_target": visible,
 		"target_distance": target_distance,
@@ -604,17 +697,146 @@ func _decision_context(visible: bool) -> Dictionary:
 	}
 
 
+## The defuse-window travel estimate is only needed after the plant. It used to
+## be recomputed by every decision tick (60 Hz) even before the bomb was
+## planted, which made the full navigation path the dominant AI cost. Cache it
+## briefly and refresh when the bot or bomb moves; the direct
+## `_c4_recovery_cost()` API used for C4 recovery is unchanged.
+func _decision_defuse_travel_seconds(bomb_position: Vector3) -> float:
+	var needs_refresh := (
+		_sim_time >= _decision_travel_until
+		or not _decision_travel_origin.is_finite()
+		or _decision_travel_origin.distance_to(actor.global_position)
+		> DECISION_TRAVEL_CACHE_MOVE_METERS
+		or _decision_travel_position.distance_to(bomb_position) > 0.5
+	)
+	if needs_refresh:
+		_decision_travel_origin = actor.global_position
+		_decision_travel_position = bomb_position
+		_decision_travel_until = _sim_time + DECISION_TRAVEL_CACHE_SECONDS
+		_decision_travel_seconds = _c4_recovery_cost(bomb_position) / maxf(1.0, move_speed)
+	return _decision_travel_seconds
+
+
+func _phase_ratio(interval: float, ordinal: int) -> float:
+	var cycles := maxi(
+		1, roundi(interval * float(maxi(1, Engine.physics_ticks_per_second)))
+	)
+	var team_offset := 0
+	if String(actor.get("team")) == "CT":
+		# Half a decision cycle keeps both squads from sharing the same frame.
+		team_offset = maxi(1, cycles / 2)
+	return float(posmod(ordinal + team_offset, cycles)) / float(cycles)
+
+
+func _bot_phase_ordinal() -> int:
+	if actor == null:
+		return 0
+	var role_index := int(actor.get_meta("squad_role_index", -1))
+	if role_index >= 0:
+		return role_index
+	var key := String(actor.get("team")) + ":" + String(actor.get("display_name"))
+	var value := 0
+	for index in range(key.length()):
+		value = (value * 31 + key.unicode_at(index)) % 9973
+	return value
+
+
+func _schedule_tick(delta: float) -> void:
+	if not _schedule_initialized:
+		_schedule_initialized = true
+		_perception_interval = 1.0 / maxf(1.0, perception_hz)
+		_decision_interval = 1.0 / maxf(1.0, decision_hz)
+		var ordinal := _bot_phase_ordinal()
+		_perception_phase = _phase_ratio(_perception_interval, ordinal)
+		_decision_phase = _phase_ratio(_decision_interval, ordinal)
+		_perception_accum = _perception_phase * _perception_interval
+		_decision_accum = _decision_phase * _decision_interval
+	_perception_accum += delta
+	_decision_accum += delta
+	_decision_force_cooldown = maxf(0.0, _decision_force_cooldown - delta)
+	if not utility_decisions:
+		return
+	if _perception.damage_count != _last_damage_count:
+		_last_damage_count = _perception.damage_count
+		_decision_force_pending = true
+	if team_order_version != _last_plan_version_seen:
+		_last_plan_version_seen = team_order_version
+		_decision_force_pending = true
+
+
+func _cached_decision() -> Dictionary:
+	if (
+		not _last_decision.is_empty()
+		and String(_last_decision.get("action", "")) == _decision_action
+	):
+		return _last_decision
+	return {
+		"action": _decision_action,
+		"score": 0.0,
+		"reason": "缓存决策",
+		"switched": false,
+		"emergency": "",
+		"replan": false,
+		"candidates": [],
+	}
+
+
+func _scheduled_decision(delta: float, visible: bool) -> Dictionary:
+	if not utility_decisions:
+		return _decide(delta, visible)
+	if visible:
+		if (
+			_perception.visible_seconds >= reaction_time
+			and _decision_last_visible_target != _perception.acquired_target_id
+		):
+			_decision_force_pending = true
+	elif _decision_last_visible_target != 0:
+		_decision_force_pending = true
+	var due := _decision_accum >= _decision_interval - 0.0001
+	# A cached engage must never outlive the visibility that justified it, even
+	# inside the event cooldown. Any other event keeps the short cooldown so a
+	# burst of damage/report events cannot trigger a decision every frame.
+	var lost_engage := not visible and _decision_action == "engage"
+	var empty_action := _decision_action.is_empty()
+	var immediate := lost_engage or empty_action
+	var forced := (
+		(_decision_force_pending or immediate)
+		and (_decision_force_cooldown <= 0.0 or immediate)
+	)
+	if not due and not forced:
+		return _cached_decision()
+	_decision_force_pending = false
+	_decision_force_cooldown = FORCE_DECISION_COOLDOWN_S
+	_decision_accum = 0.0
+	_decision_evaluations += 1
+	var result := _decide(delta, visible)
+	_decision_last_visible_target = (
+		_perception.acquired_target_id if visible else 0
+	)
+	return result
+
+
 func _decide(delta: float, visible: bool) -> Dictionary:
-	_decision_avoid_seconds = maxf(0.0, _decision_avoid_seconds - delta)
-	if _decision_avoid_seconds == 0.0:
-		_decision_avoid_key = ""
+	var profile_began := Time.get_ticks_usec() if AiProfile.enabled else 0
 	var result := BotDecision.decide(_decision_context(visible), _decision_action, _decision_dwell)
+	if AiProfile.enabled:
+		AiProfile.count("decision.calls")
+		AiProfile.add_usec("decision.decide_usec", Time.get_ticks_usec() - profile_began)
+		if _damage_response_at >= 0.0:
+			AiProfile.add_sample(
+				"decision.damage_to_decision_seconds", maxf(0.0, _sim_time - _damage_response_at)
+			)
+			_damage_response_at = -1.0
+		if _plan_change_at >= 0.0:
+			AiProfile.add_sample(
+				"decision.plan_to_decision_seconds", maxf(0.0, _sim_time - _plan_change_at)
+			)
+			_plan_change_at = -1.0
 	if bool(result.get("switched", false)):
 		_decision_switches += 1
 		_decision_dwell = 0.0
 		tactical_reason = "个人决策：%s（%s）" % [String(result.action), String(result.reason)]
-	else:
-		_decision_dwell += delta
 	_decision_action = String(result.action)
 	_decision_intent = _decision_action
 	_last_decision = result
@@ -832,6 +1054,8 @@ func notify_damage(hit_position: Vector3, source_team: String, source_position: 
 	if actor == null or not enabled:
 		return
 	_perception.danger_memory_seconds = danger_memory_seconds
+	if AiProfile.enabled:
+		_damage_response_at = _sim_time
 	if _perception.note_damage(
 		hit_position, source_team, source_position, String(actor.get("team"))
 	):
@@ -863,6 +1087,8 @@ func apply_team_order(
 	site order (`defend_site`, `reinforce`, `plant`, `support`, `diversion`).
 	Local reactions (engage, reload, retreat from damage) still run first.
 	"""
+	if AiProfile.enabled and plan_version != team_order_version:
+		_plan_change_at = _sim_time
 	team_order_active = true
 	team_order_role = role
 	team_order_site = site
@@ -1032,10 +1258,18 @@ func get_snapshot() -> Dictionary:
 		"decision_intent": _decision_intent,
 		"decision_dwell": _decision_dwell,
 		"decision_switches": _decision_switches,
+		"perception_scans": _perception_scans,
+		"decision_evaluations": _decision_evaluations,
+		"perception_hz": perception_hz,
+		"decision_hz": decision_hz,
 		"executed_action": _executed_action,
 		"executed_state": _executed_state,
 		"behavior_switches": _behavior_switches,
 		"blocked_total_seconds": _navigation_state.blocked_total_seconds,
+		"blocked_point_marks": _navigation_state.blocked_point_marks,
+		"blocked_point_expiries": _navigation_state.blocked_point_expiries,
+		"blocked_point_clears": _navigation_state.blocked_point_clears,
+		"blocked_repeat_cycles": _navigation_state.blocked_repeat_cycles,
 		"team_navigation_blocked": team_navigation_blocked,
 		"execution": _executor.snapshot(),
 		"execution_failures": _execution_failures.duplicate(true),
@@ -1050,6 +1284,26 @@ func reset_runtime() -> void:
 	_reset_runtime()
 
 func _reset_runtime() -> void:
+	_sim_time = 0.0
+	_acquire_started_at = -1.0
+	_damage_response_at = -1.0
+	_plan_change_at = -1.0
+	_perception_accum = 0.0
+	_decision_accum = 0.0
+	_schedule_initialized = false
+	_perception_phase = 0.0
+	_decision_phase = 0.0
+	_decision_force_pending = false
+	_decision_force_cooldown = 0.0
+	_last_damage_count = 0
+	_last_plan_version_seen = 0
+	_decision_last_visible_target = 0
+	_perception_scans = 0
+	_decision_evaluations = 0
+	_decision_travel_origin = Vector3.INF
+	_decision_travel_position = Vector3.INF
+	_decision_travel_until = -1.0
+	_decision_travel_seconds = INF
 	_decision_action = ""
 	_decision_intent = ""
 	_decision_dwell = 0.0
@@ -1151,6 +1405,14 @@ func _should_self_defend() -> bool:
 
 
 func _tick_engage(delta: float) -> void:
+	var profile_began := Time.get_ticks_usec() if AiProfile.enabled else 0
+	_tick_engage_impl(delta)
+	if AiProfile.enabled:
+		AiProfile.count("combat.engage_calls")
+		AiProfile.add_usec("combat.engage_usec", Time.get_ticks_usec() - profile_began)
+
+
+func _tick_engage_impl(delta: float) -> void:
 	# Quiet belongs to the navigation edge, not a persistent combat posture.
 	# Combat strafe/knife pursuit can bypass _stop(), so clear it on transition.
 	actor.call("set_ai_walking", false)
@@ -1224,6 +1486,7 @@ func _fire_shot(target_point: Vector3) -> void:
 	if float(actor.call("get_flash_intensity")) > 0.05:
 		return
 	var profile := _current_profile()
+	var profile_began := Time.get_ticks_usec() if AiProfile.enabled else 0
 	var event := _combat.fire(
 		actor,
 		target_point,
@@ -1235,8 +1498,14 @@ func _fire_shot(target_point: Vector3) -> void:
 		String(profile.get("label", "AI步枪")),
 		int(profile.get("slot", 0))
 	)
+	if AiProfile.enabled:
+		AiProfile.count("combat.shots")
+		AiProfile.add_usec("combat.fire_usec", Time.get_ticks_usec() - profile_began)
 	if event.is_empty():
 		return
+	if AiProfile.enabled and _acquire_started_at >= 0.0:
+		AiProfile.add_sample("combat.acquire_to_shot_seconds", maxf(0.0, _sim_time - _acquire_started_at))
+		_acquire_started_at = -1.0
 	actor.call("emit_ai_shot", event.get("shot", {}), event.get("origin", Vector3.ZERO))
 	if bool(event.get("record_danger", false)):
 		record_dynamic_danger(event.get("origin", Vector3.ZERO), 0.4)
@@ -1581,6 +1850,15 @@ func _has_c4_recovery_route() -> bool:
 	return is_finite(_c4_recovery_cost())
 
 func _c4_recovery_cost(recovery_position: Vector3 = Vector3.INF) -> float:
+	var profile_began := Time.get_ticks_usec() if AiProfile.enabled else 0
+	var result := _c4_recovery_cost_impl(recovery_position)
+	if AiProfile.enabled:
+		AiProfile.count("navigation.c4_recovery_cost_calls")
+		AiProfile.add_usec("navigation.c4_recovery_cost_usec", Time.get_ticks_usec() - profile_began)
+	return result
+
+
+func _c4_recovery_cost_impl(recovery_position: Vector3 = Vector3.INF) -> float:
 	# Keep the existing local/no-graph behavior; a graph path is only a coarse
 	# qualification, not proof of the final physical approach to the dropped item.
 	var destination := (
@@ -1961,6 +2239,15 @@ func _resolve_combat_plan(distance: float) -> Dictionary:
 	return {"size": 7, "pause": 0.68}
 
 func _pick_retreat_target(enemy_position: Vector3) -> Vector3:
+	var profile_began := Time.get_ticks_usec() if AiProfile.enabled else 0
+	var result := _pick_retreat_target_impl(enemy_position)
+	if AiProfile.enabled:
+		AiProfile.count("navigation.pick_retreat_calls")
+		AiProfile.add_usec("navigation.pick_retreat_usec", Time.get_ticks_usec() - profile_began)
+	return result
+
+
+func _pick_retreat_target_impl(enemy_position: Vector3) -> Vector3:
 	if _navigation.points.is_empty():
 		var away := actor.global_position - enemy_position
 		away.y = 0.0
@@ -2024,14 +2311,30 @@ func _legal_attention_point() -> Vector3:
 
 
 func _move_toward(destination: Vector3, delta: float, c4_recovery: bool = false) -> void:
+	var profile_began := Time.get_ticks_usec() if AiProfile.enabled else 0
+	_move_toward_impl(destination, delta, c4_recovery)
+	if AiProfile.enabled:
+		AiProfile.count("movement.move_calls")
+		AiProfile.add_usec("movement.move_usec", Time.get_ticks_usec() - profile_began)
+
+
+func _move_toward_impl(destination: Vector3, delta: float, c4_recovery: bool = false) -> void:
 	if _navigation_state.is_blocked():
 		state = State.HOLD
 		if not _yield_to_passing_teammate(delta, actor.global_position):
 			_stop(delta)
 		return
+	var profile_began := Time.get_ticks_usec() if AiProfile.enabled else 0
 	var steering_target := _resolve_navigation_target(destination, c4_recovery)
+	if AiProfile.enabled:
+		AiProfile.count("navigation.resolve_calls")
+		AiProfile.add_usec("navigation.resolve_usec", Time.get_ticks_usec() - profile_began)
 	if _navigation_state.progress.observe(actor.global_position, destination, delta):
+		profile_began = Time.get_ticks_usec() if AiProfile.enabled else 0
 		_reselect_blocked_route(steering_target)
+		if AiProfile.enabled:
+			AiProfile.count("navigation.reselect_calls")
+			AiProfile.add_usec("navigation.reselect_usec", Time.get_ticks_usec() - profile_began)
 		if _navigation_state.is_blocked():
 			_stop(delta)
 			return

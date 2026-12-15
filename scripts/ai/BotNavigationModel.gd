@@ -1,6 +1,8 @@
 class_name BotNavigationModel
 extends RefCounted
 
+const AiProfile = preload("res://scripts/ai/AiProfile.gd")
+
 var points: Array[Vector3] = []
 var links: Array = []
 var link_count: int = 0
@@ -113,6 +115,15 @@ func _has_uniform_edges() -> bool:
 
 
 func nearest_index(world_position: Vector3) -> int:
+	var profile_began := Time.get_ticks_usec() if AiProfile.enabled else 0
+	var result := _nearest_index_impl(world_position)
+	if AiProfile.enabled:
+		AiProfile.count("nav.nearest_queries")
+		AiProfile.add_usec("nav.nearest_usec", Time.get_ticks_usec() - profile_began)
+	return result
+
+
+func _nearest_index_impl(world_position: Vector3) -> int:
 	if points.is_empty():
 		return -1
 	if _uniform_search != null:
@@ -130,6 +141,19 @@ func nearest_index(world_position: Vector3) -> int:
 
 
 func find_path(start_index: int, goal_index: int, danger_events: Array[Dictionary]) -> Array[int]:
+	var profile_began := Time.get_ticks_usec() if AiProfile.enabled else 0
+	var result := _find_path_impl(start_index, goal_index, danger_events)
+	if AiProfile.enabled:
+		AiProfile.count("nav.path_queries")
+		if result.is_empty():
+			AiProfile.count("nav.path_empty")
+		else:
+			AiProfile.count("nav.path_nodes", result.size())
+		AiProfile.add_usec("nav.path_usec", Time.get_ticks_usec() - profile_began)
+	return result
+
+
+func _find_path_impl(start_index: int, goal_index: int, danger_events: Array[Dictionary]) -> Array[int]:
 	var empty_path: Array[int] = []
 	if (
 		start_index < 0
@@ -203,6 +227,15 @@ func set_point_blocked(index: int, blocked: bool) -> void:
 
 
 func find_link(from_index: int, to_index: int, danger_events: Array[Dictionary]) -> Dictionary:
+	var profile_began := Time.get_ticks_usec() if AiProfile.enabled else 0
+	var result := _find_link_impl(from_index, to_index, danger_events)
+	if AiProfile.enabled:
+		AiProfile.count("nav.link_queries")
+		AiProfile.add_usec("nav.link_usec", Time.get_ticks_usec() - profile_began)
+	return result
+
+
+func _find_link_impl(from_index: int, to_index: int, danger_events: Array[Dictionary]) -> Dictionary:
 	if from_index < 0 or from_index >= links.size():
 		return {}
 	var best_link: Dictionary = {}
