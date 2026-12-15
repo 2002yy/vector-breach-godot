@@ -50,13 +50,18 @@ static func decide(context: Dictionary, current: String, dwell: float) -> Dictio
 				emergency_applied = emergency
 				break
 	var action := String(best.action)
+	# Personality patience scales hysteresis continuously; neutral 0.5 is the
+	# exact pre-profile behaviour (margin 8.0, minimum dwell 0.75 s).
+	var patience := clampf(float(context.get("patience", 0.5)), 0.0, 1.0)
+	var switch_margin := SWITCH_MARGIN * (0.7 + 0.6 * patience)
+	var min_dwell := MIN_DWELL_SECONDS * (0.6 + 0.8 * patience)
 	if emergency_applied.is_empty() and current in ACTIONS and action != current:
 		for row in rows:
 			if String(row.action) != current or not bool(row.allowed):
 				continue
 			# Hold a legal current action inside the dwell window, or when its
 			# score is within the switch margin of the best candidate.
-			if dwell < MIN_DWELL_SECONDS or float(row.score) + SWITCH_MARGIN >= float(best.score):
+			if dwell < min_dwell or float(row.score) + switch_margin >= float(best.score):
 				best = row
 				action = current
 			break
@@ -94,6 +99,9 @@ static func _candidates(c: Dictionary) -> Array:
 	var blocked := float(c.get("route_blocked_seconds", 0.0))
 	var unreachable := bool(c.get("navigation_unreachable", false))
 	var under_fire := float(c.get("damage_seconds", 99.0)) < 2.0
+	var aggression := clampf(float(c.get("aggression", 0.5)), 0.0, 1.0)
+	var teamwork := clampf(float(c.get("teamwork", 0.5)), 0.0, 1.0)
+	var retreat_threshold := clampf(float(c.get("retreat_threshold", 0.35)), 0.05, 0.95)
 	var rows: Array = []
 
 	# Engage: a visible target, some way to hurt it, and not a defuse window
@@ -112,6 +120,7 @@ static func _candidates(c: Dictionary) -> Array:
 		engage_score -= 25.0
 	if health < 0.3:
 		engage_score -= 15.0
+	engage_score += (aggression - 0.5) * 30.0
 	rows.append(_row("engage", engage_allowed, engage_score, "交战：可见目标"))
 
 	# Objective: the team task stays available; a stalled route lowers it so a
@@ -137,6 +146,7 @@ static func _candidates(c: Dictionary) -> Array:
 		support_score -= 25.0
 	if must_defuse:
 		support_score -= 30.0
+	support_score += (teamwork - 0.5) * 24.0
 	rows.append(_row("support", support_allowed, support_score, "支援：计划给出的临时任务"))
 
 	# Reload: only when the magazine is low, reserve exists, and no close
@@ -155,11 +165,11 @@ static func _candidates(c: Dictionary) -> Array:
 
 	# Retreat: low health; never during a defuse window or while the carrier can
 	# still plant inside the round clock.
-	var retreat_allowed := health < 0.35 and not must_defuse
+	var retreat_allowed := health < retreat_threshold and not must_defuse
 	if carrier and objective and bomb_seconds < 20.0:
 		retreat_allowed = false
 	var retreat_score := BASE_SCORE.retreat
-	if health < 0.2:
+	if health < retreat_threshold * 0.57:
 		retreat_score += 30.0
 	if under_fire:
 		retreat_score += 12.0
@@ -174,6 +184,7 @@ static func _candidates(c: Dictionary) -> Array:
 	var investigate_score := BASE_SCORE.investigate
 	if report:
 		investigate_score += 12.0
+	investigate_score += (teamwork - 0.5) * 16.0
 	rows.append(
 		_row("investigate", report or under_fire, investigate_score, "调查：报点或近期受击")
 	)

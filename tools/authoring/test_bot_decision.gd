@@ -199,5 +199,103 @@ func _run() -> void:
 		"another target keeps its own budget"
 	)
 
+	# R61-B/C profile hooks: neutral values equal the old baseline exactly,
+	# continuous aggression/teamwork/patience/threshold change decisions.
+	var neutral_ctx := _ctx({"visible_target": true, "target_distance": 18.0})
+	neutral_ctx.merge(
+		{"aggression": 0.5, "patience": 0.5, "teamwork": 0.5, "retreat_threshold": 0.35}
+	)
+	var baseline_far := Decision.decide(
+		_ctx({"visible_target": true, "target_distance": 18.0}), "", 0.0
+	)
+	var neutral_far := Decision.decide(neutral_ctx, "", 0.0)
+	_check(String(neutral_far.action) == String(baseline_far.action), "neutral profile keeps baseline action")
+	_check(
+		float(_row(neutral_far, "engage").score) == float(_row(baseline_far, "engage").score),
+		"neutral profile keeps baseline engage score"
+	)
+	var assault_far := Decision.decide(
+		_ctx(
+			{
+				"visible_target": true, "target_distance": 18.0,
+				"aggression": 0.85, "patience": 0.22, "teamwork": 0.3,
+				"retreat_threshold": 0.31,
+			}
+		),
+		"",
+		0.0
+	)
+	_check(String(assault_far.action) == "engage", "high aggression takes a distant fair fight")
+	var cautious_far := Decision.decide(
+		_ctx(
+			{
+				"visible_target": true, "target_distance": 18.0,
+				"aggression": 0.22, "patience": 0.8, "teamwork": 0.45,
+				"retreat_threshold": 0.37,
+			}
+		),
+		"",
+		0.0
+	)
+	_check(String(cautious_far.action) == "objective", "low aggression keeps the objective")
+	var cooperative_support := Decision.decide(
+		_ctx(
+			{
+				"support_available": true, "support_urgent": true,
+				"aggression": 0.5, "patience": 0.55, "teamwork": 0.85,
+				"retreat_threshold": 0.35,
+			}
+		),
+		"",
+		0.0
+	)
+	_check(String(cooperative_support.action) == "support", "high teamwork takes support")
+	var assault_support := Decision.decide(
+		_ctx(
+			{
+				"support_available": true, "support_urgent": true,
+				"aggression": 0.85, "patience": 0.22, "teamwork": 0.3,
+				"retreat_threshold": 0.31,
+			}
+		),
+		"",
+		0.0
+	)
+	_check(String(assault_support.action) == "objective", "low teamwork keeps pushing the objective")
+	var patient_dwell := Decision.decide(
+		_ctx(
+			{
+				"visible_target": true, "target_distance": 10.0,
+				"aggression": 0.25, "patience": 0.82,
+			}
+		),
+		"objective",
+		0.70
+	)
+	_check(String(patient_dwell.action) == "objective", "high patience extends the dwell window")
+	var impatient_dwell := Decision.decide(
+		_ctx(
+			{
+				"visible_target": true, "target_distance": 10.0,
+				"aggression": 0.85, "patience": 0.22,
+			}
+		),
+		"objective",
+		0.70
+	)
+	_check(String(impatient_dwell.action) == "engage", "low patience shortens the dwell window")
+	var cautious_retreat := Decision.decide(
+		_ctx({"health_ratio": 0.33, "objective_available": false, "retreat_threshold": 0.38}),
+		"",
+		0.0
+	)
+	_check(String(cautious_retreat.action) == "retreat", "higher retreat threshold retreats at 33% health")
+	var assault_retreat := Decision.decide(
+		_ctx({"health_ratio": 0.33, "objective_available": false, "retreat_threshold": 0.30}),
+		"",
+		0.0
+	)
+	_check(String(assault_retreat.action) != "retreat", "lower retreat threshold holds at 33% health")
+
 	print("BOT_DECISION_OK checks=", checks, " failures=", failures)
 	quit(0 if failures == 0 else 1)

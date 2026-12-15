@@ -80,6 +80,20 @@ P2 收口，停止基础架构扩张；下一步进入难度/性格与 MLMove �
 数据集、不部署大模型；保持实验开关和跨窗口锁）。不重新导出，
 `team_brain_enabled` 与 `bot_decision_enabled` 仍默认 false。
 
+R61-B/C 统一 BotProfile（`r61g/bot-profile`，2026-12-16）：新增纯函数
+`BotProfile.gd`；难度 easy/normal/hard（normal 与基础参数逐项一致），性格
+assault/cautious/cooperative（连续 aggression/patience/teamwork，确定性个体差异，
+难度/性格解耦），武器偏好独立配置；复用现有反应/瞄准/后坐力/战斗姿态与
+BotDecision 效用/驻留参数，不改血量、伤害、移动物理和合法感知。默认仍 neutral，
+record 可覆盖，已有显式字段优先。受控实验：难度首枪延迟 0.700/0.583/0.483 s，
+性格支援任务 assault/cautious→objective、cooperative→support，武器偏好购买
+rifle/smg/smg/sniper 独立生效。Gatehouse 3v3 seed 1 六组单回合均退出 0、无
+SCRIPT ERROR/真实失败，帧时间 mean 1.34–1.54 ms、P95 2.42–3.04 ms。
+`TacticalBotTests` 55 PASS、`test_bot_decision` 35 checks、`TacticalBombTests` 29、
+`MainStateFlowTests` 52、`Gatehouse` 6、`ClassicMovement`、`test_task_executor` 36。
+证据 `D:\AgentGamePipeline\evidence\r61g\`，见 `R61G_BOT_PROFILE_2026-12-16.md`。
+菜单 UI/三图综合验收与默认启用资格留在 R61-D；R62 MLMove 预研并行。
+
 ## 前批：R60-C 职责解耦（已关闭，2026-12-14）
 
 第一切片：任务身份（`avoid_key`、`plan_stale` 不耗预算、换目标更新 `task_key`）。
