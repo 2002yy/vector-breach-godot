@@ -17,6 +17,14 @@ var team_brain_ct_enabled: bool = true
 ## R60-A switch: personal utility decisions replace the fixed priority chain.
 ## Off by default so the legacy individual AI remains the shipped behavior.
 var bot_decision_enabled: bool = false
+## R61-B/C profile config. Defaults are neutral: normal difficulty, no
+## personality, no weapon preference => existing behavior is unchanged.
+var bot_difficulty: String = "normal"
+## "off" | "fixed" | "mixed" (mixed picks deterministically per actor).
+var bot_personality_mode: String = "off"
+var bot_personality: String = "assault"
+## Independent of difficulty/personality; empty keeps the existing role logic.
+var bot_weapon_preference: Array = []
 
 
 func team_brain_for(team_name: String) -> bool:

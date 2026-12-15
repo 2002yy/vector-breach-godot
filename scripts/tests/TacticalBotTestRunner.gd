@@ -1,4 +1,4 @@
-extends Node
+﻿extends Node
 
 const RouteFixtures = preload("res://scripts/tests/BotRouteProgressFixtures.gd")
 
@@ -10,6 +10,8 @@ const BotNavigationState = preload("res://scripts/ai/BotNavigationState.gd")
 const BotCombatExecutor = preload("res://scripts/ai/BotCombatExecutor.gd")
 const BotViewControl = preload("res://scripts/ai/BotViewControl.gd")
 const BotMapSemantics = preload("res://scripts/ai/BotMapSemantics.gd")
+const BotProfile = preload("res://scripts/ai/BotProfile.gd")
+const BotDecision = preload("res://scripts/ai/BotDecision.gd")
 
 var _failures: PackedStringArray = []
 var _passes: int = 0
@@ -30,6 +32,7 @@ func _ready() -> void:
 	await _run_test("temporary_recovery_blockers_do_not_become_unreachable", _test_temporary_recovery_blockers)
 	await _run_test("multirate_schedule_staggers_perception_and_decision", _test_multirate_schedule)
 	await _run_test("schedule_emergency_events_and_real_time_timers", _test_schedule_emergency_and_timers)
+	await _run_test("bot_profile_difficulty_personality_and_weapon", _test_bot_profile)
 	await _run_test("bot_configuration_uses_route_and_classic_timing", _test_bot_configuration_uses_route_and_classic_timing)
 	await _run_test("freeze_holds_then_live_patrols", _test_freeze_holds_then_live_patrols)
 	await _run_test("long_navigation_edge_preserves_forward_progress", _test_long_navigation_edge)
@@ -494,6 +497,224 @@ func _test_multirate_schedule() -> void:
 		float(other_brain.get("_decision_phase")), other_decision, "phase offset is deterministic"
 	)
 	await _cleanup_fixture(fixture)
+
+
+func _test_bot_profile() -> void:
+	# Normal + neutral reproduces the current base parameters exactly.
+	var neutral: Dictionary = BotProfile.build("normal", "off", "assault", 3, "a:T", [])
+	var neutral_params: Dictionary = neutral.get("params", {}) as Dictionary
+	_assert_true(is_equal_approx(float(neutral_params.get("reaction_time", 0.0)), 0.34), "normal reaction is unchanged")
+	_assert_true(is_equal_approx(float(neutral_params.get("aim_acquisition_time", 0.0)), 0.30), "normal aim acquisition is unchanged")
+	_assert_true(is_equal_approx(float(neutral_params.get("aim_tracking_time", 0.0)), 0.16), "normal aim tracking is unchanged")
+	_assert_true(is_equal_approx(float(neutral_params.get("recoil_compensation", 0.0)), 0.006), "normal recoil compensation is unchanged")
+	_assert_true(is_equal_approx(float(neutral_params.get("crouch_during_combat_chance", 0.0)), 0.34), "normal crouch chance is unchanged")
+	_assert_true(is_equal_approx(float(neutral_params.get("dodge_interval", 0.0)), 1.8), "normal dodge interval is unchanged")
+	_assert_true(is_equal_approx(float(neutral_params.get("self_defense_range_meters", 0.0)), 20.0), "neutral self-defense range is unchanged")
+	_assert_true(is_equal_approx(float(neutral_params.get("retreat_health_ratio", 0.0)), 0.35), "neutral retreat threshold is unchanged")
+	_assert_true(is_equal_approx(float(neutral_params.get("hold_angle_seconds", 0.0)), 1.25), "neutral hold angle is unchanged")
+	_assert_true(String(neutral.get("personality", "")) == "neutral", "off personality is neutral")
+	# Difficulty order and decoupling from personality/weapon preference.
+	var easy_cautious: Dictionary = BotProfile.build("easy", "fixed", "cautious", 9, "bot1:T", ["smg", "rifle"])
+	var normal_cautious: Dictionary = BotProfile.build("normal", "fixed", "cautious", 9, "bot1:T", ["smg", "rifle"])
+	var hard_cautious: Dictionary = BotProfile.build("hard", "fixed", "cautious", 9, "bot1:T", ["smg", "rifle"])
+	var easy_params: Dictionary = easy_cautious.get("params", {}) as Dictionary
+	var normal_params: Dictionary = normal_cautious.get("params", {}) as Dictionary
+	var hard_params: Dictionary = hard_cautious.get("params", {}) as Dictionary
+	_assert_true(float(easy_params.reaction_time) > float(normal_params.reaction_time), "easy reacts slower than normal")
+	_assert_true(float(normal_params.reaction_time) > float(hard_params.reaction_time), "hard reacts faster than normal")
+	_assert_true(float(easy_params.aim_acquisition_time) > float(hard_params.aim_acquisition_time), "aim acquisition scales with difficulty")
+	_assert_true(float(easy_params.recoil_compensation) < float(hard_params.recoil_compensation), "hard compensates recoil more")
+	for key in ["aggression", "patience", "teamwork"]:
+		_assert_equal(easy_cautious[key], normal_cautious[key], "difficulty does not alter %s" % key)
+		_assert_equal(normal_cautious[key], hard_cautious[key], "difficulty does not alter %s" % key)
+	for key in ["self_defense_range_meters", "retreat_health_ratio", "hold_angle_seconds"]:
+		_assert_equal(easy_params[key], normal_params[key], "difficulty does not alter personality param %s" % key)
+	_assert_equal(Array(easy_cautious["weapon_preference"]), ["smg", "rifle"], "weapon preference is normalized and preserved")
+	# Continuous personality values stay inside their bands and are deterministic.
+	for personality in BotProfile.PERSONALITIES:
+		var first: Dictionary = BotProfile.build("normal", "fixed", personality, 21, "actor:T", [])
+		var second: Dictionary = BotProfile.build("normal", "fixed", personality, 21, "actor:T", [])
+		var bands: Dictionary = BotProfile.PERSONALITY_BANDS[personality] as Dictionary
+		for key in ["aggression", "patience", "teamwork"]:
+			_assert_equal(first[key], second[key], "profile generation is deterministic for %s/%s" % [personality, key])
+			var value := float(first[key])
+			_assert_true(
+				value >= float(bands[key][0]) - 0.001 and value <= float(bands[key][1]) + 0.001,
+				"%s %s stays within its archetype band" % [personality, key]
+			)
+	var mixed_a: Dictionary = BotProfile.build("normal", "mixed", "assault", 5, "actor-a:T", [])
+	var mixed_a_again: Dictionary = BotProfile.build("normal", "mixed", "assault", 5, "actor-a:T", [])
+	var mixed_b: Dictionary = BotProfile.build("normal", "mixed", "assault", 5, "actor-b:T", [])
+	_assert_equal(mixed_a.personality, mixed_a_again.personality, "mixed personality assignment is deterministic")
+	_assert_true(mixed_a.personality in BotProfile.PERSONALITIES, "mixed assignment yields a valid archetype")
+	_assert_true(
+		mixed_a.personality != mixed_b.personality or float(mixed_a.aggression) != float(mixed_b.aggression),
+		"individual profiles differ by actor key"
+	)
+	# Weapon preference is independent of difficulty/personality.
+	var pref_a: Dictionary = BotProfile.build("easy", "fixed", "assault", 4, "w:T", ["shotgun", "smg"])
+	var pref_b: Dictionary = BotProfile.build("hard", "fixed", "cooperative", 4, "w:T", ["shotgun", "smg"])
+	_assert_equal(pref_a["weapon_preference"], pref_b["weapon_preference"], "weapon preference is independent of difficulty/personality")
+	var invalid_pref: Dictionary = BotProfile.build("normal", "off", "assault", 0, "x:T", ["knife", "bad", "sniper"])
+	_assert_equal(invalid_pref["weapon_preference"], ["sniper"], "invalid preference entries are filtered")
+	# BotDecision consumes the continuous parameters; neutral equals old scores.
+	var far_ctx := {
+		"visible_target": true, "target_distance": 18.0, "objective_available": true,
+		"ammo_ratio": 1.0, "reserve": 90, "health_ratio": 1.0,
+	}
+	var neutral_result: Dictionary = BotDecision.decide(far_ctx, "", 0.0)
+	var explicit_neutral: Dictionary = far_ctx.duplicate(true)
+	explicit_neutral.merge(
+		{"aggression": 0.5, "patience": 0.5, "teamwork": 0.5, "retreat_threshold": 0.35}
+	)
+	var explicit_result: Dictionary = BotDecision.decide(explicit_neutral, "", 0.0)
+	_assert_equal(neutral_result.action, explicit_result.action, "neutral personality keeps the baseline action")
+	_assert_equal(
+		_row_score(neutral_result, "engage"), _row_score(explicit_result, "engage"),
+		"neutral personality keeps the baseline engage score"
+	)
+	var assault_profile: Dictionary = BotProfile.build("normal", "fixed", "assault", 12, "fight:T", [])
+	var cautious_profile: Dictionary = BotProfile.build("normal", "fixed", "cautious", 12, "fight:T", [])
+	var coop_profile: Dictionary = BotProfile.build("normal", "fixed", "cooperative", 12, "fight:T", [])
+	var assault_ctx := far_ctx.duplicate(true)
+	assault_ctx.merge({
+		"aggression": assault_profile.aggression,
+		"patience": assault_profile.patience,
+		"teamwork": assault_profile.teamwork,
+		"retreat_threshold": float(assault_profile.params.retreat_health_ratio),
+	})
+	var cautious_ctx := far_ctx.duplicate(true)
+	cautious_ctx.merge({
+		"aggression": cautious_profile.aggression,
+		"patience": cautious_profile.patience,
+		"teamwork": cautious_profile.teamwork,
+		"retreat_threshold": float(cautious_profile.params.retreat_health_ratio),
+	})
+	_assert_equal(
+		String(BotDecision.decide(assault_ctx, "", 0.0).action), "engage",
+		"assault personality takes a distant fair fight"
+	)
+	_assert_equal(
+		String(BotDecision.decide(cautious_ctx, "", 0.0).action), "objective",
+		"cautious personality keeps the objective over a distant fight"
+	)
+	var support_ctx := {
+		"objective_available": true, "support_available": true, "support_urgent": true,
+		"ammo_ratio": 1.0, "reserve": 90, "health_ratio": 1.0,
+	}
+	var coop_support_eval := support_ctx.duplicate(true)
+	coop_support_eval.merge({
+		"aggression": coop_profile.aggression,
+		"patience": coop_profile.patience,
+		"teamwork": coop_profile.teamwork,
+		"retreat_threshold": float(coop_profile.params.retreat_health_ratio),
+	})
+	_assert_equal(
+		String(BotDecision.decide(coop_support_eval, "", 0.0).action), "support",
+		"cooperative personality takes an available support task"
+	)
+	var assault_support_eval := support_ctx.duplicate(true)
+	assault_support_eval.merge({
+		"aggression": assault_profile.aggression,
+		"patience": assault_profile.patience,
+		"teamwork": assault_profile.teamwork,
+		"retreat_threshold": float(assault_profile.params.retreat_health_ratio),
+	})
+	_assert_equal(
+		String(BotDecision.decide(assault_support_eval, "", 0.0).action), "objective",
+		"assault personality keeps pushing its own task"
+	)
+	# Patience controls the dwell window: the same close fight interrupts the
+	# assault bot sooner than the cautious bot.
+	var dwell_ctx := {
+		"visible_target": true, "target_distance": 10.0, "objective_available": true,
+		"ammo_ratio": 1.0, "reserve": 90, "health_ratio": 1.0,
+	}
+	var dwell_assault := dwell_ctx.duplicate(true)
+	dwell_assault.merge({
+		"aggression": assault_profile.aggression,
+		"patience": assault_profile.patience,
+		"teamwork": assault_profile.teamwork,
+	})
+	var dwell_cautious := dwell_ctx.duplicate(true)
+	dwell_cautious.merge({
+		"aggression": cautious_profile.aggression,
+		"patience": cautious_profile.patience,
+		"teamwork": cautious_profile.teamwork,
+	})
+	_assert_equal(
+		String(BotDecision.decide(dwell_assault, "objective", 0.70).action), "engage",
+		"impatient personality switches once its shorter dwell expires"
+	)
+	_assert_equal(
+		String(BotDecision.decide(dwell_cautious, "objective", 0.70).action), "objective",
+		"patient personality holds through the same dwell time"
+	)
+	# Brain integration: record difficulty/personality applies fields; explicit
+	# record timing still wins over the profile; snapshot exposes the profile.
+	var fixture := await _make_fixture()
+	var actor: CharacterBody3D = fixture.actor
+	actor.call(
+		"configure_from_record",
+		{
+			"name": "档案测试", "team": "T", "aiEnabled": true, "aiCombatEnabled": false,
+			"aiDifficulty": "hard", "aiPersonality": "assault", "aiProfileSeed": 77,
+			"aiWeaponPreference": ["smg", "rifle"],
+		}
+	)
+	var brain: Node = actor.get_node("TacticalBotBrain")
+	_assert_true(is_equal_approx(float(brain.get("reaction_time")), 0.22), "hard profile lowers brain reaction time")
+	_assert_true(is_equal_approx(float(brain.get("aim_acquisition_time")), 0.20), "hard profile lowers aim acquisition")
+	_assert_equal(String((brain.get("bot_profile") as Dictionary).get("personality", "")), "assault", "brain applies personality")
+	_assert_equal(
+		(brain.call("get_snapshot") as Dictionary).get("profile", {}).get("difficulty", ""), "hard",
+		"snapshot exposes the applied profile"
+	)
+	_assert_equal(Array(brain.get("weapon_preference")), ["smg", "rifle"], "brain keeps weapon preference")
+	actor.call(
+		"configure_from_record",
+		{
+			"name": "档案覆盖", "team": "T", "aiEnabled": true, "aiCombatEnabled": false,
+			"aiDifficulty": "hard", "aiPersonality": "assault", "aiProfileSeed": 77,
+			"aiReactionTime": 0.90,
+		}
+	)
+	_assert_true(is_equal_approx(float(brain.get("reaction_time")), 0.90), "explicit record timing still overrides profile")
+	_assert_true(is_equal_approx(float(brain.get("aim_acquisition_time")), 0.20), "non-overridden profile field remains")
+	# Weapon preference changes an actual purchase; without preference the
+	# existing role logic still chooses the rifle.
+	actor.set_meta("squad_role_index", 0)
+	actor.call(
+		"configure_from_record",
+		{
+			"name": "武器偏好", "team": "T", "aiEnabled": true, "weapon": "pistol",
+			"aiMoney": 2700, "aiGrenades": {},
+			"aiDifficulty": "normal", "aiPersonalityMode": "off",
+			"aiWeaponPreference": ["smg", "rifle"],
+		}
+	)
+	brain.call("set_team_economy", 9000, 0)
+	brain.call("_tick_freeze_purchase")
+	_assert_equal(String(brain.get("_current_weapon_id")), "smg", "weapon preference buys the preferred primary")
+	actor.call(
+		"configure_from_record",
+		{
+			"name": "无偏好对照", "team": "T", "aiEnabled": true, "weapon": "pistol",
+			"aiMoney": 2700, "aiGrenades": {},
+			"aiDifficulty": "normal", "aiPersonalityMode": "off",
+		}
+	)
+	brain.call("set_team_economy", 9000, 0)
+	brain.call("_tick_freeze_purchase")
+	_assert_equal(String(brain.get("_current_weapon_id")), "rifle", "no preference keeps the existing role purchase")
+	await _cleanup_fixture(fixture)
+
+
+func _row_score(result: Dictionary, action: String) -> float:
+	for row in result.get("candidates", []):
+		if String(row.action) == action:
+			return float(row.get("score", 0.0))
+	return 0.0
 
 
 func _test_schedule_emergency_and_timers() -> void:

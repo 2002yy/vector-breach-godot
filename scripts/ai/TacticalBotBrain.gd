@@ -2,6 +2,7 @@ extends Node
 
 const GrenadeProjectile = preload("res://scripts/combat/GrenadeProjectile.gd")
 const AiProfile = preload("res://scripts/ai/AiProfile.gd")
+const BotProfile = preload("res://scripts/ai/BotProfile.gd")
 const BotNavigationModel = preload("res://scripts/ai/BotNavigationModel.gd")
 const BotNavigationState = preload("res://scripts/ai/BotNavigationState.gd")
 const BotCombatExecutor = preload("res://scripts/ai/BotCombatExecutor.gd")
@@ -241,6 +242,12 @@ var _decision_travel_origin := Vector3.INF
 var _decision_travel_position := Vector3.INF
 var _decision_travel_until := -1.0
 var _decision_travel_seconds := INF
+## R61-B/C unified difficulty/personality profile.
+var bot_profile: Dictionary = {}
+var weapon_preference: Array[String] = []
+var _profile_aggression := 0.5
+var _profile_patience := 0.5
+var _profile_teamwork := 0.5
 var _spray_decision: String = "burst"
 # Compatibility shims: tests and authoring probes still read/write the old
 # combat names. BotCombatExecutor remains the single owner of the values.
@@ -356,6 +363,7 @@ func setup(owner_actor: CharacterBody3D) -> void:
 
 func configure(record: Dictionary) -> void:
 	enabled = bool(record.get("aiEnabled", false))
+	_apply_bot_profile(record)
 	move_speed = clampf(float(record.get("aiMoveSpeed", move_speed)), 1.5, 6.2)
 	view_distance = clampf(float(record.get("aiViewDistance", view_distance)), 8.0, 60.0)
 	field_of_view_degrees = clampf(float(record.get("aiFovDegrees", field_of_view_degrees)), 40.0, 180.0)
@@ -415,6 +423,59 @@ func configure(record: Dictionary) -> void:
 			-1 if key == "knife" else 0, int(WEAPON_PROFILES[key].magazine))
 		_weapon_reserve[key] = maxi(0, int(saved_inventory.get("reserve", {}).get(key, 0)))
 	ammo_in_mag = int(_weapon_ammo.get(_current_weapon_id, 0))
+
+func _apply_bot_profile(record: Dictionary) -> void:
+	var difficulty: Variant = record.get("aiDifficulty", GameState.bot_difficulty)
+	var mode: Variant = record.get("aiPersonalityMode", GameState.bot_personality_mode)
+	var personality: Variant = record.get("aiPersonality", GameState.bot_personality)
+	if record.has("aiPersonality") and not record.has("aiPersonalityMode"):
+		mode = "fixed"
+	var preference: Variant = record.get("aiWeaponPreference", GameState.bot_weapon_preference)
+	var seed_value := int(record.get("aiProfileSeed", GameState.match_serial))
+	var actor_name := String(record.get("name", actor.get("display_name") if actor != null else "bot"))
+	var team_name := String(record.get("team", actor.get("team") if actor != null else ""))
+	var actor_key := "%s:%s" % [actor_name, team_name]
+	var requested := (
+		record.has("aiDifficulty")
+		or record.has("aiPersonality")
+		or record.has("aiPersonalityMode")
+		or record.has("aiWeaponPreference")
+		or record.has("aiProfileSeed")
+		or GameState.bot_difficulty != "normal"
+		or GameState.bot_personality_mode != "off"
+		or not GameState.bot_weapon_preference.is_empty()
+	)
+	if not requested:
+		bot_profile = BotProfile.build("normal", "off", "assault", seed_value, actor_key, [])
+		weapon_preference.clear()
+		_profile_aggression = 0.5
+		_profile_patience = 0.5
+		_profile_teamwork = 0.5
+		return
+	bot_profile = BotProfile.build(
+		difficulty, mode, personality, seed_value, actor_key, preference
+	)
+	var params: Dictionary = bot_profile.get("params", {}) as Dictionary
+	reaction_time = float(params.get("reaction_time", reaction_time))
+	aim_acquisition_time = float(params.get("aim_acquisition_time", aim_acquisition_time))
+	aim_tracking_time = float(params.get("aim_tracking_time", aim_tracking_time))
+	recoil_compensation = float(params.get("recoil_compensation", recoil_compensation))
+	crouch_during_combat_chance = float(
+		params.get("crouch_during_combat_chance", crouch_during_combat_chance)
+	)
+	dodge_interval = float(params.get("dodge_interval", dodge_interval))
+	self_defense_range_meters = float(
+		params.get("self_defense_range_meters", self_defense_range_meters)
+	)
+	retreat_health_ratio = float(params.get("retreat_health_ratio", retreat_health_ratio))
+	hold_angle_seconds = float(params.get("hold_angle_seconds", hold_angle_seconds))
+	_profile_aggression = float(bot_profile.get("aggression", 0.5))
+	_profile_patience = float(bot_profile.get("patience", 0.5))
+	_profile_teamwork = float(bot_profile.get("teamwork", 0.5))
+	weapon_preference.clear()
+	for weapon_variant in bot_profile.get("weapon_preference", []) as Array:
+		weapon_preference.append(String(weapon_variant))
+
 
 func tick(delta: float) -> void:
 	var profile_began := Time.get_ticks_usec() if AiProfile.enabled else 0
@@ -689,6 +750,10 @@ func _decision_context(visible: bool) -> Dictionary:
 		"navigation_unreachable": _navigation_state.unreachable,
 		"navigation_unreachable_reason": _navigation_state.last_unreachable_reason,
 		"damage_seconds": _perception.damage_seconds,
+		"aggression": _profile_aggression,
+		"patience": _profile_patience,
+		"teamwork": _profile_teamwork,
+		"retreat_threshold": retreat_health_ratio,
 		"team_order_active": team_order_active,
 		"avoid_key": _decision_avoid_key,
 		"avoid_seconds": _decision_avoid_seconds,
@@ -1258,6 +1323,8 @@ func get_snapshot() -> Dictionary:
 		"decision_intent": _decision_intent,
 		"decision_dwell": _decision_dwell,
 		"decision_switches": _decision_switches,
+		"profile": bot_profile.duplicate(true),
+		"weapon_preference": weapon_preference.duplicate(),
 		"perception_scans": _perception_scans,
 		"decision_evaluations": _decision_evaluations,
 		"perception_hz": perception_hz,
@@ -1964,6 +2031,19 @@ func _tick_freeze_purchase() -> void:
 		elif role_index == 0 and actor.get("team") == "CT" and _route_points.size() > 1:
 			if _route_points[0].distance_to(_route_points[-1]) < 20.0:
 				chosen = "shotgun"
+	# Independent weapon preference: override the role default only with an
+	# affordable primary, respecting the existing half-buy price cap.
+	if not weapon_preference.is_empty():
+		var budget_cap := 1000000
+		if economy_mode != "force":
+			budget_cap = int(Catalog.PRICES[chosen])
+		for preferred in weapon_preference:
+			if preferred not in Catalog.PRIMARY:
+				continue
+			var preferred_price := int(Catalog.PRICES.get(preferred, 1000000))
+			if ai_money >= preferred_price and preferred_price <= budget_cap:
+				chosen = preferred
+				break
 	if primary_weapon_id not in Catalog.PRIMARY or not _weapon_has_supply(primary_weapon_id):
 		var price: int = Catalog.PRICES[chosen]
 		if ai_money >= price:

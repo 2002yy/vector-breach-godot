@@ -46,6 +46,12 @@ func _run() -> void:
 	var seed: int = int(args[4])
 	var max_rounds: int = maxi(1, int(args[5]))
 	var decision_on: bool = args.size() > 6 and args[6] == "decision_on"
+	var difficulty: String = args[7] if args.size() > 7 else "normal"
+	var personality_mode: String = args[8] if args.size() > 8 else "off"
+	var personality: String = args[9] if args.size() > 9 else "assault"
+	var weapon_preference: Array = []
+	if args.size() > 10 and not String(args[10]).is_empty():
+		weapon_preference = Array(String(args[10]).split(",", false))
 	Engine.physics_ticks_per_second = 60
 	_started = Time.get_ticks_msec()
 	_game = root.get_node("GameState")
@@ -54,6 +60,10 @@ func _run() -> void:
 	_game.set("team_brain_t_enabled", t_on)
 	_game.set("team_brain_ct_enabled", ct_on)
 	_game.set("bot_decision_enabled", decision_on)
+	_game.set("bot_difficulty", difficulty)
+	_game.set("bot_personality_mode", personality_mode)
+	_game.set("bot_personality", personality)
+	_game.set("bot_weapon_preference", weapon_preference)
 	AiProfile.enabled = true
 	AiProfile.reset()
 
@@ -112,6 +122,10 @@ func _run() -> void:
 		"ct_on": ct_on,
 		"seed": seed,
 		"decision_on": decision_on,
+		"difficulty": difficulty,
+		"personality_mode": personality_mode,
+		"personality": personality,
+		"weapon_preference": weapon_preference,
 		"rounds_requested": max_rounds,
 		"rounds": _rounds,
 	}
@@ -198,6 +212,7 @@ func _on_round_ended(winner: String, reason: String) -> void:
 			"decision_actions": snap.get("decision_action", ""),
 			"execution_failures": snap.get("execution_failures", {}).duplicate(true),
 			"execution_successes": int(snap.get("execution_successes", 0)),
+			"profile": snap.get("profile", {}),
 			"plan_stale_count": int(snap.get("plan_stale_count", 0)),
 			"blocked_point_marks": int(snap.get("blocked_point_marks", 0)),
 			"blocked_point_expiries": int(snap.get("blocked_point_expiries", 0)),
