@@ -264,6 +264,18 @@ func _record_failure(
 	node: Node
 ) -> void:
 	var result: Dictionary = brain.get("_last_execution_result")
+	var nav_model = brain.get("_navigation")
+	var body := node as CharacterBody3D
+	var start_index := int(nav_model.nearest_index(body.global_position))
+	var objective: Vector3 = brain.get("objective_target")
+	var goal_index := -1
+	var replay_path := 0
+	var danger: Array[Dictionary] = []
+	for danger_variant in (brain.get("_perception").get("danger_events") as Array):
+		danger.append(danger_variant as Dictionary)
+	if objective.is_finite():
+		goal_index = int(nav_model.nearest_index(objective))
+		replay_path = (nav_model.find_path(start_index, goal_index, danger) as Array).size()
 	var event := {
 		"round": serial,
 		"time_left": snappedf(now, 0.1),
@@ -273,6 +285,20 @@ func _record_failure(
 		"result_key": String(result.get("task_key", "")),
 		"result_attempts": int(result.get("attempts", 0)),
 		"unreachable_reason": String((brain.get("_navigation_state") as Object).get("last_unreachable_reason")),
+		"start_index": start_index,
+		"goal_index": goal_index,
+		"uniform_search": nav_model.get("_uniform_search") != null,
+		"danger_count": danger.size(),
+		"replay_path": replay_path,
+		"actor_pos": [snappedf(body.global_position.x, 0.1), snappedf(body.global_position.y, 0.1), snappedf(body.global_position.z, 0.1)],
+		"start_blocked": nav_model.call("is_point_blocked", start_index),
+		"goal_blocked": nav_model.call("is_point_blocked", goal_index),
+		"nav_points": (nav_model.get("points") as Array).size(),
+		"nav_link_count": int(nav_model.get("link_count")),
+		"uniform_eligible": bool(nav_model.get("_uniform_eligible")),
+		"blocked_point_count": (nav_model.get("_blocked_points") as Dictionary).size(),
+		"start_links": (nav_model.call("links_at", start_index) as Array).size(),
+		"start_conn": (nav_model.get("_uniform_search") as AStar3D).get_point_connections(start_index).size() if nav_model.get("_uniform_search") != null else -1,
 		"reason": reason,
 		"task_key": String(executor.get("task_key")) if executor != null else "",
 		"exec_action": String(executor.get("action")) if executor != null else "",
