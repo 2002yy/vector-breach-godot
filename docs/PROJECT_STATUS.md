@@ -94,6 +94,20 @@ SCRIPT ERROR/真实失败，帧时间 mean 1.34–1.54 ms、P95 2.42–3.04 ms�
 证据 `D:\AgentGamePipeline\evidence\r61g\`，见 `R61G_BOT_PROFILE_2026-12-16.md`。
 菜单 UI/三图综合验收与默认启用资格留在 R61-D；R62 MLMove 预研并行。
 
+R62-A MLMove 预研（`r62a/mlmove-research`，2026-12-16）：完成论文/项目/仓库
+接口核对：10 玩家 token、4 层单头 transformer encoder（256 维 MLP 嵌入、
+0/125/250 ms 时间位置、死亡掩码、仅当前状态）、97 类离散移动输出
+（16 方向×3 速度×跳/不跳+停留）、5.4M 参数/21 MB、125 ms 调用缓存后
+<0.5 ms/tick 摊销、规则瞄准/开火；CSKnow 123 h/17K 回合/16 Hz。
+映射本项目：学习模块只替换移动意图，TeamBrain/TeamPlan/BotDecision/
+TaskExecutor/ViewControl/CombatExecutor 与碰撞兜底保留；8 Hz 批量推理接入
+P2 调度；最大风险是 CSKnow 全服全知输入必须掩码到合法感知，规则自博弈
+蒸馏不可声称类人。本机实测（Ultra 7 255HX、RTX 5060 Laptop GPU、torch
+2.12.1+cpu/numpy/onnxruntime）足以做自产轨迹与小模型离线/轻量实验；
+未下载完整数据集/模型、未训练、未部署。小实验方案见
+`R62A_MLMOVE_RESEARCH_2026-12-16.md`。下一片 R62-B：8 Hz 轨迹 schema
+与离线小模型可行性实验（先不闭环/不默认启用）。
+
 ## 前批：R60-C 职责解耦（已关闭，2026-12-14）
 
 第一切片：任务身份（`avoid_key`、`plan_stale` 不耗预算、换目标更新 `task_key`）。
