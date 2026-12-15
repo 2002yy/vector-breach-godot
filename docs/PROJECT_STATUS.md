@@ -58,9 +58,12 @@ R61-E 导航运行期缺陷（`r61e/nav-route`）：每回合固定出现的 `�
 临时受阻点重查一次，仍空才报 unreachable。`TacticalBotTests` 51 PASS；1 回合
 both 复测真实失败 0（此前每回合 1 次），T ELIMINATION 获胜。
 证据 `D:\AgentGamePipeline\evidence\r61e\route3.json`，见 `R61E_NAV_ROUTE_2026-12-15.md`。
-下一步：P1 地图语义审查修正（高度/楼层缓存、射线排除动态角色、共享静态缓存），
-再做 P2 决策分频。难度、性格与 MLMove 暂缓。不重新导出，`team_brain_enabled` 与
-`bot_decision_enabled` 仍默认 false。
+R61-F 地图语义缓存修正（`r61f/semantics-fix`）：缓存键加入 Y 高度分桶（2 m）；
+8 向探针排除全部 `combat_actors`、`local_player` 与自身；静态语义改为按 World3D
+共享缓存，个人 transition 状态独立。`TacticalBotTests` 52 PASS（新增下层 corridor/
+上层 open 分键、第二实例 probe_count=0、动态角色不成墙）。
+下一步：P2 决策分频与相位错峰。难度、性格与 MLMove 暂缓。不重新导出，
+`team_brain_enabled` 与 `bot_decision_enabled` 仍默认 false。
 
 ## 前批：R60-C 职责解耦（已关闭，2026-12-14）
 

@@ -9,6 +9,7 @@ const BotNavigationModel = preload("res://scripts/ai/BotNavigationModel.gd")
 const BotNavigationState = preload("res://scripts/ai/BotNavigationState.gd")
 const BotCombatExecutor = preload("res://scripts/ai/BotCombatExecutor.gd")
 const BotViewControl = preload("res://scripts/ai/BotViewControl.gd")
+const BotMapSemantics = preload("res://scripts/ai/BotMapSemantics.gd")
 
 var _failures: PackedStringArray = []
 var _passes: int = 0
@@ -24,6 +25,7 @@ func _ready() -> void:
 	await _run_test("view_and_movement_are_independent", _test_view_and_movement)
 	await _run_test("view_scan_finds_side_enemy", _test_view_scan_finds_side_enemy)
 	await _run_test("map_semantics_extracts_space", _test_map_semantics_space)
+	await _run_test("map_semantics_floor_and_static_cache", _test_map_semantics_cache)
 	await _run_test("view_attention_uses_space_and_intel", _test_view_attention_uses_space)
 	await _run_test("temporary_recovery_blockers_do_not_become_unreachable", _test_temporary_recovery_blockers)
 	await _run_test("bot_configuration_uses_route_and_classic_timing", _test_bot_configuration_uses_route_and_classic_timing)
@@ -268,6 +270,7 @@ func _test_map_semantics_space() -> void:
 	RoundManager.set_live()
 	var brain: Node = actor.get_node("TacticalBotBrain")
 	var semantics = brain.get("_map_semantics")
+	BotMapSemantics.clear_shared_cache()
 	var open_space: Dictionary = semantics.sample(actor.global_position)
 	_assert_equal(String(open_space.get("space_class", "")), "open", "open floor reads as open space")
 	for side in [-1.0, 1.0]:
@@ -286,11 +289,77 @@ func _test_map_semantics_space() -> void:
 		world.add_child(wall)
 	await get_tree().physics_frame
 	await get_tree().physics_frame
-	semantics.configure(brain.get("_navigation"), actor)
+	BotMapSemantics.clear_shared_cache()
 	var corridor: Dictionary = semantics.sample(actor.global_position)
 	_assert_equal(String(corridor.get("space_class", "")), "corridor", "parallel walls read as a corridor")
 	_assert_true(float(corridor.get("width", 99.0)) <= 2.4, "corridor width is measured")
 	await _cleanup_fixture(fixture)
+
+
+func _test_map_semantics_cache() -> void:
+	var fixture := await _make_fixture()
+	var actor: CharacterBody3D = fixture.actor
+	actor.call(
+		"configure_from_record", {"team": "T", "aiEnabled": true, "aiCombatEnabled": false}
+	)
+	RoundManager.set_live()
+	var brain: Node = actor.get_node("TacticalBotBrain")
+	var semantics = brain.get("_map_semantics")
+	# Floor bucket: a wall that covers the lower probe height must not leak into
+	# the cache entry for the same X/Z on another floor.
+	for side in [-1.0, 1.0]:
+		var wall := StaticBody3D.new()
+		wall.collision_layer = 1
+		var shape := CollisionShape3D.new()
+		var box := BoxShape3D.new()
+		box.size = Vector3(0.2, 3.0, 12.0)
+		shape.shape = box
+		wall.add_child(shape)
+		wall.position = Vector3(
+			actor.global_position.x + side * 1.05,
+			actor.global_position.y + 1.5,
+			actor.global_position.z
+		)
+		fixture.world.add_child(wall)
+	await get_tree().physics_frame
+	await get_tree().physics_frame
+	BotMapSemantics.clear_shared_cache()
+	var lower: Dictionary = semantics.sample(actor.global_position)
+	_assert_equal(String(lower.get("space_class", "")), "corridor", "lower floor sees the walls")
+	var upper_position := actor.global_position + Vector3(0, 4.5, 0)
+	var upper: Dictionary = semantics.sample(upper_position)
+	_assert_equal(String(upper.get("space_class", "")), "open", "another floor has its own cache entry")
+	# Shared static cache: a second bot reuses the cell without probing again.
+	var second = BotMapSemantics.new()
+	second.configure(brain.get("_navigation"), actor)
+	second.sample(actor.global_position)
+	_assert_equal(int(second.probe_count), 0, "second bot reuses shared static semantics")
+	await _cleanup_fixture(fixture)
+
+	# Dynamic characters must not be baked into the static cache as walls.
+	var open_fixture := await _make_fixture()
+	var open_actor: CharacterBody3D = open_fixture.actor
+	open_actor.call(
+		"configure_from_record", {"team": "T", "aiEnabled": true, "aiCombatEnabled": false}
+	)
+	RoundManager.set_live()
+	var blocker := ACTOR_SCENE.instantiate() as CharacterBody3D
+	blocker.position = open_actor.global_position + Vector3(1.2, 0, 0)
+	open_fixture.world.add_child(blocker)
+	blocker.call(
+		"configure_from_record", {"team": "T", "aiEnabled": true, "aiCombatEnabled": false}
+	)
+	await get_tree().physics_frame
+	await get_tree().physics_frame
+	BotMapSemantics.clear_shared_cache()
+	var open_brain: Node = open_actor.get_node("TacticalBotBrain")
+	var open_semantics = open_brain.get("_map_semantics")
+	var space: Dictionary = open_semantics.sample(open_actor.global_position)
+	_assert_true(
+		float(space.get("width", 0.0)) > 2.4,
+		"another character is not cached as a wall"
+	)
+	await _cleanup_fixture(open_fixture)
 
 
 func _test_view_attention_uses_space() -> void:
