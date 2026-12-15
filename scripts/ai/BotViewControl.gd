@@ -46,23 +46,43 @@ func look_at(point: Vector3, delta: float, duration: float) -> void:
 	_apply_yaw(atan2(-direction.x, -direction.z), delta, duration)
 
 
-## Travel: face the route with a slow shoulder-check sweep. The sweep is small
-## enough that the movement direction stays inside the view cone.
-func travel(direction: Vector3, delta: float, scan: bool = true) -> void:
+## Travel: face the route with a shoulder-check sweep. Spatial context adjusts
+## the sweep width (narrow corridors keep more forward vision, open spaces and
+## junctions sweep wider); legal intel biases the view toward the known point.
+func travel(direction: Vector3, delta: float, context: Dictionary = {}) -> void:
 	if actor == null:
 		return
 	var flat := Vector3(direction.x, 0.0, direction.z)
 	if flat.length_squared() <= 0.001:
 		return
 	var base := atan2(-flat.x, -flat.z)
+	var center := base
+	var amplitude := scan_amplitude
+	var space: Dictionary = context.get("space", {}) as Dictionary
+	if not space.is_empty():
+		match String(space.get("space_class", "room")):
+			"corridor":
+				amplitude = 0.42
+			"open":
+				amplitude = 0.85
+			_:
+				amplitude = 0.62 if bool(space.get("junction", false)) else 0.70
+	var attention: Variant = context.get("attention_point", null)
+	if attention is Vector3 and (attention as Vector3).is_finite():
+		var to_point := (attention as Vector3) - actor.global_position
+		to_point.y = 0.0
+		if to_point.length_squared() > 0.04:
+			var attention_yaw := atan2(-to_point.x, -to_point.z)
+			center = base + clampf(wrapf(attention_yaw - base, -PI, PI), -0.95, 0.95)
+			amplitude = minf(amplitude, 0.35)
 	var offset := 0.0
-	if scan and scan_enabled:
+	if scan_enabled:
 		_scan_time += delta
-		offset = sin(_scan_time * scan_rate) * scan_amplitude
+		offset = sin(_scan_time * scan_rate) * amplitude
 	else:
 		_scan_time = 0.0
 	mode = "travel"
-	_apply_yaw(base + offset, delta, 0.16)
+	_apply_yaw(center + offset, delta, 0.16)
 
 
 ## Hold: keep a small scan around the last facing while stopped.

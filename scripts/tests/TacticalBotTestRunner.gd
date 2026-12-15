@@ -8,6 +8,7 @@ const ShapeBuilder = preload("res://scripts/level/ShapeBuilder.gd")
 const BotNavigationModel = preload("res://scripts/ai/BotNavigationModel.gd")
 const BotNavigationState = preload("res://scripts/ai/BotNavigationState.gd")
 const BotCombatExecutor = preload("res://scripts/ai/BotCombatExecutor.gd")
+const BotViewControl = preload("res://scripts/ai/BotViewControl.gd")
 
 var _failures: PackedStringArray = []
 var _passes: int = 0
@@ -22,6 +23,8 @@ func _ready() -> void:
 	await _run_test("attack_commitment_route", _test_attack_commitment_route)
 	await _run_test("view_and_movement_are_independent", _test_view_and_movement)
 	await _run_test("view_scan_finds_side_enemy", _test_view_scan_finds_side_enemy)
+	await _run_test("map_semantics_extracts_space", _test_map_semantics_space)
+	await _run_test("view_attention_uses_space_and_intel", _test_view_attention_uses_space)
 	await _run_test("bot_configuration_uses_route_and_classic_timing", _test_bot_configuration_uses_route_and_classic_timing)
 	await _run_test("freeze_holds_then_live_patrols", _test_freeze_holds_then_live_patrols)
 	await _run_test("long_navigation_edge_preserves_forward_progress", _test_long_navigation_edge)
@@ -252,6 +255,82 @@ func _test_view_scan_finds_side_enemy() -> void:
 			break
 	_assert_true(not control_seen, "without the sweep the same flank is not observed")
 	await _cleanup_fixture(control)
+
+
+func _test_map_semantics_space() -> void:
+	var fixture := await _make_fixture()
+	var actor: CharacterBody3D = fixture.actor
+	var world: Node = fixture.world
+	actor.call(
+		"configure_from_record", {"team": "T", "aiEnabled": true, "aiCombatEnabled": false}
+	)
+	RoundManager.set_live()
+	var brain: Node = actor.get_node("TacticalBotBrain")
+	var semantics = brain.get("_map_semantics")
+	var open_space: Dictionary = semantics.sample(actor.global_position)
+	_assert_equal(String(open_space.get("space_class", "")), "open", "open floor reads as open space")
+	for side in [-1.0, 1.0]:
+		var wall := StaticBody3D.new()
+		wall.collision_layer = 1
+		var shape := CollisionShape3D.new()
+		var box := BoxShape3D.new()
+		box.size = Vector3(0.2, 3.0, 12.0)
+		shape.shape = box
+		wall.add_child(shape)
+		wall.position = Vector3(
+			actor.global_position.x + side * 1.05,
+			actor.global_position.y + 1.5,
+			actor.global_position.z
+		)
+		world.add_child(wall)
+	await get_tree().physics_frame
+	await get_tree().physics_frame
+	semantics.configure(brain.get("_navigation"), actor)
+	var corridor: Dictionary = semantics.sample(actor.global_position)
+	_assert_equal(String(corridor.get("space_class", "")), "corridor", "parallel walls read as a corridor")
+	_assert_true(float(corridor.get("width", 99.0)) <= 2.4, "corridor width is measured")
+	await _cleanup_fixture(fixture)
+
+
+func _test_view_attention_uses_space() -> void:
+	var fixture := await _make_fixture()
+	var actor: CharacterBody3D = fixture.actor
+	actor.call(
+		"configure_from_record", {"team": "T", "aiEnabled": true, "aiCombatEnabled": false}
+	)
+	RoundManager.set_live()
+	var brain: Node = actor.get_node("TacticalBotBrain")
+	var view = brain.get("_view")
+	view.scan_enabled = true
+	var base := -PI * 0.5
+	view.reset(base)
+	var corridor_max := 0.0
+	for _i in range(240):
+		view.travel(Vector3(1, 0, 0), 1.0 / 60.0, {"space": {"space_class": "corridor"}})
+		corridor_max = maxf(corridor_max, absf(wrapf(view.yaw - base, -PI, PI)))
+	var open_view = BotViewControl.new()
+	open_view.configure(actor)
+	open_view.reset(base)
+	var open_max := 0.0
+	for _i in range(240):
+		open_view.travel(Vector3(1, 0, 0), 1.0 / 60.0, {"space": {"space_class": "open"}})
+		open_max = maxf(open_max, absf(wrapf(open_view.yaw - base, -PI, PI)))
+	_assert_true(open_max > corridor_max + 0.15, "open space sweeps wider than a corridor")
+	var intel_view = BotViewControl.new()
+	intel_view.configure(actor)
+	intel_view.reset(base)
+	var attention_point := actor.global_position + Vector3(0, 0, 10)
+	var attended := 0.0
+	for _i in range(180):
+		intel_view.travel(
+			Vector3(1, 0, 0),
+			1.0 / 60.0,
+			{"space": {"space_class": "room"}, "attention_point": attention_point}
+		)
+		attended += wrapf(intel_view.yaw - base, -PI, PI)
+	attended /= 180.0
+	_assert_true(absf(attended) > 0.6, "legal intel biases the travel view toward the known point")
+	await _cleanup_fixture(fixture)
 
 
 func _test_combat_executor_state() -> void:

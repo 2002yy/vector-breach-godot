@@ -46,9 +46,16 @@ travel 时不转点。新探针 `probe_decision_churn.gd`。三次 both 运行�
 中位数间隔 2–3 s，最近两次均 T 安放获胜；`进攻队员3` 在 live 开始时
 `objective|38,22` 运行期 `no_route` 每回合一次（离线同图 T→A 为 425 节点，待 P1 跟进），
 末段出现真实 `blocked`。证据 `D:\AgentGamePipeline\evidence\r61c\`，见
-`R61C_DIAGNOSTICS_2026-12-15.md`。下一步：P1 地图语义，再用语义驱动视角；
-之后 P2 决策分频。难度、性格与 MLMove 暂缓。不重新导出，`team_brain_enabled` 与
-`bot_decision_enabled` 仍默认 false。
+`R61C_DIAGNOSTICS_2026-12-15.md`。R61-D P1 地图语义（`r61d/map-semantics`）：新增 `BotMapSemantics.gd`（8 向射线 +
+导航连接/cover 自动采样，corridor/room/open、宽度、开放度、junction、look_yaw、
+cover_near、transitioned，1.5 m 缓存）；`BotViewControl.travel` 按空间类别调整肩部
+摆幅，合法情报（受击/听觉/队友报点）把观察中心偏向已知点。`TacticalBotTests` 50 PASS；
+自然对照 both 组 2 回合均 T 安放获胜。证据 `D:\AgentGamePipeline\evidence\r61d\`，
+见 `R61D_MAP_SEMANTICS_2026-12-15.md`。
+下一步：P2 决策分频（物理/视角 60 Hz、感知 10–20 Hz、个人决策 5–10 Hz、团队规划
+1–2 Hz + 事件），并继续跟进 `进攻队员3` 运行期 `no_route` 与末段 `blocked`。
+难度、性格与 MLMove 暂缓。不重新导出，`team_brain_enabled` 与 `bot_decision_enabled`
+仍默认 false。
 
 ## 前批：R60-C 职责解耦（已关闭，2026-12-14）
 

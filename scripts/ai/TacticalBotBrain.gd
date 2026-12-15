@@ -5,6 +5,7 @@ const BotNavigationModel = preload("res://scripts/ai/BotNavigationModel.gd")
 const BotNavigationState = preload("res://scripts/ai/BotNavigationState.gd")
 const BotCombatExecutor = preload("res://scripts/ai/BotCombatExecutor.gd")
 const BotViewControl = preload("res://scripts/ai/BotViewControl.gd")
+const BotMapSemantics = preload("res://scripts/ai/BotMapSemantics.gd")
 const Catalog = preload("res://scripts/combat/WeaponCatalog.gd")
 const BotDecision = preload("res://scripts/ai/BotDecision.gd")
 const TaskExecutor = preload("res://scripts/ai/TaskExecutor.gd")
@@ -204,6 +205,7 @@ var _target: CharacterBody3D
 var _perception = BotPerception.new()
 var _combat := BotCombatExecutor.new()
 var _view := BotViewControl.new()
+var _map_semantics := BotMapSemantics.new()
 var _watch_yaw := 0.0
 var _watch_time := 0.0
 var _spray_decision: String = "burst"
@@ -317,6 +319,7 @@ func setup(owner_actor: CharacterBody3D) -> void:
 	_perception.danger_memory_seconds = danger_memory_seconds
 	_view.configure(owner_actor)
 	_navigation_state.configure(_navigation)
+	_map_semantics.configure(_navigation, owner_actor)
 
 func configure(record: Dictionary) -> void:
 	enabled = bool(record.get("aiEnabled", false))
@@ -354,6 +357,7 @@ func configure(record: Dictionary) -> void:
 	_navigation.configure(
 		prepared if prepared is BotNavigationModel else record.get("navigationGraph", {})
 	)
+	_map_semantics.configure(_navigation, actor)
 	_route_index = _nearest_route_index()
 	_route_direction = -1 if String(actor.get("team")) == "CT" else 1
 	_reset_weapon_ammo()
@@ -975,6 +979,10 @@ func get_snapshot() -> Dictionary:
 		"view_mode": _view.mode,
 		"view_yaw": _view.yaw,
 		"view_scan": _view.scan_enabled,
+		"space_class": (
+			String(_map_semantics.sample(actor.global_position).get("space_class", "room"))
+			if actor != null else "room"
+		),
 		"route_points": _route_points.size(),
 		"navigation_nodes": _navigation.points.size(),
 		"navigation_links": _navigation.link_count,
@@ -1076,6 +1084,7 @@ func _reset_runtime() -> void:
 	_watch_yaw = actor.rotation.y if actor != null else 0.0
 	if actor != null:
 		_view.reset(_watch_yaw)
+	_map_semantics.reset()
 	_combat.reset_runtime()
 	_navigation_path.clear()
 	_navigation_path_index = 0
@@ -1998,6 +2007,22 @@ func _tick_patrol(delta: float) -> void:
 		destination = _route_points[_route_index]
 	_move_toward(destination, delta)
 
+func _view_context() -> Dictionary:
+	var context := {"space": _map_semantics.sample(actor.global_position)}
+	var attention := _legal_attention_point()
+	if attention.is_finite():
+		context["attention_point"] = attention
+	return context
+
+
+func _legal_attention_point() -> Vector3:
+	if _perception.damage_seconds < 3.0 or _perception.heard_seconds < hearing_memory_seconds:
+		return _perception.last_known_position
+	if not _perception.teammate_reports.is_empty():
+		return _perception.nearest_report()
+	return Vector3.INF
+
+
 func _move_toward(destination: Vector3, delta: float, c4_recovery: bool = false) -> void:
 	if _navigation_state.is_blocked():
 		state = State.HOLD
@@ -2042,7 +2067,7 @@ func _move_toward(destination: Vector3, delta: float, c4_recovery: bool = false)
 	actor.call("set_ai_crouching", crouch)
 	actor.call("set_ai_walking", bool(_active_navigation_link.get("quiet", false)))
 	_watch_yaw = atan2(-direction.x, -direction.z)
-	_view.travel(direction, delta)
+	_view.travel(direction, delta, _view_context())
 	actor.call("apply_ai_navigation", direction, speed, steering_target.y, delta)
 
 func _stop(delta: float) -> void:
