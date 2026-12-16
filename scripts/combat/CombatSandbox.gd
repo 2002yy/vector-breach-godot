@@ -834,14 +834,18 @@ func _build_spawn_records(level_data: Dictionary) -> Array:
 		if not target_variant is Dictionary:
 			continue
 		var target := target_variant as Dictionary
-		records.append({
+		var target_record := {
 			"name": String(target.get("name", "敌方单位%d" % (index + 1))),
 			"x": float(target.get("x", 0.0)), "y": float(target.get("y", dummy_height)), "z": float(target.get("z", 0.0)),
 			"armor": int(target.get("armor", 0)), "helmet": bool(target.get("helmet", false)),
 			"team": String(target.get("team", "enemy")), "weapon": String(target.get("weapon", "rifle")),
 			"route": String(target.get("route", "")), "aiEnabled": bool(target.get("aiEnabled", true)),
-			"aiReactionTime": float(target.get("aiReactionTime", 0.34)),
-		})
+		}
+		# Only authored overrides may pin reaction time; a synthetic default would
+		# silently override GameState.bot_difficulty for the combatTargets side.
+		if target.has("aiReactionTime"):
+			target_record["aiReactionTime"] = float(target.get("aiReactionTime"))
+		records.append(target_record)
 	if not combat_targets.is_empty():
 		return _build_competitive_roster(records) if GameState.is_competitive_level() and GameState.match_phase != "inactive" else records
 	if use_spawn_points:

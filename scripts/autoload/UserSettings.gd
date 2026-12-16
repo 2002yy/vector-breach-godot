@@ -16,10 +16,30 @@ var dynamic_crosshair: bool = true
 var radar_range: float = 24.0
 var radar_rotates: bool = true
 var friendly_fire: bool = false
+## R61-D player AI configuration. "classic" keeps the original fixed AI
+## switches off; new modes opt into TeamBrain and/or BotDecision explicitly.
+const AI_MODES := ["classic", "team_brain", "bot_decision", "full"]
+const BOT_DIFFICULTIES := ["easy", "normal", "hard"]
+const BOT_PERSONALITY_MODES := ["off", "fixed", "mixed"]
+const BOT_PERSONALITIES := ["assault", "cautious", "cooperative"]
+var ai_mode: String = "classic"
+var bot_difficulty: String = "normal"
+var bot_personality_mode: String = "off"
+var bot_personality: String = "assault"
 
 func _ready() -> void:
 	load_settings()
 	apply_audio_volume()
+	apply_bot_settings_to_game_state()
+
+func apply_bot_settings_to_game_state() -> void:
+	GameState.team_brain_enabled = ai_mode in ["team_brain", "full"]
+	GameState.team_brain_t_enabled = ai_mode in ["team_brain", "full"]
+	GameState.team_brain_ct_enabled = ai_mode in ["team_brain", "full"]
+	GameState.bot_decision_enabled = ai_mode in ["bot_decision", "full"]
+	GameState.bot_difficulty = bot_difficulty
+	GameState.bot_personality_mode = bot_personality_mode
+	GameState.bot_personality = bot_personality
 
 func get_snapshot() -> Dictionary:
 	return {
@@ -33,6 +53,10 @@ func get_snapshot() -> Dictionary:
 		"friendly_fire": friendly_fire,
 		"ct_appearance": ct_appearance,
 		"t_appearance": t_appearance,
+		"ai_mode": ai_mode,
+		"bot_difficulty": bot_difficulty,
+		"bot_personality_mode": bot_personality_mode,
+		"bot_personality": bot_personality,
 	}
 
 func apply_snapshot(snapshot: Dictionary, persist: bool = true) -> void:
@@ -46,6 +70,18 @@ func apply_snapshot(snapshot: Dictionary, persist: bool = true) -> void:
 	friendly_fire = bool(snapshot.get("friendly_fire", friendly_fire))
 	ct_appearance = Appearance.sanitize(String(snapshot.get("ct_appearance", ct_appearance)), "CT")
 	t_appearance = Appearance.sanitize(String(snapshot.get("t_appearance", t_appearance)), "T")
+	if snapshot.has("ai_mode"):
+		var requested_ai := String(snapshot.get("ai_mode", ai_mode))
+		ai_mode = requested_ai if requested_ai in AI_MODES else "classic"
+	if snapshot.has("bot_difficulty"):
+		var requested_difficulty := String(snapshot.get("bot_difficulty", bot_difficulty))
+		bot_difficulty = requested_difficulty if requested_difficulty in BOT_DIFFICULTIES else "normal"
+	if snapshot.has("bot_personality_mode"):
+		var requested_mode := String(snapshot.get("bot_personality_mode", bot_personality_mode))
+		bot_personality_mode = requested_mode if requested_mode in BOT_PERSONALITY_MODES else "off"
+	if snapshot.has("bot_personality"):
+		var requested_personality := String(snapshot.get("bot_personality", bot_personality))
+		bot_personality = requested_personality if requested_personality in BOT_PERSONALITIES else "assault"
 	apply_audio_volume()
 	if persist:
 		save_settings()
@@ -72,6 +108,10 @@ func load_settings(path: String = SETTINGS_PATH) -> void:
 		"friendly_fire": config.get_value("match", "friendly_fire", friendly_fire),
 		"ct_appearance": config.get_value("appearance", "CT", ct_appearance),
 		"t_appearance": config.get_value("appearance", "T", t_appearance),
+		"ai_mode": config.get_value("ai", "mode", ai_mode),
+		"bot_difficulty": config.get_value("ai", "difficulty", bot_difficulty),
+		"bot_personality_mode": config.get_value("ai", "personality_mode", bot_personality_mode),
+		"bot_personality": config.get_value("ai", "personality", bot_personality),
 	}, false)
 
 func save_settings(path: String = SETTINGS_PATH) -> void:
@@ -86,4 +126,8 @@ func save_settings(path: String = SETTINGS_PATH) -> void:
 	config.set_value("match", "friendly_fire", friendly_fire)
 	config.set_value("appearance", "CT", ct_appearance)
 	config.set_value("appearance", "T", t_appearance)
+	config.set_value("ai", "mode", ai_mode)
+	config.set_value("ai", "difficulty", bot_difficulty)
+	config.set_value("ai", "personality_mode", bot_personality_mode)
+	config.set_value("ai", "personality", bot_personality)
 	config.save(path)

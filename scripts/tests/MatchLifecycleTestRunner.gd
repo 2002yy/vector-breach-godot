@@ -18,6 +18,7 @@ func _ready() -> void:
 	_run_test("gatehouse_competitive_roster_is_three_v_three", _test_gatehouse_roster)
 	_run_test("classic_five_v_five_roster_survives_halftime", _test_classic_roster)
 	_run_test("competitive_bot_reset_uses_economy_baseline", _test_competitive_bot_reset)
+	_run_test("spawn_records_preserve_profile_difficulty", _test_spawn_records_preserve_profile_difficulty)
 	_run_test("match_record_exports_json", _test_export)
 	if _failures.is_empty():
 		print("[MatchLifecycleTests] PASS (%d tests)" % _passes)
@@ -177,6 +178,36 @@ func _test_competitive_bot_reset() -> void:
 	_assert_equal(record.aiMoney, 800, "hard reset should restore competitive money")
 	_assert_equal((record.aiGrenades as Dictionary).get("he_grenade", -1), 0, "hard reset should clear grenades")
 	sandbox.free()
+
+func _test_spawn_records_preserve_profile_difficulty() -> void:
+	_start("T")
+	var data := {
+		"teamActors": [
+			{"name": "T1", "team": "T", "aiEnabled": true},
+			{"name": "T2", "team": "T", "aiEnabled": true, "aiReactionTime": 0.9},
+		],
+		"combatTargets": [
+			{"name": "CT1", "team": "CT", "aiEnabled": true},
+			{"name": "CT2", "team": "CT", "aiEnabled": true, "aiReactionTime": 0.9},
+		],
+	}
+	var sandbox := CombatSandboxScript.new()
+	var records := sandbox.call("_build_spawn_records", data) as Array
+	sandbox.free()
+	_assert_equal(records.size(), 4, "spawn records should keep all authored actors")
+	for record_variant in records:
+		var record := record_variant as Dictionary
+		var actor_name := String(record.get("name", ""))
+		if actor_name in ["T2", "CT2"]:
+			_assert_true(
+				record.has("aiReactionTime") and is_equal_approx(float(record.get("aiReactionTime")), 0.9),
+				"authored aiReactionTime override must be preserved"
+			)
+		else:
+			_assert_true(
+				not record.has("aiReactionTime"),
+				"synthetic default aiReactionTime must not override bot_difficulty for %s" % actor_name
+			)
 
 func _test_export() -> void:
 	_start()

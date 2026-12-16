@@ -46,6 +46,7 @@ func _run() -> void:
 		"kind": "bot_profile_controlled",
 		"engine_version": Engine.get_version_info().string,
 		"duels": await _run_duels(),
+		"duels_lethal": await _run_duels_lethal(),
 		"support_orders": await _run_support_orders(),
 		"weapon_purchases": await _run_weapon_purchases(),
 		"decision_matrix": _run_decision_matrix(),
@@ -95,6 +96,38 @@ func _cleanup(fixture: Dictionary) -> void:
 	await process_frame
 
 
+func _attach_combat_stats(actor: CharacterBody3D, stats: Dictionary) -> void:
+	actor.connect("ai_shot", func(result: Dictionary, _world_position: Vector3) -> void:
+		stats["shots_fired"] = int(stats.get("shots_fired", 0)) + 1
+		var damage_events: Array = result.get("damage_events", []) as Array
+		if damage_events.is_empty():
+			var single: Dictionary = result.get("damage_result", {}) as Dictionary
+			if not single.is_empty():
+				damage_events = [single]
+		var hit_any := false
+		for damage_variant in damage_events:
+			var damage := damage_variant as Dictionary
+			if not bool(damage.get("hit", false)):
+				continue
+			hit_any = true
+			stats["hits"] = int(stats.get("hits", 0)) + 1
+			stats["damage"] = int(stats.get("damage", 0)) + int(damage.get("damage", 0))
+			if bool(damage.get("headshot", false)):
+				stats["headshots"] = int(stats.get("headshots", 0)) + 1
+			if bool(damage.get("killed", false)) and String(damage.get("target_team", "")) != String(result.get("shooter_team", "")):
+				stats["kills"] = int(stats.get("kills", 0)) + 1
+		if hit_any:
+			stats["hitting_shots"] = int(stats.get("hitting_shots", 0)) + 1
+	)
+
+
+func _accuracy_of(stats: Dictionary) -> float:
+	var fired := int(stats.get("shots_fired", 0))
+	if fired <= 0:
+		return 0.0
+	return snappedf(float(stats.get("hitting_shots", 0)) / float(fired), 0.001)
+
+
 func _run_duels() -> Array:
 	var rows: Array = []
 	for difficulty in ["easy", "normal", "hard"]:
@@ -102,6 +135,8 @@ func _run_duels() -> Array:
 			var fixture := await _make_fixture()
 			var player: CharacterBody3D = fixture.player
 			var actor: CharacterBody3D = fixture.actor
+			var combat := {"shots_fired": 0, "hitting_shots": 0, "hits": 0, "damage": 0, "kills": 0, "headshots": 0}
+			_attach_combat_stats(actor, combat)
 			actor.call(
 				"configure_from_record",
 				{
@@ -135,9 +170,80 @@ func _run_duels() -> Array:
 				"repeat": repeat,
 				"reaction_time": float(profile.get("params", {}).get("reaction_time", 0.0)),
 				"aim_acquisition_time": float(profile.get("params", {}).get("aim_acquisition_time", 0.0)),
+				"actual_reaction_time": float(brain.get("reaction_time")),
+				"actual_aim_acquisition_time": float(brain.get("aim_acquisition_time")),
 				"first_shot_frame": first_shot,
 				"first_shot_latency_s": snappedf(float(first_shot) / 60.0, 0.001) if first_shot >= 0 else -1.0,
 				"shots_total": shots,
+				"shots_fired": int(combat.get("shots_fired", 0)),
+				"hitting_shots": int(combat.get("hitting_shots", 0)),
+				"hits": int(combat.get("hits", 0)),
+				"damage_total": int(combat.get("damage", 0)),
+				"headshots": int(combat.get("headshots", 0)),
+				"kills": int(combat.get("kills", 0)),
+				"accuracy": _accuracy_of(combat),
+			})
+			await _cleanup(fixture)
+	return rows
+
+
+func _run_duels_lethal() -> Array:
+	# Same moving target with real rifle damage (18) and no health reset:
+	# time-to-kill and accuracy are the actual combat outcome, unlike the
+	# invulnerable-target latency probe above.
+	var rows: Array = []
+	for difficulty in ["easy", "normal", "hard"]:
+		for repeat in range(2):
+			var fixture := await _make_fixture()
+			var player: CharacterBody3D = fixture.player
+			var actor: CharacterBody3D = fixture.actor
+			var combat := {"shots_fired": 0, "hitting_shots": 0, "hits": 0, "damage": 0, "kills": 0, "headshots": 0}
+			_attach_combat_stats(actor, combat)
+			actor.call(
+				"configure_from_record",
+				{
+					"name": "难度致死决斗机器人",
+					"team": "enemy",
+					"aiEnabled": true,
+					"aiDifficulty": difficulty,
+					"aiPersonalityMode": "off",
+					"aiProfileSeed": 41,
+				}
+			)
+			var brain: Node = actor.get_node("TacticalBotBrain")
+			(brain.get("_rng") as RandomNumberGenerator).seed = 1701 + repeat * 31
+			_round_manager.set_live()
+			var first_shot := -1
+			var kill_frame := -1
+			for frame in range(ENGAGE_FRAMES):
+				var seconds := float(frame) / 60.0
+				player.global_position = Vector3(3.0 * sin(TAU * seconds / 2.0), 1.05, 0.0)
+				await physics_frame
+				var snap: Dictionary = brain.call("get_snapshot")
+				var count := int(snap.get("shots", 0))
+				if count > 0 and first_shot < 0:
+					first_shot = frame
+				if bool(player.get("is_dead")) or int(_game.get("player_health")) <= 0:
+					kill_frame = frame
+					break
+			var profile: Dictionary = brain.get("bot_profile") as Dictionary
+			rows.append({
+				"difficulty": difficulty,
+				"repeat": repeat,
+				"reaction_time": float(profile.get("params", {}).get("reaction_time", 0.0)),
+				"aim_acquisition_time": float(profile.get("params", {}).get("aim_acquisition_time", 0.0)),
+				"first_shot_latency_s": snappedf(float(first_shot) / 60.0, 0.001) if first_shot >= 0 else -1.0,
+				"target_killed": kill_frame >= 0,
+				"kill_latency_s": snappedf(float(kill_frame) / 60.0, 0.001) if kill_frame >= 0 else -1.0,
+				"target_health_remaining": int(_game.get("player_health")),
+				"shots_total": int(brain.call("get_snapshot").get("shots", 0)),
+				"shots_fired": int(combat.get("shots_fired", 0)),
+				"hitting_shots": int(combat.get("hitting_shots", 0)),
+				"hits": int(combat.get("hits", 0)),
+				"damage_total": int(combat.get("damage", 0)),
+				"headshots": int(combat.get("headshots", 0)),
+				"kills": int(combat.get("kills", 0)),
+				"accuracy": _accuracy_of(combat),
 			})
 			await _cleanup(fixture)
 	return rows

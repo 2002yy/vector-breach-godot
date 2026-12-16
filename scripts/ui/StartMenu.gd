@@ -22,7 +22,25 @@ var _preview_camera: Camera3D
 var _static_background: TextureRect
 var _friendly_fire_toggle: CheckButton
 var _friendly_rule_note: Label
+var _ai_mode_select: OptionButton
+var _bot_difficulty_select: OptionButton
+var _bot_personality_select: OptionButton
 var _loading_active := false
+
+const AI_MODE_OPTIONS := [
+	["classic", "经典 AI（原有固定行为）"],
+	["team_brain", "新 AI · 团队脑"],
+	["bot_decision", "新 AI · 效用决策"],
+	["full", "新 AI · 团队脑 + 效用决策"],
+]
+const BOT_DIFFICULTY_OPTIONS := [["easy", "简单"], ["normal", "普通"], ["hard", "困难"]]
+const BOT_PERSONALITY_OPTIONS := [
+	["off", "关闭"],
+	["fixed:assault", "固定 · 突击"],
+	["fixed:cautious", "固定 · 谨慎"],
+	["fixed:cooperative", "固定 · 协作"],
+	["mixed", "混合阵容（每名 AI 按种子确定性分配）"],
+]
 
 @onready var title_label: Label = $MenuPanel/Margin/VBox/Title
 @onready var preview_rect: TextureRect = $MenuPanel/Margin/VBox/Preview
@@ -177,6 +195,32 @@ func _create_settings_panel() -> void:
 	appearance_hint.text = "所选外观用于你的第一人称袖子和手套。\n同队 AI 轮换三套角色外观。"
 	appearance_hint.add_theme_font_size_override("font_size", 16)
 	margin.get_child(0).add_child(appearance_hint)
+	var ai_heading := Label.new()
+	ai_heading.name = "AiSettingsHeading"
+	ai_heading.text = "AI 对局设置（更改后下一回合或下一场生效）"
+	ai_heading.add_theme_font_size_override("font_size", 17)
+	margin.get_child(0).add_child(ai_heading)
+	_ai_mode_select = _add_ai_option_row(
+		margin.get_child(0), "AI 模式", "AiMode", AI_MODE_OPTIONS
+	)
+	_bot_difficulty_select = _add_ai_option_row(
+		margin.get_child(0), "AI 难度", "BotDifficulty", BOT_DIFFICULTY_OPTIONS
+	)
+	_bot_personality_select = _add_ai_option_row(
+		margin.get_child(0), "AI 性格", "BotPersonality", BOT_PERSONALITY_OPTIONS
+	)
+	for control in [_ai_mode_select, _bot_difficulty_select, _bot_personality_select]:
+		control.item_selected.connect(func(_index: int) -> void: _emit_settings())
+	var ai_hint := Label.new()
+	ai_hint.name = "AiSettingsHint"
+	ai_hint.add_theme_font_size_override("font_size", 13)
+	ai_hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	ai_hint.text = (
+		"经典 AI 保留原有固定分工；新 AI 可选团队脑、效用决策或两者同开。\n"
+		+ "难度与性格对双方 AI 生效；混合阵容让每名 AI 按对局种子确定性分配性格，\n"
+		+ "难度、性格与武器分工相互独立；不改变血量、伤害、移动物理与视野规则。"
+	)
+	margin.get_child(0).add_child(ai_hint)
 	var close_button := Button.new()
 	close_button.text = "完成设置"
 	margin.get_child(0).add_child(close_button)
@@ -200,6 +244,25 @@ func _create_settings_panel() -> void:
 	$MenuPanel/Margin/VBox.add_child(settings_button)
 	$MenuPanel/Margin/VBox.move_child(settings_button, $MenuPanel/Margin/VBox/Buttons.get_index())
 	settings_button.pressed.connect(func() -> void: _toggle_settings(not _settings_panel.visible))
+
+func _add_ai_option_row(
+	parent: Control, label_text: String, control_name: String, options: Array
+) -> OptionButton:
+	var row := HBoxContainer.new()
+	row.name = control_name + "Row"
+	var label := Label.new()
+	label.text = label_text
+	label.custom_minimum_size.x = 160
+	row.add_child(label)
+	var choice := OptionButton.new()
+	choice.name = control_name
+	for item in options:
+		choice.add_item(String(item[1]))
+	choice.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	row.add_child(choice)
+	parent.add_child(row)
+	return choice
+
 
 func _toggle_settings(enabled: bool) -> void:
 	_settings_panel.visible = enabled
@@ -391,12 +454,50 @@ func _load_settings_controls(snapshot: Dictionary) -> void:
 		var key := "ct_appearance" if appearance_team == "CT" else "t_appearance"
 		var choices: Array = Appearance.PROFILES[appearance_team]
 		_appearance_choices[appearance_team].select(maxi(0, choices.find(snapshot.get(key, choices[0]))))
+	_select_option_by_id(
+		_ai_mode_select, AI_MODE_OPTIONS, String(snapshot.get("ai_mode", "classic")), 0
+	)
+	_select_option_by_id(
+		_bot_difficulty_select,
+		BOT_DIFFICULTY_OPTIONS,
+		String(snapshot.get("bot_difficulty", "normal")),
+		1
+	)
+	var personality_mode := String(snapshot.get("bot_personality_mode", "off"))
+	var personality_id := "off"
+	if personality_mode == "mixed":
+		personality_id = "mixed"
+	elif personality_mode == "fixed":
+		personality_id = "fixed:" + String(snapshot.get("bot_personality", "assault"))
+	_select_option_by_id(
+		_bot_personality_select, BOT_PERSONALITY_OPTIONS, personality_id, 0
+	)
 	_update_setting_labels()
+
+
+func _select_option_by_id(
+	choice: OptionButton, options: Array, option_id: String, fallback_index: int
+) -> void:
+	for index in range(options.size()):
+		if String(options[index][0]) == option_id:
+			choice.select(index)
+			return
+	choice.select(clampi(fallback_index, 0, maxi(0, options.size() - 1)))
 
 func _on_setting_control_changed(_value: float) -> void:
 	_emit_settings()
 
 func _emit_settings() -> void:
+	var personality_choice := String(
+		BOT_PERSONALITY_OPTIONS[_bot_personality_select.selected][0]
+	)
+	var personality_mode := personality_choice
+	var personality := "assault"
+	if personality_choice.begins_with("fixed:"):
+		personality_mode = "fixed"
+		personality = personality_choice.trim_prefix("fixed:")
+	elif personality_choice == "mixed":
+		personality_mode = "mixed"
 	var snapshot := {
 		"mouse_sensitivity_multiplier": sensitivity_slider.value,
 		"master_volume": volume_slider.value / 100.0,
@@ -408,6 +509,12 @@ func _emit_settings() -> void:
 		"friendly_fire": _friendly_fire_toggle.button_pressed,
 		"ct_appearance": Appearance.profile_for("CT", _appearance_choices["CT"].selected),
 		"t_appearance": Appearance.profile_for("T", _appearance_choices["T"].selected),
+		"ai_mode": String(AI_MODE_OPTIONS[_ai_mode_select.selected][0]),
+		"bot_difficulty": String(
+			BOT_DIFFICULTY_OPTIONS[_bot_difficulty_select.selected][0]
+		),
+		"bot_personality_mode": personality_mode,
+		"bot_personality": personality,
 	}
 	_update_setting_labels()
 	settings_changed.emit(snapshot)
