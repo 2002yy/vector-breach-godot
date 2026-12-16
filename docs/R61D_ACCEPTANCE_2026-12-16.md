@@ -174,5 +174,31 @@ R62-B 作为独立 PR 并行推进。默认仍为经典 AI（`team_brain_enabled
   RNG 重复或固定脚本目标再评估。
 - 设置面板只做了自动化交互/状态测试，尚未做人眼视觉截图验收；下一次导出
   候选前应补一次菜单视觉检查。
-- 本批未重新导出试玩包；下一次正式试玩包候选以本批合入后的 main 为源码基线，
-  导出与桌面入口切换留发布切片执行。
+- 正式试玩包候选已于 2026-12-16 以两批合入后的 main `6568b59` 导出到
+  `D:\VectorBreach\releases\VectorBreach-playtest-20261216-candidate`（见 §8）；
+  桌面入口未切换，`activation_allowed=false`，完整支持载荷/人工画面与真实
+  EXE 验收仍待发布切片。
+
+## 8. 下一次试玩包候选（2026-12-16 导出）
+
+- 源码基线：`6568b5975e307c9e059ef8cb587d3454c7f7c578`（R61-D #185 + R62-B
+  #186 均已合入 main）。
+- 候选目录：`D:\VectorBreach\releases\VectorBreach-playtest-20261216-candidate\candidate`。
+- 导出收据：`export-receipt.json`（`activation_allowed=false`、`resumed=false`）；
+  证据副本 `D:\AgentGamePipeline\evidence\r61d\release\`（`export-receipt.json`、
+  `acceptance.json`、`export-start.json`、`export.log`）。
+- 产物：
+
+| 文件 | 字节 | SHA-256 |
+| --- | ---: | --- |
+| `VectorBreach.exe` | 109,071,360 | `2b9f079a843397d8b441b762173dc5278c658e949ab7d8a0882696387e8780bd` |
+| `VectorBreach.pck` | 3,620,068,050 | `bb77e930158cabc279a43f3a0cebec174607fe546347257e9e4c8c5dff5fa729` |
+| `VectorBreach-radar.pck` | 1,634,192 | `c748845dd82e02e701ed18644c94a4add01480cfd0ab6e82f612dcdbc4463b98` |
+
+- 导出步骤 0–6 全部 exit 0：主 PCK/EXE、雷达原始包、布局描述/侧车、shipped
+  收据重建、侧车挂载 `SHIPPED_RADAR_READY slices=26`、出厂包验收
+  `PACKAGE_ACCEPTANCE_OK maps=3`（Inferno 891 组/4801 实例、Mirage 511/2396、
+  Dustline 503/1571，derived radar 9/9/8，AI 默认移动值全为正）。
+- 候选默认仍为经典 AI + 普通难度 + 无性格；设置面板已提供三种新 AI 组合与
+  难度/性格/混合阵容入口。未切换桌面入口，未做人工画面验收、完整支持载荷
+  元数据与真实 EXE 交互验收，`activation_allowed=false`。
