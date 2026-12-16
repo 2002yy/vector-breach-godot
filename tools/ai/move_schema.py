@@ -14,6 +14,9 @@ from pathlib import Path
 from typing import Any
 
 FEATURE_DIM = 94
+PROBE_DIRECTIONS = 8
+PROBE_RANGE = 3.0
+TRAINING_FEATURE_DIM = FEATURE_DIM + PROBE_DIRECTIONS
 ACTION_COUNT = 33
 DIRECTION_BINS = 16
 SPEED_TIERS = 2
@@ -22,43 +25,110 @@ SLOW_SPEED_SCALE = 0.6
 FAST_SPEED_SCALE = 1.0
 TAU = math.pi * 2.0
 
-MAP_IDS = ["gatehouse", "inferno-classic-local", "mirage-classic-local", "dustline-depths"]
+MAP_IDS = [
+    "gatehouse",
+    "inferno-classic-local",
+    "mirage-classic-local",
+    "dustline-depths",
+]
 WEAPON_IDS = ["rifle", "smg", "sniper", "shotgun", "pistol", "knife"]
 STATE_NAMES = [
-    "HOLD", "PATROL", "INVESTIGATE", "ACQUIRE", "ENGAGE",
-    "RELOAD", "OBJECTIVE", "HOLD_ANGLE", "RETREAT",
+    "HOLD",
+    "PATROL",
+    "INVESTIGATE",
+    "ACQUIRE",
+    "ENGAGE",
+    "RELOAD",
+    "OBJECTIVE",
+    "HOLD_ANGLE",
+    "RETREAT",
 ]
 SPACE_CLASSES = ["corridor", "room", "open"]
 
-LEGAL_KEYS = {"map_id", "self", "teammates", "perception", "map_semantics", "task"}
+LEGAL_KEYS = {
+    "map_id",
+    "self",
+    "teammates",
+    "perception",
+    "map_semantics",
+    "obstacle_probes",
+    "task",
+}
 SELF_KEYS = {
-    "team", "alive", "position", "velocity", "yaw", "health", "max_health",
-    "crouching", "walking", "weapon_id", "ammo_ratio", "reserve_ratio",
-    "bomb_carrier", "defuse_kit",
+    "team",
+    "alive",
+    "position",
+    "velocity",
+    "yaw",
+    "health",
+    "max_health",
+    "crouching",
+    "walking",
+    "weapon_id",
+    "ammo_ratio",
+    "reserve_ratio",
+    "bomb_carrier",
+    "defuse_kit",
 }
 TEAMMATE_KEYS = {"name", "position", "velocity", "yaw", "alive"}
 PERCEPTION_KEYS = {
-    "visible", "enemy_visible_position", "target_distance", "visible_seconds",
-    "lost_sight_seconds", "has_last_known", "last_known_position",
-    "heard_seconds", "damage_seconds", "damage_position", "danger_events",
+    "visible",
+    "enemy_visible_position",
+    "target_distance",
+    "visible_seconds",
+    "lost_sight_seconds",
+    "has_last_known",
+    "last_known_position",
+    "heard_seconds",
+    "damage_seconds",
+    "damage_position",
+    "danger_events",
     "teammate_reports",
 }
 DANGER_KEYS = {"position", "intensity", "radius", "remaining"}
 REPORT_KEYS = {"position", "remaining"}
 SEMANTICS_KEYS = {
-    "space_class", "openness", "width", "nav_degree", "junction", "look_yaw",
-    "cover_near", "transitioned",
+    "space_class",
+    "openness",
+    "width",
+    "nav_degree",
+    "junction",
+    "look_yaw",
+    "cover_near",
+    "transitioned",
 }
 TASK_KEYS = {
-    "state", "objective_role", "objective_target", "bomb_carrier",
-    "decision_action", "decision_intent", "executed_action",
-    "utility_decisions", "team_order_active", "team_order_role",
-    "team_order_site", "team_order_target", "team_order_version",
+    "state",
+    "objective_role",
+    "objective_target",
+    "bomb_carrier",
+    "decision_action",
+    "decision_intent",
+    "executed_action",
+    "utility_decisions",
+    "team_order_active",
+    "team_order_role",
+    "team_order_site",
+    "team_order_target",
+    "team_order_version",
 }
 TOP_LEVEL_KEYS = {
-    "schema", "match_id", "seed", "round", "step", "frame", "sim_time",
-    "sample_hz", "level", "actor_name", "actor_team", "legal", "intent",
-    "motion", "audit", "oracle",
+    "schema",
+    "match_id",
+    "seed",
+    "round",
+    "step",
+    "frame",
+    "sim_time",
+    "sample_hz",
+    "level",
+    "actor_name",
+    "actor_team",
+    "legal",
+    "intent",
+    "motion",
+    "audit",
+    "oracle",
 }
 
 
@@ -82,7 +152,9 @@ def _safe_ratio(value: float, maximum: float) -> float:
     return _clamp01(value / maximum)
 
 
-def encode_action(direction: list[float] | tuple[float, float], speed: float, move_speed: float) -> dict:
+def encode_action(
+    direction: list[float] | tuple[float, float], speed: float, move_speed: float
+) -> dict:
     dx = float(direction[0]) if direction else 0.0
     dz = float(direction[1]) if len(direction) > 1 else 0.0
     planar = math.hypot(dx, dz)
@@ -102,7 +174,9 @@ def encode_action(direction: list[float] | tuple[float, float], speed: float, mo
     return {
         "action": action,
         "stay": stay,
-        "direction": [0.0, 0.0] if stay else [round(dx / planar, 4), round(dz / planar, 4)],
+        "direction": [0.0, 0.0]
+        if stay
+        else [round(dx / planar, 4), round(dz / planar, 4)],
         "speed": round(float(speed), 3),
         "speed_ratio": round(ratio, 3),
         "speed_tier": "still" if stay else ("slow" if tier == 0 else "fast"),
@@ -113,7 +187,13 @@ def encode_action(direction: list[float] | tuple[float, float], speed: float, mo
 
 def decode_action(action: int) -> dict:
     if action <= 0 or action >= ACTION_COUNT:
-        return {"stay": True, "direction": [0.0, 0.0], "speed_scale": 0.0, "sector": -1, "speed_tier": -1}
+        return {
+            "stay": True,
+            "direction": [0.0, 0.0],
+            "speed_scale": 0.0,
+            "sector": -1,
+            "speed_tier": -1,
+        }
     index = int(action) - 1
     sector = index // SPEED_TIERS
     tier = index % SPEED_TIERS
@@ -143,18 +223,27 @@ def extract_features(legal_or_record: dict) -> list[float]:
     pos = _vec3(self_data.get("position"))
     vel = _vec3(self_data.get("velocity"))
     yaw = float(self_data.get("yaw", 0.0))
-    features.extend([
-        pos[0] / 50.0, pos[2] / 50.0, pos[1] / 10.0,
-        vel[0] / 6.0, vel[2] / 6.0,
-        math.sin(yaw), math.cos(yaw),
-        _safe_ratio(float(self_data.get("health", 0.0)), float(self_data.get("max_health", 100.0))),
-        1.0 if bool(self_data.get("crouching", False)) else 0.0,
-        1.0 if bool(self_data.get("walking", False)) else 0.0,
-        1.0 if bool(self_data.get("bomb_carrier", False)) else 0.0,
-        1.0 if bool(self_data.get("defuse_kit", False)) else 0.0,
-        _clamp01(float(self_data.get("ammo_ratio", 0.0))),
-        _clamp01(float(self_data.get("reserve_ratio", 0.0))),
-    ])
+    features.extend(
+        [
+            pos[0] / 50.0,
+            pos[2] / 50.0,
+            pos[1] / 10.0,
+            vel[0] / 6.0,
+            vel[2] / 6.0,
+            math.sin(yaw),
+            math.cos(yaw),
+            _safe_ratio(
+                float(self_data.get("health", 0.0)),
+                float(self_data.get("max_health", 100.0)),
+            ),
+            1.0 if bool(self_data.get("crouching", False)) else 0.0,
+            1.0 if bool(self_data.get("walking", False)) else 0.0,
+            1.0 if bool(self_data.get("bomb_carrier", False)) else 0.0,
+            1.0 if bool(self_data.get("defuse_kit", False)) else 0.0,
+            _clamp01(float(self_data.get("ammo_ratio", 0.0))),
+            _clamp01(float(self_data.get("reserve_ratio", 0.0))),
+        ]
+    )
     features.extend(_one_hot(str(self_data.get("weapon_id", "")), WEAPON_IDS))
     task = legal.get("task", {}) or {}
     features.extend(_one_hot(str(task.get("state", "")), STATE_NAMES))
@@ -165,7 +254,13 @@ def extract_features(legal_or_record: dict) -> list[float]:
     features.append(1.0 if has_objective else 0.0)
     if has_objective:
         target = _vec3(objective_target)
-        features.extend([(target[0] - pos[0]) / 50.0, (target[2] - pos[2]) / 50.0, (target[1] - pos[1]) / 10.0])
+        features.extend(
+            [
+                (target[0] - pos[0]) / 50.0,
+                (target[2] - pos[2]) / 50.0,
+                (target[1] - pos[1]) / 10.0,
+            ]
+        )
     else:
         features.extend([0.0, 0.0, 0.0])
     order_target = task.get("team_order_target", None)
@@ -193,19 +288,28 @@ def extract_features(legal_or_record: dict) -> list[float]:
     has_enemy_pos = visible and isinstance(enemy_pos, list) and len(enemy_pos) >= 3
     if has_enemy_pos:
         enemy = _vec3(enemy_pos)
-        features.extend([(enemy[0] - pos[0]) / 50.0, (enemy[2] - pos[2]) / 50.0, (enemy[1] - pos[1]) / 10.0])
+        features.extend(
+            [
+                (enemy[0] - pos[0]) / 50.0,
+                (enemy[2] - pos[2]) / 50.0,
+                (enemy[1] - pos[1]) / 10.0,
+            ]
+        )
     else:
         features.extend([0.0, 0.0, 0.0])
     target_distance = perception.get("target_distance", None)
     features.append(
         _clamp01(float(target_distance) / 50.0)
-        if visible and target_distance is not None else 0.0
+        if visible and target_distance is not None
+        else 0.0
     )
     features.append(_clamp01(float(perception.get("visible_seconds", 0.0)) / 2.0))
     features.append(_clamp01(float(perception.get("lost_sight_seconds", 999.0)) / 5.0))
     has_last_known = bool(perception.get("has_last_known", False))
     last_known = perception.get("last_known_position", None)
-    has_last_known = has_last_known and isinstance(last_known, list) and len(last_known) >= 3
+    has_last_known = (
+        has_last_known and isinstance(last_known, list) and len(last_known) >= 3
+    )
     features.append(1.0 if has_last_known else 0.0)
     if has_last_known:
         known = _vec3(last_known)
@@ -222,18 +326,24 @@ def extract_features(legal_or_record: dict) -> list[float]:
         if not isinstance(event, dict):
             continue
         event_pos = _vec3(event.get("position"))
-        distance = (event_pos[0] - pos[0]) ** 2 + (event_pos[1] - pos[1]) ** 2 + (event_pos[2] - pos[2]) ** 2
+        distance = (
+            (event_pos[0] - pos[0]) ** 2
+            + (event_pos[1] - pos[1]) ** 2
+            + (event_pos[2] - pos[2]) ** 2
+        )
         if distance < nearest_danger_distance:
             nearest_danger_distance = distance
             nearest_danger = event
     if nearest_danger is not None:
         event_pos = _vec3(nearest_danger.get("position"))
-        features.extend([
-            (event_pos[0] - pos[0]) / 50.0,
-            (event_pos[2] - pos[2]) / 50.0,
-            _clamp01(float(nearest_danger.get("intensity", 0.0))),
-            _clamp01(float(nearest_danger.get("remaining", 0.0)) / 5.0),
-        ])
+        features.extend(
+            [
+                (event_pos[0] - pos[0]) / 50.0,
+                (event_pos[2] - pos[2]) / 50.0,
+                _clamp01(float(nearest_danger.get("intensity", 0.0))),
+                _clamp01(float(nearest_danger.get("remaining", 0.0)) / 5.0),
+            ]
+        )
     else:
         features.extend([0.0, 0.0, 0.0, 0.0])
     reports = perception.get("teammate_reports", []) or []
@@ -244,17 +354,23 @@ def extract_features(legal_or_record: dict) -> list[float]:
         if not isinstance(report, dict):
             continue
         report_pos = _vec3(report.get("position"))
-        distance = (report_pos[0] - pos[0]) ** 2 + (report_pos[1] - pos[1]) ** 2 + (report_pos[2] - pos[2]) ** 2
+        distance = (
+            (report_pos[0] - pos[0]) ** 2
+            + (report_pos[1] - pos[1]) ** 2
+            + (report_pos[2] - pos[2]) ** 2
+        )
         if distance < nearest_report_distance:
             nearest_report_distance = distance
             nearest_report = report
     if nearest_report is not None:
         report_pos = _vec3(nearest_report.get("position"))
-        features.extend([
-            (report_pos[0] - pos[0]) / 50.0,
-            (report_pos[2] - pos[2]) / 50.0,
-            _clamp01(float(nearest_report.get("remaining", 0.0)) / 4.5),
-        ])
+        features.extend(
+            [
+                (report_pos[0] - pos[0]) / 50.0,
+                (report_pos[2] - pos[2]) / 50.0,
+                _clamp01(float(nearest_report.get("remaining", 0.0)) / 4.5),
+            ]
+        )
     else:
         features.extend([0.0, 0.0, 0.0])
     teammates = legal.get("teammates", []) or []
@@ -263,17 +379,44 @@ def extract_features(legal_or_record: dict) -> list[float]:
             mate = teammates[slot] or {}
             mate_pos = _vec3(mate.get("position"))
             mate_vel = _vec3(mate.get("velocity"))
-            features.extend([
-                1.0 if bool(mate.get("alive", False)) else 0.0,
-                (mate_pos[0] - pos[0]) / 50.0,
-                (mate_pos[2] - pos[2]) / 50.0,
-                mate_vel[0] / 6.0,
-                mate_vel[2] / 6.0,
-            ])
+            features.extend(
+                [
+                    1.0 if bool(mate.get("alive", False)) else 0.0,
+                    (mate_pos[0] - pos[0]) / 50.0,
+                    (mate_pos[2] - pos[2]) / 50.0,
+                    mate_vel[0] / 6.0,
+                    mate_vel[2] / 6.0,
+                ]
+            )
         else:
             features.extend([0.0, 0.0, 0.0, 0.0, 0.0])
     if len(features) != FEATURE_DIM:
-        raise ValueError(f"feature dimension mismatch: {len(features)} != {FEATURE_DIM}")
+        raise ValueError(
+            f"feature dimension mismatch: {len(features)} != {FEATURE_DIM}"
+        )
+    return [float(value) for value in features]
+
+
+def extract_training_features(legal_or_record: dict) -> list[float]:
+    """R62-D training feature vector: R62-B 94-dim base + per-direction probes.
+
+    Keeps the R62-B 94-dim extract_features() byte-compatible while exposing
+    the 8 static obstacle probe distances from MovementTrainingEnv's legal
+    observation (`obstacle_probes`). Missing probes degrade to 0.0.
+    """
+    if "legal" in legal_or_record and isinstance(legal_or_record["legal"], dict):
+        legal = legal_or_record["legal"]
+    else:
+        legal = legal_or_record
+    features = extract_features(legal)
+    probes = legal.get("obstacle_probes", []) or []
+    for index in range(PROBE_DIRECTIONS):
+        value = float(probes[index]) if index < len(probes) else 0.0
+        features.append(_clamp01(value / PROBE_RANGE))
+    if len(features) != TRAINING_FEATURE_DIM:
+        raise ValueError(
+            f"training feature dimension mismatch: {len(features)} != {TRAINING_FEATURE_DIM}"
+        )
     return [float(value) for value in features]
 
 
@@ -291,14 +434,31 @@ def validate_legal(legal: dict) -> None:
         raise ValueError("oracle/omniscient keys must not appear inside legal")
     _validate_keys(legal.get("self", {}), SELF_KEYS, "legal.self")
     _validate_keys(legal.get("task", {}), TASK_KEYS, "legal.task")
-    _validate_keys(legal.get("map_semantics", {}), SEMANTICS_KEYS, "legal.map_semantics")
+    _validate_keys(
+        legal.get("map_semantics", {}), SEMANTICS_KEYS, "legal.map_semantics"
+    )
     _validate_keys(legal.get("perception", {}), PERCEPTION_KEYS, "legal.perception")
-    for index, event in enumerate(legal.get("perception", {}).get("danger_events", []) or []):
+    for index, event in enumerate(
+        legal.get("perception", {}).get("danger_events", []) or []
+    ):
         _validate_keys(event, DANGER_KEYS, f"legal.perception.danger_events[{index}]")
-    for index, report in enumerate(legal.get("perception", {}).get("teammate_reports", []) or []):
-        _validate_keys(report, REPORT_KEYS, f"legal.perception.teammate_reports[{index}]")
+    for index, report in enumerate(
+        legal.get("perception", {}).get("teammate_reports", []) or []
+    ):
+        _validate_keys(
+            report, REPORT_KEYS, f"legal.perception.teammate_reports[{index}]"
+        )
     for index, mate in enumerate(legal.get("teammates", []) or []):
         _validate_keys(mate, TEAMMATE_KEYS, f"legal.teammates[{index}]")
+    if "obstacle_probes" in legal:
+        probes = legal.get("obstacle_probes")
+        if not isinstance(probes, list) or len(probes) != PROBE_DIRECTIONS:
+            raise ValueError(
+                f"legal.obstacle_probes must be a list of {PROBE_DIRECTIONS} numbers"
+            )
+        for index, value in enumerate(probes):
+            if not isinstance(value, (int, float)) or isinstance(value, bool):
+                raise ValueError(f"legal.obstacle_probes[{index}] must be numeric")
 
 
 def validate_record(record: dict) -> None:
@@ -330,17 +490,23 @@ def load_jsonl(path: Path) -> list[dict]:
     return records
 
 
-def split_matches(records: list[dict], test_matches: set[str] | None = None) -> tuple[list[dict], list[dict], list[str]]:
+def split_matches(
+    records: list[dict], test_matches: set[str] | None = None
+) -> tuple[list[dict], list[dict], list[str]]:
     """Split by complete match/seed — never by adjacent frames."""
     match_ids = sorted({str(record["match_id"]) for record in records})
     if test_matches is None:
         if len(match_ids) < 2:
             raise ValueError("need at least two matches for a match-level split")
         test_matches = {match_ids[-1]}
-    train = [record for record in records if str(record["match_id"]) not in test_matches]
+    train = [
+        record for record in records if str(record["match_id"]) not in test_matches
+    ]
     test = [record for record in records if str(record["match_id"]) in test_matches]
     if not train or not test:
-        raise ValueError(f"split produced empty side: matches={match_ids} test={sorted(test_matches)}")
+        raise ValueError(
+            f"split produced empty side: matches={match_ids} test={sorted(test_matches)}"
+        )
     return train, test, match_ids
 
 
@@ -353,15 +519,38 @@ if __name__ == "__main__":
         decoded = decode_action(encoded["action"])
         assert decoded["sector"] == sector and decoded["speed_tier"] == 1
     assert encode_action([0.0, 0.0], 0.0, 5.4)["action"] == 0
-    assert extract_features({"map_id": "gatehouse"}) and len(extract_features({"map_id": "gatehouse"})) == FEATURE_DIM
+    assert (
+        extract_features({"map_id": "gatehouse"})
+        and len(extract_features({"map_id": "gatehouse"})) == FEATURE_DIM
+    )
     try:
-        validate_legal({"map_id": "gatehouse", "oracle": {}, "self": {}, "task": {}, "map_semantics": {}, "perception": {}})
+        validate_legal(
+            {
+                "map_id": "gatehouse",
+                "oracle": {},
+                "self": {},
+                "task": {},
+                "map_semantics": {},
+                "perception": {},
+            }
+        )
         raise AssertionError("oracle inside legal must be rejected")
     except ValueError:
         pass
-    base = {"legal": {"map_id": "gatehouse", "self": {}, "task": {}, "map_semantics": {}, "perception": {}}, "oracle": {"actors": []}}
+    base = {
+        "legal": {
+            "map_id": "gatehouse",
+            "self": {},
+            "task": {},
+            "map_semantics": {},
+            "perception": {},
+        },
+        "oracle": {"actors": []},
+    }
     features_a = extract_features(base)
     scrambled = json.loads(json.dumps(base))
     scrambled["oracle"]["actors"] = [{"team": "CT", "position": [9.0, 1.0, -7.0]}]
-    assert features_a == extract_features(scrambled), "oracle must never change features"
+    assert features_a == extract_features(scrambled), (
+        "oracle must never change features"
+    )
     print("MOVE_SCHEMA_OK dim=", FEATURE_DIM, "actions=", ACTION_COUNT)

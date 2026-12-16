@@ -2,7 +2,7 @@ extends SceneTree
 ## Persistent localhost TCP server for MovementTrainingEnv (R62-C).
 ##
 ## Protocol: one JSON object per line request/response.
-##   {"cmd":"reset","seed":123,"mode":"fast"}  -> {"ok":true,"observation":{...},"info":{...}}
+##   {"cmd":"reset","seed":123,"mode":"fast","level":"L2"} -> {"ok":true,"observation":{...},"info":{...}}
 ##   {"cmd":"step","action":17,"frames":8}      -> {"ok":true,"observation":{...},"reward":...,"terminated":...,"truncated":...,"info":{...}}
 ##   {"cmd":"ping"}                             -> {"ok":true,"pong":true}
 ##   {"cmd":"close"}                            -> {"ok":true}; server exits
@@ -13,11 +13,15 @@ extends SceneTree
 
 const EnvScript = preload("res://scripts/training/MovementTrainingEnv.gd")
 
+const IDLE_SPIN_FRAMES := 30
+const IDLE_SLEEP_MSEC := 2
+
 var _env: Node3D
 var _server := TCPServer.new()
 var _peer: StreamPeerTCP
 var _buffer := ""
 var _port := 45871
+var _idle_frames := 0
 
 
 func _initialize() -> void:
@@ -52,6 +56,9 @@ func _run() -> void:
 				_peer = _server.take_connection()
 				_peer.set_no_delay(true)
 				_buffer = ""
+				_idle_frames = 0
+			else:
+				_idle_wait()
 			continue
 		_peer.poll()
 		if _peer.get_status() != StreamPeerTCP.STATUS_CONNECTED:
@@ -64,6 +71,10 @@ func _run() -> void:
 			if int(chunk_result[0]) == OK:
 				var chunk: PackedByteArray = chunk_result[1] as PackedByteArray
 				_buffer += chunk.get_string_from_utf8()
+		if available <= 0 and _buffer.find("\n") < 0:
+			_idle_wait()
+		else:
+			_idle_frames = 0
 		while _buffer.find("\n") >= 0:
 			var newline := _buffer.find("\n")
 			var line := _buffer.substr(0, newline).strip_edges()
@@ -79,7 +90,12 @@ func _run() -> void:
 			if command == "ping":
 				_send({"ok": true, "pong": true})
 			elif command == "reset":
-				var result: Dictionary = await _env.call("reset", int(dict.get("seed", 0)), String(dict.get("mode", "fast")))
+				var result: Dictionary = await _env.call(
+					"reset",
+					int(dict.get("seed", 0)),
+					String(dict.get("mode", "fast")),
+					String(dict.get("level", "r62c"))
+				)
 				result["ok"] = true
 				_send(result)
 			elif command == "step":
@@ -98,6 +114,15 @@ func _run() -> void:
 				_send({"ok": false, "error": "unknown_command"})
 		if _peer == null:
 			continue
+
+
+func _idle_wait() -> void:
+	# Headless fixed-fps loops spin at full CPU when idle. Spin briefly so
+	# request/response gaps during rollout stay low-latency, then yield so
+	# Python PPO updates and evaluations are not starved by idle env servers.
+	_idle_frames += 1
+	if _idle_frames >= IDLE_SPIN_FRAMES:
+		OS.delay_msec(IDLE_SLEEP_MSEC)
 
 
 func _send(payload: Dictionary) -> void:
