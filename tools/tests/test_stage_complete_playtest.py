@@ -64,6 +64,8 @@ class CompleteStageTests(unittest.TestCase):
         self.assertNotIn("c9b6d868", guidance)
         self.assertNotIn("298", guidance)
         self.assertNotIn("2026-10-26", guidance)
+        self.assertIn("默认经典 AI", guidance)
+        self.assertIn("学习型移动仍为实验功能", guidance)
 
     def test_tampered_support_rejected_before_copy(self):
         (self.old / "角色环境候选.cmd").write_bytes(b"tampered")

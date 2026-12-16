@@ -149,6 +149,23 @@ T ELIMINATION、0 真实失败、每回合 1–4 次安全回退、目标存活 
 `R62B_LEARNED_MOVE_EXPERIMENT_2026-12-16.md`。`TacticalBotTests` 56 PASS、
 `test_move_schema.py` 3 passed。
 
+20261216 试玩版本发布（`release/20261216-playtest`，2026-12-16）：
+完整支持载荷/元数据/导出收据经 `stage_complete_playtest.py` 补齐，并在
+`6568b59` 上用 `verify_playtest_candidate.py` 通过 44 文件/26 切片/
+`activation_allowed=false` 门闸。真实候选 EXE P0 验收通过：启动、三图
+（Inferno/Mirage/Dustline）真实加载与雷达、购买/C4/射击/暂停返回、设置界面
+（AI 模式/难度/性格/混合阵容）截图、持久化重启验证、打包运行时实际生效
+（full/hard/mixed 下 5 bot reaction 0.22/aim 0.20/混合性格）、Gatehouse 连续
+2 回合、死亡观战与 C4 携带状态、0 `SCRIPT ERROR`；证据
+`D:\AgentGamePipeline\evidence\r61d\release\acceptance\` 与
+`release-acceptance.json`，详见 `RELEASE_PLAYTEST_2026-12-16.md`。
+已切换桌面普通/环境入口（旧入口同目录备份）与 `current-playable.json`
+（备份 `.bak-20261216T1930`）；旧 20261213 大包按单包策略退役到
+`releases\_archive\VectorBreach-playtest-20261213-retired-20261216\`（16 份收据/
+日志/说明，删除 5.16GB 二进制，可按 `578cd77` 重建）；`KEEP_LIST.md` 已更新
+并备份。默认保持经典 AI，新 AI 可选，学习型移动保持实验关闭；未重新导出主包。
+`activation_allowed=false` 工具约束保留，人工验收以 `release_acceptance` 为准。
+
 ## 前批：R60-C 职责解耦（已关闭，2026-12-14）
 
 第一切片：任务身份（`avoid_key`、`plan_stale` 不耗预算、换目标更新 `task_key`）。
