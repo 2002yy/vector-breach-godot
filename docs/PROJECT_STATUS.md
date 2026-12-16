@@ -166,6 +166,24 @@ T ELIMINATION、0 真实失败、每回合 1–4 次安全回退、目标存活 
 并备份。默认保持经典 AI，新 AI 可选，学习型移动保持实验关闭；未重新导出主包。
 `activation_allowed=false` 工具约束保留，人工验收以 `release_acceptance` 为准。
 
+R62-C 强化学习快速模拟基础设施（`r62c/rl-sim-infra`，2026-12-16）：
+P0 实测 headless fixed-fps 60：轻量移动训练环境 3510.9 物理帧/现实秒
+（58.5× 模拟、438.9 个 8 Hz 步/秒、快重置 0.73 ms vs 重建 129.13 ms、
+峰值 431 MB）；Gatehouse 真实 Main 382.1 帧/秒（6.37×、50.9 步/秒、
+回合重开 571.6 ms、1.30 GB）；Inferno 经典图 160.2 帧/秒（2.67×、
+21.4 步/秒、加载 14.0 s、重开 11.2 s、3.38 GB）。P1 新增
+`MovementTrainingEnv.gd`（真实 TacticalActor 物理/共享 MovementPolicy、
+33 动作、8 物理帧/步、合法静态观测、fast/reload reset）、持久 TCP 服务
+`movement_env_server.gd` 与 Gymnasium 风格 `movement_env_client.py`。
+P2 fast/reload 同 seed/动作观测·奖励·位置最大差 0.0、规则 20 seeds 两模式
+100% 到达；未启动多进程并行。P3 首次 PPO（8000 步，CPU torch，无新依赖）：
+held-out 40 seeds 规则 97.5%、随机 0%、R62-B 模仿 MLP 零样本 0%、
+规则演示 BC warm-start 12.5%、PPO 从零 12.5%、BC warm-start+PPO **35%**
+（训练 seed 63%、约 294 步/秒、墙钟 27.2 s）；仍远低于规则 AI，不作超越
+或泛化结论。测试 `test_movement_env.py` 1 passed / Godot 19 checks。
+证据 `D:\AgentGamePipeline\evidence\r62c\`，见
+`R62C_RL_SIM_INFRA_2026-12-16.md`。默认 AI/发布包不变。
+
 ## 前批：R60-C 职责解耦（已关闭，2026-12-14）
 
 第一切片：任务身份（`avoid_key`、`plan_stale` 不耗预算、换目标更新 `task_key`）。
