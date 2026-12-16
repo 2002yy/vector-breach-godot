@@ -124,6 +124,24 @@ BotDecision/both）24 回合 + 难度 easy/hard 6 回合 + 性格 4 回合，共
 `D:\AgentGamePipeline\evidence\r61d\`，见 `R61D_ACCEPTANCE_2026-12-16.md`。
 未重新导出试玩包；R62-B 独立 PR 并行。
 
+R62-B 学习型移动小实验（`r62b/learned-move`，2026-12-16）：采集 8 Hz 合法感知
+轨迹（Gatehouse 3 seed ×3 回合 = 9 回合 / 10,439 条 / ~29.5 MB），严格区分
+legal/intent/motion 与审计 oracle，白名单与 oracle 不变性拒绝隐藏敌人泄漏。
+按完整 seed 切分（训练 seed1+2 6,919、测试 seed3 3,520）：无参数多数基线
+top1 22.16%/top5 71.99%；21,633 参数小 MLP top1 81.82%/top5 96.28%；
+80,033 参数较大 MLP top1 84.80%/top5 96.90%；分布 KL 13.77→0.0079；按预设
+判据跳过 ≤50 万 Transformer。ONNX Runtime CPU batch10 中位 0.014 ms、与
+PyTorch 最大概率差 1.7e-5；GDScript 小模型 batch1/5/10 中位 0.55/2.80/5.58 ms
+（p95 5.36/11.16 ms），与 Python 12 用例 top-match 12/12、最大差 3.7e-5。
+单机器人闭环（Gatehouse seed1/2 各 2 回合 learned vs rule）：learned 4/4
+T ELIMINATION、0 真实失败、每回合 1–4 次安全回退、目标存活 4/4（rule 2/4）；
+帧 mean 2.47/P95 5.81/P99 11.17 ms、8 Hz 批量推理 mean 4.45/P95 7.58 ms、
+路径查询未见上升；样本仅 4 回合且为规则 AI 蒸馏，不作胜率或类人结论。
+学习移动默认关闭、未进 UI/未部署大模型/未下载外部数据集/未重导出。
+证据 `D:\AgentGamePipeline\evidence\r62b\`，见
+`R62B_LEARNED_MOVE_EXPERIMENT_2026-12-16.md`。`TacticalBotTests` 56 PASS、
+`test_move_schema.py` 3 passed。
+
 ## 前批：R60-C 职责解耦（已关闭，2026-12-14）
 
 第一切片：任务身份（`avoid_key`、`plan_stale` 不耗预算、换目标更新 `task_key`）。

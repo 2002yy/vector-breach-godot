@@ -12,6 +12,7 @@ const BotViewControl = preload("res://scripts/ai/BotViewControl.gd")
 const BotMapSemantics = preload("res://scripts/ai/BotMapSemantics.gd")
 const BotProfile = preload("res://scripts/ai/BotProfile.gd")
 const BotDecision = preload("res://scripts/ai/BotDecision.gd")
+const LearnedMovePolicyScript = preload("res://scripts/ai/LearnedMovePolicy.gd")
 
 var _failures: PackedStringArray = []
 var _passes: int = 0
@@ -33,6 +34,7 @@ func _ready() -> void:
 	await _run_test("multirate_schedule_staggers_perception_and_decision", _test_multirate_schedule)
 	await _run_test("schedule_emergency_events_and_real_time_timers", _test_schedule_emergency_and_timers)
 	await _run_test("bot_profile_difficulty_personality_and_weapon", _test_bot_profile)
+	await _run_test("learned_move_feature_parity_override_and_fallback", _test_learned_move_policy)
 	await _run_test("bot_configuration_uses_route_and_classic_timing", _test_bot_configuration_uses_route_and_classic_timing)
 	await _run_test("freeze_holds_then_live_patrols", _test_freeze_holds_then_live_patrols)
 	await _run_test("long_navigation_edge_preserves_forward_progress", _test_long_navigation_edge)
@@ -732,6 +734,85 @@ func _test_bot_profile() -> void:
 	GameState.bot_difficulty = previous_difficulty
 	GameState.bot_personality_mode = previous_personality_mode
 	GameState.bot_personality = previous_personality
+	await _cleanup_fixture(fixture)
+
+
+func _test_learned_move_policy() -> void:
+	# Python/GDScript feature parity fixture (oracle intentionally omitted).
+	var fixture_path := "res://tools/authoring/fixtures/learned_move_feature_parity.json"
+	_assert_true(FileAccess.file_exists(fixture_path), "feature parity fixture must exist")
+	if FileAccess.file_exists(fixture_path):
+		var fixture_data: Dictionary = JSON.parse_string(
+			FileAccess.get_file_as_string(fixture_path)
+		) as Dictionary
+		var legal: Dictionary = fixture_data.get("legal", {}) as Dictionary
+		var features: Array = LearnedMovePolicyScript.extract_features(legal)
+		var expected: Array = fixture_data.get("expected_features", []) as Array
+		_assert_equal(features.size(), 94, "legal feature dimension matches training schema")
+		_assert_equal(expected.size(), 94, "fixture expected feature length")
+		var max_diff := 0.0
+		for index in range(mini(features.size(), expected.size())):
+			max_diff = maxf(max_diff, absf(float(features[index]) - float(expected[index])))
+		_assert_true(max_diff < 0.0005, "GDScript and Python legal features match (max_diff=%.6f)" % max_diff)
+		var fixture_intent: Dictionary = fixture_data.get("intent", {}) as Dictionary
+		var raw_direction: Array = fixture_intent.get("raw_direction", [0.0, 0.0]) as Array
+		var encoded: Dictionary = LearnedMovePolicyScript.encode_action(
+			Vector3(float(raw_direction[0]), 0.0, float(raw_direction[1])),
+			float(fixture_intent.get("raw_speed", 0.0)),
+			float(fixture_intent.get("move_speed", 5.4)),
+		)
+		_assert_equal(int(encoded.get("action", -1)), int(fixture_data.get("expected_action", -2)), "action encoding matches fixture")
+	for sector in range(16):
+		var theta := TAU * float(sector) / 16.0
+		var direction := Vector3(sin(theta), 0.0, cos(theta))
+		var encoded_item: Dictionary = LearnedMovePolicyScript.encode_action(direction, 5.4, 5.4)
+		_assert_equal(int(encoded_item.get("action", 0)), 1 + sector * 2 + 1, "16-direction slow/fast action encoding")
+		var decoded: Dictionary = LearnedMovePolicyScript.decode_action(int(encoded_item.get("action", 0)))
+		_assert_true(not bool(decoded.get("stay", true)) and int(decoded.get("sector", -1)) == sector, "decoded sector round-trips")
+		_assert_true((decoded.get("direction", Vector3.ZERO) as Vector3).dot(direction) > 0.99, "decoded direction matches sector")
+	_assert_equal(int(LearnedMovePolicyScript.encode_action(Vector3.ZERO, 0.0, 5.4).get("action", -1)), 0, "stay encodes to action 0")
+	# Brain override: learned direction/speed replaces only the steering command;
+	# stay triggers a no-progress fallback to the existing rule steering.
+	var fixture := await _make_fixture()
+	var actor: CharacterBody3D = fixture.actor
+	GameState.player_team = "T"
+	actor.call(
+		"configure_from_record",
+		{
+			"name": "学习移动混合测试", "team": "T", "aiEnabled": true,
+			"aiCombatEnabled": false,
+			"navigationGraph": {
+				"points": [[0, 1.15, 6], [0, 1.15, -6]],
+				"links": [[0, 1]],
+			},
+		}
+	)
+	RoundManager.set_live()
+	var brain: Node = actor.get_node("TacticalBotBrain")
+	brain.call("configure_objective", "support", Vector3(0.0, 1.15, -3.0), "A")
+	brain.set("learned_move_enabled", true)
+	# Rule would move toward -Z; learned action sector 4 (+X), fast tier -> action 10.
+	brain.call("set_learned_move_action", 1 + 4 * 2 + 1)
+	for _frame in range(12):
+		await get_tree().physics_frame
+	var intent: Dictionary = brain.call("get_move_intent") as Dictionary
+	var applied_direction: Vector3 = intent.get("direction", Vector3.ZERO) as Vector3
+	_assert_true(applied_direction.x > 0.9, "learned action overrides steering direction (+X)")
+	_assert_equal(String(intent.get("kind", "")), "learned_move", "intent records the learned command kind")
+	_assert_true(float(intent.get("speed", 0.0)) > 4.0, "fast tier maps to near base move speed")
+	_assert_equal(String((brain.call("get_snapshot") as Dictionary).get("state", "")), "OBJECTIVE", "task state is untouched by learned steering")
+	# Stay command must not move the bot; after 0.75 s no progress, fall back.
+	brain.call("set_learned_move_action", 0)
+	for _frame in range(30):
+		await get_tree().physics_frame
+	_assert_true(int(brain.get("_learned_fallbacks")) == 0, "fallback has not triggered before the 0.75 s no-progress window")
+	for _frame in range(35):
+		await get_tree().physics_frame
+	var snapshot: Dictionary = brain.call("get_snapshot") as Dictionary
+	_assert_true(int(snapshot.get("learned_fallbacks", 0)) >= 1, "stay/no-progress triggers rule fallback")
+	_assert_equal(String(brain.call("get_move_intent").get("kind", "")), "move", "fallback uses the rule movement command")
+	_assert_true(actor.global_position.x > 0.2, "learned +X move actually displaced the actor")
+	brain.set("learned_move_enabled", false)
 	await _cleanup_fixture(fixture)
 
 

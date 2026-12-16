@@ -12,6 +12,7 @@ const Catalog = preload("res://scripts/combat/WeaponCatalog.gd")
 const BotDecision = preload("res://scripts/ai/BotDecision.gd")
 const TaskExecutor = preload("res://scripts/ai/TaskExecutor.gd")
 const BotPerception = preload("res://scripts/ai/BotPerception.gd")
+const LearnedMovePolicyScript = preload("res://scripts/ai/LearnedMovePolicy.gd")
 
 enum State {
 	HOLD,
@@ -238,6 +239,18 @@ var _last_plan_version_seen := 0
 var _decision_last_visible_target := 0
 var _perception_scans := 0
 var _decision_evaluations := 0
+## R62-B experiment-only movement-intent observation and opt-in learned move
+## override. Default off; no strategy, task or legal-info boundary changes.
+var _move_intent: Dictionary = {"kind": "stay", "direction": Vector3.ZERO, "speed": 0.0, "active": false}
+var learned_move_enabled: bool = false
+var _learned_action: int = -1
+var _learned_fallback_seconds: float = 0.0
+var _learned_no_progress_seconds: float = 0.0
+var _learned_last_position: Vector3 = Vector3.INF
+var _learned_fallbacks: int = 0
+var _learned_actions_applied: int = 0
+const LEARNED_FALLBACK_SECONDS := 0.75
+const LEARNED_NO_PROGRESS_LIMIT := 0.75
 var _decision_travel_origin := Vector3.INF
 var _decision_travel_position := Vector3.INF
 var _decision_travel_until := -1.0
@@ -391,6 +404,7 @@ func configure(record: Dictionary) -> void:
 	crouch_during_combat_chance = clampf(float(record.get("aiCrouchChance", crouch_during_combat_chance)), 0.0, 1.0)
 	has_defuse_kit = bool(record.get("defuseKit", has_defuse_kit))
 	combat_enabled = bool(record.get("aiCombatEnabled", combat_enabled))
+	learned_move_enabled = bool(record.get("aiLearnedMove", false))
 	perception_hz = clampf(float(record.get("aiPerceptionHz", perception_hz)), 5.0, 60.0)
 	decision_hz = clampf(float(record.get("aiDecisionHz", decision_hz)), 2.0, 60.0)
 	ai_money = clampi(int(record.get("aiMoney", ai_money)), 0, 16000)
@@ -480,7 +494,15 @@ func _apply_bot_profile(record: Dictionary) -> void:
 func tick(delta: float) -> void:
 	var profile_began := Time.get_ticks_usec() if AiProfile.enabled else 0
 	var before_state := state
+	_move_intent = {
+		"kind": "stay", "direction": Vector3.ZERO, "speed": 0.0, "active": false,
+		"crouching": bool(actor.get("ai_crouching")) if actor != null else false,
+		"walking": bool(actor.get("ai_walking")) if actor != null else false,
+	}
 	_tick_internal(delta)
+	if actor != null:
+		_move_intent["crouching"] = bool(actor.get("ai_crouching"))
+		_move_intent["walking"] = bool(actor.get("ai_walking"))
 	_executed_state = String(State.keys()[state])
 	if state != before_state:
 		_behavior_switches += 1
@@ -489,6 +511,28 @@ func tick(delta: float) -> void:
 	if AiProfile.enabled:
 		AiProfile.count("brain.ticks")
 		AiProfile.add_usec("brain.tick_usec", Time.get_ticks_usec() - profile_began)
+
+
+func get_move_intent() -> Dictionary:
+	return _move_intent.duplicate(true)
+
+
+func set_learned_move_action(action: int) -> void:
+	_learned_action = action
+
+
+func _issue_ai_navigation(direction: Vector3, speed: float, target_y: float, delta: float, kind: String) -> void:
+	var planar := Vector3(direction.x, 0.0, direction.z)
+	var normalized := planar.normalized() if planar.length_squared() > 0.0001 else Vector3.ZERO
+	_move_intent = {
+		"kind": kind if normalized.length_squared() > 0.0001 and speed >= 0.05 else "stay",
+		"direction": normalized,
+		"speed": speed if normalized.length_squared() > 0.0001 else 0.0,
+		"active": normalized.length_squared() > 0.0001 and speed >= 0.05,
+		"crouching": bool(actor.get("ai_crouching")) if actor != null else false,
+		"walking": bool(actor.get("ai_walking")) if actor != null else false,
+	}
+	actor.call("apply_ai_navigation", direction, speed, target_y, delta)
 
 
 func _tick_internal(delta: float) -> void:
@@ -1344,6 +1388,11 @@ func get_snapshot() -> Dictionary:
 		"last_execution_result": _last_execution_result.duplicate(true),
 		"execution_successes": _execution_successes,
 		"decision": _last_decision,
+		"learned_move_enabled": learned_move_enabled,
+		"learned_fallbacks": _learned_fallbacks,
+		"learned_actions_applied": _learned_actions_applied,
+		"learned_fallback_seconds": _learned_fallback_seconds,
+		"move_intent": _move_intent.duplicate(true),
 	}
 
 func reset_runtime() -> void:
@@ -1389,6 +1438,13 @@ func _reset_runtime() -> void:
 	_plan_stale_count = 0
 	_last_execution_result.clear()
 	_execution_successes = 0
+	_learned_action = -1
+	_learned_fallback_seconds = 0.0
+	_learned_no_progress_seconds = 0.0
+	_learned_last_position = Vector3.INF
+	_learned_fallbacks = 0
+	_learned_actions_applied = 0
+	_move_intent = {"kind": "stay", "direction": Vector3.ZERO, "speed": 0.0, "active": false}
 	_c4_direct_seconds = 0.0
 	_c4_direct_allowed = false
 	_c4_direct_target = Vector3.INF
@@ -1511,7 +1567,7 @@ func _tick_engage_impl(delta: float) -> void:
 		if distance > 1.8:
 			var approach := _target.global_position - actor.global_position
 			approach.y = 0.0
-			actor.call("apply_ai_navigation", approach.normalized(), move_speed * 0.7, actor.global_position.y, delta)
+			_issue_ai_navigation(approach.normalized(), move_speed * 0.7, actor.global_position.y, delta, "knife_approach")
 		else:
 			_stop(delta)
 		actor.call("set_ai_crouching", _crouch_active > 0.0)
@@ -1817,7 +1873,7 @@ func _yield_to_passing_teammate(delta: float, hold_position: Vector3) -> bool:
 			if (actor.global_position + direction * 0.5).distance_to(hold_position) > 3.5:
 				continue
 			if not bool(actor.call("ai_motion_blocked", direction * 0.5)):
-				actor.call("apply_ai_navigation", direction, move_speed * 0.55, actor.global_position.y, delta)
+				_issue_ai_navigation(direction, move_speed * 0.55, actor.global_position.y, delta, "yield")
 				return true
 	return false
 
@@ -2253,7 +2309,7 @@ func _strafe_dodge(delta: float) -> void:
 		_dodge_active = 0.0
 		_stop(delta)
 		return
-	actor.call("apply_ai_navigation", _dodge_direction, minf(move_speed * 0.58, 2.6), actor.global_position.y, delta)
+	_issue_ai_navigation(_dodge_direction, minf(move_speed * 0.58, 2.6), actor.global_position.y, delta, "dodge")
 
 func _update_weapon_selection(distance: float) -> void:
 	var desired := primary_weapon_id
@@ -2449,9 +2505,70 @@ func _move_toward_impl(destination: Vector3, delta: float, c4_recovery: bool = f
 		speed = minf(move_speed * 0.72, 4.0)
 	actor.call("set_ai_crouching", crouch)
 	actor.call("set_ai_walking", bool(_active_navigation_link.get("quiet", false)))
-	_watch_yaw = atan2(-direction.x, -direction.z)
-	_view.travel(direction, delta, _view_context())
-	actor.call("apply_ai_navigation", direction, speed, steering_target.y, delta)
+	var applied_direction := direction
+	var applied_speed := speed
+	var stay_command := false
+	var learned_used := false
+	if _learned_fallback_seconds > 0.0:
+		_learned_fallback_seconds = maxf(0.0, _learned_fallback_seconds - delta)
+		_learned_no_progress_seconds = 0.0
+		_learned_last_position = actor.global_position
+	elif learned_move_enabled and _learned_action >= 0:
+		learned_used = true
+		var decoded: Dictionary = LearnedMovePolicyScript.decode_action(_learned_action)
+		if bool(decoded.get("stay", true)):
+			stay_command = true
+			applied_direction = Vector3.ZERO
+			applied_speed = 0.0
+		else:
+			applied_direction = decoded.get("direction", Vector3.ZERO) as Vector3
+			applied_speed = move_speed * float(decoded.get("speed_scale", 1.0))
+		_learned_actions_applied += 1
+		if _learned_last_position == Vector3.INF:
+			_learned_last_position = actor.global_position
+		_learned_no_progress_seconds += delta
+		if not stay_command and bool(actor.call("ai_motion_blocked", applied_direction * 0.45)):
+			_trigger_learned_fallback()
+			learned_used = false
+			applied_direction = direction
+			applied_speed = speed
+		elif _learned_no_progress_seconds >= LEARNED_NO_PROGRESS_LIMIT:
+			var moved := Vector2(
+				actor.global_position.x - _learned_last_position.x,
+				actor.global_position.z - _learned_last_position.z
+			).length()
+			_learned_last_position = actor.global_position
+			_learned_no_progress_seconds = 0.0
+			if stay_command or moved < 0.25:
+				_trigger_learned_fallback()
+				learned_used = false
+				applied_direction = direction
+				applied_speed = speed
+				stay_command = false
+	else:
+		_learned_no_progress_seconds = 0.0
+		_learned_last_position = actor.global_position
+	var view_direction := applied_direction if not stay_command else direction
+	if view_direction.length_squared() > 0.0001:
+		_watch_yaw = atan2(-view_direction.x, -view_direction.z)
+	_view.travel(view_direction, delta, _view_context())
+	if stay_command:
+		_stop(delta)
+	else:
+		_issue_ai_navigation(
+			applied_direction,
+			applied_speed,
+			steering_target.y,
+			delta,
+			"learned_move" if learned_used else "move",
+		)
+
+
+func _trigger_learned_fallback() -> void:
+	_learned_fallback_seconds = LEARNED_FALLBACK_SECONDS
+	_learned_fallbacks += 1
+	_learned_no_progress_seconds = 0.0
+	_learned_last_position = actor.global_position if actor != null else Vector3.INF
 
 func _stop(delta: float) -> void:
 	if actor != null and actor.has_method("set_ai_crouching"):
