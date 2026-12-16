@@ -122,7 +122,13 @@ BotDecision/both）24 回合 + 难度 easy/hard 6 回合 + 性格 4 回合，共
 但样本不足以设默认，下一试玩包候选保持经典默认、新 AI 可选。受控致死
 决斗平均击杀耗时 easy 3.209 / normal 2.700 / hard 2.167 s。证据
 `D:\AgentGamePipeline\evidence\r61d\`，见 `R61D_ACCEPTANCE_2026-12-16.md`。
-未重新导出试玩包；R62-B 独立 PR 并行。
+随后以两批合入后的 main `6568b59` 导出下一次试玩包候选：
+`D:\VectorBreach\releases\VectorBreach-playtest-20261216-candidate\candidate`
+（EXE `2b9f079a…`、主 PCK `bb77e930…`/3,620,068,050 B、侧车 `c748845d…`/
+1,634,192 B；步骤 0–6 通过、`SHIPPED_RADAR_READY slices=26`、
+`PACKAGE_ACCEPTANCE_OK maps=3`；收据 `activation_allowed=false`，未切换桌面
+入口，人工画面/完整支持载荷/真实 EXE 验收仍待发布切片；证据
+`D:\AgentGamePipeline\evidence\r61d\release\`）。R62-B 独立 PR 并行。
 
 R62-B 学习型移动小实验（`r62b/learned-move`，2026-12-16）：采集 8 Hz 合法感知
 轨迹（Gatehouse 3 seed ×3 回合 = 9 回合 / 10,439 条 / ~29.5 MB），严格区分
@@ -137,7 +143,8 @@ PyTorch 最大概率差 1.7e-5；GDScript 小模型 batch1/5/10 中位 0.55/2.80
 T ELIMINATION、0 真实失败、每回合 1–4 次安全回退、目标存活 4/4（rule 2/4）；
 帧 mean 2.47/P95 5.81/P99 11.17 ms、8 Hz 批量推理 mean 4.45/P95 7.58 ms、
 路径查询未见上升；样本仅 4 回合且为规则 AI 蒸馏，不作胜率或类人结论。
-学习移动默认关闭、未进 UI/未部署大模型/未下载外部数据集/未重导出。
+学习移动默认关闭、未进 UI/未部署大模型/未下载外部数据集；随 main `6568b59`
+进入 20261216 试玩候选但保持默认关闭且不改变默认行为。
 证据 `D:\AgentGamePipeline\evidence\r62b\`，见
 `R62B_LEARNED_MOVE_EXPERIMENT_2026-12-16.md`。`TacticalBotTests` 56 PASS、
 `test_move_schema.py` 3 passed。
