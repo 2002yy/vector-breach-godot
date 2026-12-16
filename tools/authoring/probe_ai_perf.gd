@@ -20,6 +20,7 @@ const AiProfile = preload("res://scripts/ai/AiProfile.gd")
 const MAX_WALL_SECONDS := 1100
 
 var _main: Node3D
+var _sandbox: Node
 var _round_manager: Node
 var _game: Node
 var _rounds: Array = []
@@ -90,6 +91,9 @@ func _run() -> void:
 		push_error("match did not start")
 		quit(1)
 		return
+	_sandbox = _main.get_node("CombatSandbox")
+	if _sandbox.has_signal("ai_shot"):
+		_sandbox.connect("ai_shot", _on_ai_shot)
 	_round_manager = root.get_node("RoundManager")
 	_round_manager.connect("round_ended", _on_round_ended)
 	_begin_round_record()
@@ -152,7 +156,62 @@ func _begin_round_record() -> void:
 	_current = {
 		"serial": int(_round_manager.get("round_serial")),
 		"frame_count": 0,
+		"combat": {
+			"shots": 0, "hitting_shots": 0, "hits": 0, "damage": 0,
+			"kills": 0, "headshots": 0,
+			"by_team": {"T": {}, "CT": {}},
+			"by_shooter": {},
+		},
 	}
+
+
+func _new_combat_row() -> Dictionary:
+	return {
+		"shots": 0, "hitting_shots": 0, "hits": 0, "damage": 0,
+		"kills": 0, "headshots": 0,
+	}
+
+
+func _add_combat_shot(row: Dictionary, result: Dictionary) -> void:
+	row["shots"] = int(row.get("shots", 0)) + 1
+	var damage_events: Array = result.get("damage_events", []) as Array
+	if damage_events.is_empty():
+		var single: Dictionary = result.get("damage_result", {}) as Dictionary
+		if not single.is_empty():
+			damage_events = [single]
+	var hit_any := false
+	for damage_variant in damage_events:
+		var damage := damage_variant as Dictionary
+		if not bool(damage.get("hit", false)):
+			continue
+		hit_any = true
+		row["hits"] = int(row.get("hits", 0)) + 1
+		row["damage"] = int(row.get("damage", 0)) + int(damage.get("damage", 0))
+		if bool(damage.get("headshot", false)):
+			row["headshots"] = int(row.get("headshots", 0)) + 1
+		if bool(damage.get("killed", false)) and String(damage.get("target_team", "")) != String(result.get("shooter_team", "")):
+			row["kills"] = int(row.get("kills", 0)) + 1
+	if hit_any:
+		row["hitting_shots"] = int(row.get("hitting_shots", 0)) + 1
+
+
+func _on_ai_shot(result: Dictionary, _world_position: Vector3) -> void:
+	if _current.is_empty():
+		return
+	var combat: Dictionary = _current["combat"] as Dictionary
+	_add_combat_shot(combat, result)
+	var team := String(result.get("shooter_team", ""))
+	if team in ["T", "CT"]:
+		var by_team: Dictionary = combat["by_team"] as Dictionary
+		if not by_team.has(team):
+			by_team[team] = _new_combat_row()
+		_add_combat_shot(by_team[team] as Dictionary, result)
+	var shooter_name := String(result.get("shooter_name", "Bot"))
+	var shooter_key := "%s|%s" % [shooter_name, team]
+	var by_shooter: Dictionary = combat["by_shooter"] as Dictionary
+	if not by_shooter.has(shooter_key):
+		by_shooter[shooter_key] = _new_combat_row()
+	_add_combat_shot(by_shooter[shooter_key] as Dictionary, result)
 
 
 func _percentile(sorted_values: Array, fraction: float) -> float:
@@ -189,22 +248,29 @@ func _on_round_ended(winner: String, reason: String) -> void:
 		timers_ms[key] = snappedf(float(timers[key]) / 1000.0, 0.001)
 	_current["winner"] = winner
 	_current["reason"] = reason
-	_current["planted"] = String(_round_manager.call("get_state_name")) == "Bomb Planted"
+	_current["planted"] = (
+		String(_round_manager.call("get_state_name")) == "Bomb Planted"
+		or reason in ["BOMB EXPLODED", "BOMB DEFUSED"]
+	)
 	_current["bomb_site"] = String(_round_manager.get("bomb_site"))
 	_current["time_left"] = snappedf(float(_round_manager.get("time_remaining")), 0.1)
 	_current["frame_stats"] = _frame_stats()
 	_current["ai_counters"] = ai_profile.get("counters", {})
 	_current["ai_timers_ms"] = timers_ms
 	_current["ai_samples"] = ai_profile.get("samples", {})
+	var combat_by_shooter: Dictionary = (_current.get("combat", {}) as Dictionary).get("by_shooter", {}) as Dictionary
 	var bots: Array = []
 	for node in get_nodes_in_group("combat_actors"):
 		var brain := node.get_node_or_null("TacticalBotBrain")
 		if brain == null or not bool(brain.get("enabled")):
 			continue
 		var snap: Dictionary = brain.call("get_snapshot")
+		var bot_name := String(node.get("display_name"))
+		var bot_team := String(node.get("team"))
+		var bot_combat: Dictionary = combat_by_shooter.get("%s|%s" % [bot_name, bot_team], {}) as Dictionary
 		bots.append({
-			"name": String(node.get("display_name")),
-			"team": String(node.get("team")),
+			"name": bot_name,
+			"team": bot_team,
 			"alive": not bool(node.get("is_dead")),
 			"state": String(snap.get("state", "")),
 			"decision_switches": int(snap.get("decision_switches", 0)),
@@ -213,12 +279,17 @@ func _on_round_ended(winner: String, reason: String) -> void:
 			"execution_failures": snap.get("execution_failures", {}).duplicate(true),
 			"execution_successes": int(snap.get("execution_successes", 0)),
 			"profile": snap.get("profile", {}),
+			"actual_reaction_time": float(brain.get("reaction_time")),
+			"actual_aim_acquisition_time": float(brain.get("aim_acquisition_time")),
+			"actual_aim_tracking_time": float(brain.get("aim_tracking_time")),
+			"actual_recoil_compensation": float(brain.get("recoil_compensation")),
 			"plan_stale_count": int(snap.get("plan_stale_count", 0)),
 			"blocked_point_marks": int(snap.get("blocked_point_marks", 0)),
 			"blocked_point_expiries": int(snap.get("blocked_point_expiries", 0)),
 			"blocked_point_clears": int(snap.get("blocked_point_clears", 0)),
 			"blocked_repeat_cycles": int(snap.get("blocked_repeat_cycles", 0)),
 			"shots": int(snap.get("shots", 0)),
+			"combat": bot_combat.duplicate(true),
 			"perception_scans": int(snap.get("perception_scans", 0)),
 			"decision_evaluations": int(snap.get("decision_evaluations", 0)),
 			"route_replans": int(snap.get("route_replans", 0)),

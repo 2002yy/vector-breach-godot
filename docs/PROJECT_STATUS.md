@@ -108,6 +108,22 @@ P2 调度；最大风险是 CSKnow 全服全知输入必须掩码到合法感知
 `R62A_MLMOVE_RESEARCH_2026-12-16.md`。下一片 R62-B：8 Hz 轨迹 schema
 与离线小模型可行性实验（先不闭环/不默认启用）。
 
+R61-D 产品验收（`r61d/acceptance`，2026-12-16）：修复
+`CombatSandbox._build_spawn_records()` 给 combatTargets 合成
+`aiReactionTime=0.34` 覆盖难度的缺陷；设置面板新增 AI 模式（经典/团队脑/
+效用决策/两者同开）、难度（简单/普通/困难）与性格（关闭/三固定/混合阵容）
+并持久化到 `UserSettings` `[ai]` 段，默认仍经典 AI + 普通 + 无性格。
+三图（Inferno/Mirage/Dustline）× seed 1,2 × 4 组（classic/TeamBrain/
+BotDecision/both）24 回合 + 难度 easy/hard 6 回合 + 性格 4 回合，共 34 回合
+全部退出 0、无 SCRIPT ERROR、真实执行失败 0、profile 实际应用偏差 0；
+安放完成 classic 2/6、TeamBrain 3/6、BotDecision 2/6、both 5/6（单回合/
+单元，非胜率结论）；帧 mean 2.449 / P95 3.937 / P99 9.117 ms，路径查询平均
+2486.8/回合，未见 P2 回退。裁定三种新 AI 组合均可作为可选模式启用，
+但样本不足以设默认，下一试玩包候选保持经典默认、新 AI 可选。受控致死
+决斗平均击杀耗时 easy 3.209 / normal 2.700 / hard 2.167 s。证据
+`D:\AgentGamePipeline\evidence\r61d\`，见 `R61D_ACCEPTANCE_2026-12-16.md`。
+未重新导出试玩包；R62-B 独立 PR 并行。
+
 ## 前批：R60-C 职责解耦（已关闭，2026-12-14）
 
 第一切片：任务身份（`avoid_key`、`plan_stale` 不耗预算、换目标更新 `task_key`）。

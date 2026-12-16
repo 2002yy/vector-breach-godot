@@ -707,6 +707,31 @@ func _test_bot_profile() -> void:
 	brain.call("set_team_economy", 9000, 0)
 	brain.call("_tick_freeze_purchase")
 	_assert_equal(String(brain.get("_current_weapon_id")), "rifle", "no preference keeps the existing role purchase")
+	# GameState difficulty must reach both sides even when the spawn record
+	# carries no authored aiReactionTime (regression: CombatSandbox used to add
+	# a synthetic 0.34 default for combatTargets).
+	var previous_difficulty := String(GameState.bot_difficulty)
+	var previous_personality_mode := String(GameState.bot_personality_mode)
+	var previous_personality := String(GameState.bot_personality)
+	GameState.bot_difficulty = "hard"
+	GameState.bot_personality_mode = "off"
+	for team_name in ["T", "CT"]:
+		actor.set_meta("squad_role_index", 0)
+		actor.call(
+			"configure_from_record",
+			{"name": "难度双方生效" + team_name, "team": team_name, "aiEnabled": true, "aiCombatEnabled": false}
+		)
+		_assert_true(
+			is_equal_approx(float(brain.get("reaction_time")), 0.22),
+			"GameState hard difficulty must apply to %s spawns without explicit timing" % team_name
+		)
+		_assert_true(
+			is_equal_approx(float(brain.get("aim_acquisition_time")), 0.20),
+			"GameState hard aim acquisition must apply to %s spawns" % team_name
+		)
+	GameState.bot_difficulty = previous_difficulty
+	GameState.bot_personality_mode = previous_personality_mode
+	GameState.bot_personality = previous_personality
 	await _cleanup_fixture(fixture)
 
 

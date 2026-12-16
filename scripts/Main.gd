@@ -295,6 +295,7 @@ func _ready() -> void:
 
 func _on_settings_changed(snapshot: Dictionary) -> void:
 	UserSettings.apply_snapshot(snapshot)
+	UserSettings.apply_bot_settings_to_game_state()
 	if combat_hud.has_method("apply_settings"):
 		combat_hud.call("apply_settings", UserSettings.get_snapshot())
 

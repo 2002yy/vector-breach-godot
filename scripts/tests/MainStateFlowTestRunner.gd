@@ -243,6 +243,9 @@ func _run_all_tests() -> void:
 		"classic_shift_walk_and_settings_apply", _test_classic_shift_walk_and_settings_apply
 	)
 	await _run_test(
+		"bot_configuration_settings_ui_and_persistence", _test_bot_configuration_settings
+	)
+	await _run_test(
 		"player_traverses_authored_height_step", _test_player_traverses_authored_height_step
 	)
 	await _run_test(
@@ -943,6 +946,88 @@ func _test_classic_shift_walk_and_settings_apply() -> void:
 	_assert_true(not bool(hud.get("_dynamic_crosshair")), "crosshair dynamic setting should update the HUD")
 	UserSettings.apply_snapshot(original_settings, false)
 	await _cleanup_main(main)
+
+func _test_bot_configuration_settings() -> void:
+	var original_settings: Dictionary = UserSettings.get_snapshot()
+	var original_ai := {
+		"team_brain_enabled": GameState.team_brain_enabled,
+		"team_brain_t_enabled": GameState.team_brain_t_enabled,
+		"team_brain_ct_enabled": GameState.team_brain_ct_enabled,
+		"bot_decision_enabled": GameState.bot_decision_enabled,
+		"bot_difficulty": GameState.bot_difficulty,
+		"bot_personality_mode": GameState.bot_personality_mode,
+		"bot_personality": GameState.bot_personality,
+	}
+	UserSettings.apply_snapshot({
+		"ai_mode": "classic",
+		"bot_difficulty": "normal",
+		"bot_personality_mode": "off",
+		"bot_personality": "assault",
+	}, false)
+	UserSettings.apply_bot_settings_to_game_state()
+	var main := _instantiate_main()
+	await _await_main_ready()
+	var start_menu: CanvasLayer = main.get_node("StartMenu")
+	start_menu.call("_toggle_settings", true)
+	var ai_mode: OptionButton = start_menu.find_child("AiMode", true, false) as OptionButton
+	var difficulty: OptionButton = start_menu.find_child("BotDifficulty", true, false) as OptionButton
+	var personality: OptionButton = start_menu.find_child("BotPersonality", true, false) as OptionButton
+	_assert_true(ai_mode != null and difficulty != null and personality != null, "AI configuration controls must exist in settings")
+	if ai_mode != null and difficulty != null and personality != null:
+		_assert_equal(ai_mode.get_item_count(), 4, "AI mode exposes classic and three new-AI combinations")
+		_assert_equal(difficulty.get_item_count(), 3, "difficulty exposes easy/normal/hard")
+		_assert_equal(personality.get_item_count(), 5, "personality exposes off/three archetypes/mixed lineup")
+		_assert_equal(ai_mode.selected, 0, "classic AI stays the default selection")
+		_assert_equal(difficulty.selected, 1, "normal difficulty stays the default selection")
+		_assert_true(not GameState.team_brain_enabled and not GameState.bot_decision_enabled, "classic selection keeps both experiment switches off")
+		ai_mode.select(3)
+		ai_mode.item_selected.emit(3)
+		difficulty.select(2)
+		difficulty.item_selected.emit(2)
+		personality.select(4)
+		personality.item_selected.emit(4)
+		_assert_true(GameState.team_brain_enabled, "full new-AI mode enables TeamBrain")
+		_assert_true(GameState.team_brain_for("T") and GameState.team_brain_for("CT"), "TeamBrain applies to both sides")
+		_assert_true(GameState.bot_decision_enabled, "full new-AI mode enables BotDecision")
+		_assert_equal(GameState.bot_difficulty, "hard", "difficulty control applies to GameState")
+		_assert_equal(GameState.bot_personality_mode, "mixed", "mixed lineup control applies to GameState")
+		var snapshot: Dictionary = UserSettings.get_snapshot()
+		_assert_equal(String(snapshot.get("ai_mode", "")), "full", "AI mode persists into user settings")
+		_assert_equal(String(snapshot.get("bot_difficulty", "")), "hard", "difficulty persists into user settings")
+		_assert_equal(String(snapshot.get("bot_personality_mode", "")), "mixed", "mixed lineup persists into user settings")
+		personality.select(2)
+		personality.item_selected.emit(2)
+		_assert_equal(GameState.bot_personality_mode, "fixed", "fixed personality selection uses fixed mode")
+		_assert_equal(GameState.bot_personality, "cautious", "fixed personality selection stores the archetype")
+		ai_mode.select(1)
+		ai_mode.item_selected.emit(1)
+		_assert_true(GameState.team_brain_enabled and not GameState.bot_decision_enabled, "team-brain-only mode keeps BotDecision off")
+		ai_mode.select(2)
+		ai_mode.item_selected.emit(2)
+		_assert_true(not GameState.team_brain_enabled and GameState.bot_decision_enabled, "decision-only mode keeps TeamBrain off")
+		ai_mode.select(0)
+		ai_mode.item_selected.emit(0)
+		_assert_true(not GameState.team_brain_enabled and not GameState.bot_decision_enabled, "classic selection disables both new-AI switches")
+	UserSettings.apply_snapshot({
+		"ai_mode": "cheat",
+		"bot_difficulty": "nightmare",
+		"bot_personality_mode": "weird",
+		"bot_personality": "hero",
+	}, false)
+	_assert_equal(UserSettings.ai_mode, "classic", "invalid AI mode falls back to classic")
+	_assert_equal(UserSettings.bot_difficulty, "normal", "invalid difficulty falls back to normal")
+	_assert_equal(UserSettings.bot_personality_mode, "off", "invalid personality mode falls back to off")
+	_assert_equal(UserSettings.bot_personality, "assault", "invalid personality falls back to assault")
+	start_menu.call("_toggle_settings", false)
+	await _cleanup_main(main)
+	UserSettings.apply_snapshot(original_settings, true)
+	GameState.team_brain_enabled = bool(original_ai["team_brain_enabled"])
+	GameState.team_brain_t_enabled = bool(original_ai["team_brain_t_enabled"])
+	GameState.team_brain_ct_enabled = bool(original_ai["team_brain_ct_enabled"])
+	GameState.bot_decision_enabled = bool(original_ai["bot_decision_enabled"])
+	GameState.bot_difficulty = String(original_ai["bot_difficulty"])
+	GameState.bot_personality_mode = String(original_ai["bot_personality_mode"])
+	GameState.bot_personality = String(original_ai["bot_personality"])
 
 func _test_player_uses_crouch_hull_without_double_jump() -> void:
 	var main: Node3D = _instantiate_main()
