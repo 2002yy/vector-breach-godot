@@ -1,9 +1,10 @@
-"""Gymnasium-style Python client for the Godot MovementTrainingEnv (R62-C).
+"""Gymnasium-style Python client for the Godot MovementTrainingEnv (R62-C/D).
 
 No new dependency is required: the interface follows Gymnasium's
 reset(seed, options) -> (obs, info) and step(action) -> (obs, reward,
-terminated, truncated, info) convention, with observation as the 94-dim legal
-feature vector from tools/ai/move_schema.py.
+terminated, truncated, info) convention, with observation as the 102-dim
+training feature vector (R62-B 94 legal features + 8 obstacle-probe distances)
+from tools/ai/move_schema.py.
 """
 
 from __future__ import annotations
@@ -15,7 +16,7 @@ from typing import Any
 
 import numpy as np
 
-from move_schema import FEATURE_DIM, extract_features
+from move_schema import TRAINING_FEATURE_DIM, extract_training_features
 
 
 class MovementEnvClient:
@@ -43,13 +44,28 @@ class MovementEnvClient:
         return response
 
     def reset(
-        self, seed: int = 0, mode: str = "fast", step_frames: int = 8
+        self,
+        seed: int = 0,
+        mode: str = "fast",
+        step_frames: int = 8,
+        level: str = "r62c",
     ) -> tuple[np.ndarray, dict]:
-        response = self.request({"cmd": "reset", "seed": int(seed), "mode": mode})
+        response = self.request(
+            {
+                "cmd": "reset",
+                "seed": int(seed),
+                "mode": mode,
+                "level": str(level),
+            }
+        )
         self.last_legal = response["observation"]
         self.step_frames = int(step_frames)
+        self.level = str(level)
         info = dict(response.get("info", {}))
-        return np.asarray(extract_features(self.last_legal), dtype=np.float32), info
+        return (
+            np.asarray(extract_training_features(self.last_legal), dtype=np.float32),
+            info,
+        )
 
     def step(
         self, action: int, frames: int | None = None
@@ -65,7 +81,7 @@ class MovementEnvClient:
         info = dict(response.get("info", {}))
         info["legal"] = self.last_legal
         return (
-            np.asarray(extract_features(self.last_legal), dtype=np.float32),
+            np.asarray(extract_training_features(self.last_legal), dtype=np.float32),
             float(response.get("reward", 0.0)),
             bool(response.get("terminated", False)),
             bool(response.get("truncated", False)),
@@ -114,4 +130,4 @@ def connect_with_retry(
 
 
 if __name__ == "__main__":
-    print("MovementEnvClient ready; feature dim", FEATURE_DIM)
+    print("MovementEnvClient ready; feature dim", TRAINING_FEATURE_DIM)

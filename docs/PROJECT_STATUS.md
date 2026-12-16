@@ -184,6 +184,29 @@ held-out 40 seeds 规则 97.5%、随机 0%、R62-B 模仿 MLP 零样本 0%、
 证据 `D:\AgentGamePipeline\evidence\r62c\`，见
 `R62C_RL_SIM_INFRA_2026-12-16.md`。默认 AI/发布包不变。
 
+R62-D 强化学习质量与规模实验（`r62d/rl-quality`，2026-12-16，基线
+`4615b10`）：P0 修正 PPO terminated/truncated 价值 bootstrap（截断
+bootstrap 不跨回合传播）、当前训练环境独立拟合观测归一化（2400 步校准）、
+合法观测新增 8 方向障碍探测 `obstacle_probes` 使训练特征 94→102 维
+（R62-B 94 维接口/fixture 不变）、修正路径效率指标（成功效率/失败计 0/
+进度/原地停留分开）、核查 BC 标签与训练/评估动作选择（标签错位 0、不同
+于 R62-C 旧证据已保留）。P1 新增课程环境 L0 无障碍 / L1 单障碍 / L2 随机
+障碍 / L3 真实 Gatehouse 局部裁剪（默认 r62c 对照不变），39 checks 契约
+测试通过；四级规则 20 seeds 全部 100%、随机 0–10%，BC+10k PPO 可学习性
+探针验证 95–100%。P2 300k 步 ×3 独立种子 ×（从零/BC warm-start）staged
+课程（4 环境）：BC warm-start 10k 验证均值 92.1% vs 从零 12.5%，100k 后
+两者均接近规则上限（验证 97.5–100%；最终测试贪心 98.96% vs 99.17%
+（规则 100%），随机采样 99.79% vs 100%；规则仍 0 受阻/更高路径效率）。
+100k→300k 已平台，按预设判据**不扩到 100 万步**。P3：1/2/4 环境并发步进
+325.8/864.3/1769.6 步/现实秒（2.65×/5.43×），4 环境服务器峰值私有内存
+约 1.73 GB（约 432 MB/环境）；修复 headless fixed-fps 空闲忙等导致 PPO
+更新阶段抢 CPU（反向 51 ms→约 1.6–1.8 ms），P2 采用 4 环境端到端
+702–1022 步/秒。测试 `test_movement_env` 39 checks、`pytest` 14 passed、
+fast/reload 等价性通过；重型锁串行、无残留、0 `SCRIPT ERROR`。证据
+`D:\AgentGamePipeline\evidence\r62d\`，见
+`R62D_RL_QUALITY_SCALE_2026-12-16.md`。默认 AI/发布包不变；下一项独立
+切片为模型规模对照（96×96 / 256×256 / 512×512，同环境/步数/奖励/测试种子）。
+
 ## 前批：R60-C 职责解耦（已关闭，2026-12-14）
 
 第一切片：任务身份（`avoid_key`、`plan_stale` 不耗预算、换目标更新 `task_key`）。

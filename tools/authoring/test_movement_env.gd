@@ -19,7 +19,11 @@ func _initialize() -> void:
 
 
 func _sequence(env: Node, seed_value: int, mode: String) -> Array:
-	await env.call("reset", seed_value, mode)
+	return await _sequence_level(env, seed_value, mode, "r62c")
+
+
+func _sequence_level(env: Node, seed_value: int, mode: String, level: String) -> Array:
+	await env.call("reset", seed_value, mode, level)
 	var rows: Array = []
 	for action in [17, 17, 5, 22, 0, 17, -1]:
 		var result: Dictionary = await env.call("step", action, 8)
@@ -52,9 +56,47 @@ func _run() -> void:
 	var obs: Dictionary = first.get("observation", {}) as Dictionary
 	var keys: Array = obs.keys()
 	keys.sort()
-	_assert(keys == ["map_id", "map_semantics", "perception", "self", "task", "teammates"], "legal observation keys whitelist")
+	_assert(
+		keys == ["map_id", "map_semantics", "obstacle_probes", "perception", "self", "task", "teammates"],
+		"legal observation keys whitelist"
+	)
 	_assert(not obs.has("oracle") and not obs.has("enemies"), "no hidden enemy/oracle keys in observation")
 	_assert(String(obs.get("map_id", "")) == "movement-arena", "arena map id")
+	# R62-D: per-direction obstacle probe distances are preserved in the legal observation.
+	var probes: Array = obs.get("obstacle_probes", []) as Array
+	_assert(probes.size() == 8, "obstacle_probes has 8 directional distances")
+	var probes_valid := true
+	for probe_variant in probes:
+		var probe := float(probe_variant)
+		if probe < 0.0 or probe > 3.0:
+			probes_valid = false
+	_assert(probes_valid, "obstacle_probes values are within [0, 3]")
+	# Curriculum levels: obstacle counts, determinism and rule solvability.
+	var level_expectations := {"L0": 0, "L1": 1, "L2": 4, "L3": 1}
+	for level_name in ["L0", "L1", "L2", "L3"]:
+		var level_reset: Dictionary = await env.call("reset", 11, "fast", level_name)
+		var level_info: Dictionary = level_reset.get("info", {}) as Dictionary
+		_assert(String(level_info.get("level", "")) == String(level_name), "level reported for " + String(level_name))
+		var count := int(level_info.get("obstacle_count", -1))
+		if String(level_name) == "L3":
+			_assert(count >= 1, "L3 has real-map local obstacles")
+		else:
+			_assert(count == int(level_expectations[level_name]), String(level_name) + " obstacle count")
+		var level_second: Dictionary = await env.call("reset", 11, "fast", level_name)
+		_assert(
+			JSON.stringify(level_reset.get("observation", {})) == JSON.stringify(level_second.get("observation", {})),
+			String(level_name) + " deterministic layout/observation for same seed"
+		)
+		await env.call("reset", 5, "fast", level_name)
+		var level_done := false
+		var level_success := false
+		var level_steps := 0
+		while not level_done and level_steps < 150:
+			var level_step: Dictionary = await env.call("step", -1, 8)
+			level_done = bool(level_step.get("terminated", false)) or bool(level_step.get("truncated", false))
+			level_success = bool((level_step.get("info", {}) as Dictionary).get("success", false))
+			level_steps += 1
+		_assert(level_done and level_success, String(level_name) + " rule policy reaches the goal on seed 5")
 	# Stay keeps the actor effectively still.
 	await env.call("reset", 7, "fast")
 	var before: Dictionary = env.call("snapshot") as Dictionary
@@ -103,6 +145,17 @@ func _run() -> void:
 		_assert(bool(fast_row.get("success", false)) == bool(reload_row.get("success", false)), "fast/reload same task outcome at step %d" % index)
 	_assert(max_position_diff < 0.01, "fast/reload physics position parity (diff=%.4f)" % max_position_diff)
 	_assert(max_reward_diff < 0.06, "fast/reload reward parity (diff=%.4f)" % max_reward_diff)
+	# Fast/reload parity also holds for a randomized curriculum layout (L2).
+	var layout_fast: Array = await _sequence_level(env, 3, "fast", "L2")
+	var layout_reload: Array = await _sequence_level(env, 3, "reload", "L2")
+	var layout_max_position := 0.0
+	for index in range(mini(layout_fast.size(), layout_reload.size())):
+		var lf: Array = (layout_fast[index] as Dictionary).get("position", []) as Array
+		var lr: Array = (layout_reload[index] as Dictionary).get("position", []) as Array
+		for axis in range(3):
+			layout_max_position = maxf(layout_max_position, absf(float(lf[axis]) - float(lr[axis])))
+	_assert(layout_fast.size() == layout_reload.size(), "L2 fast/reload same step count")
+	_assert(layout_max_position < 0.01, "L2 fast/reload physics position parity (diff=%.4f)" % layout_max_position)
 	env.queue_free()
 	print("MOVEMENT_ENV_TEST_OK checks=", _checks, " failures=", _failures.size())
 	for failure in _failures:
