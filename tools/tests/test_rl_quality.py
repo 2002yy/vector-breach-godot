@@ -243,6 +243,18 @@ class MetricTests(unittest.TestCase):
         self.assertAlmostEqual(summary["blocked_step_rate"], 4 / 140.0, places=4)
 
 
+class ModelScaleTests(unittest.TestCase):
+    def test_mlp_parameter_counts_match_declared_scales(self):
+        # 94-dim original口径 referenced by the planning table.
+        self.assertEqual(rl_metrics.mlp_parameter_count(94, [96, 96], 33), 21633)
+        self.assertEqual(rl_metrics.mlp_parameter_count(94, [256, 256], 33), 98593)
+        self.assertEqual(rl_metrics.mlp_parameter_count(94, [512, 512], 33), 328225)
+        # 102-dim R62-D training feature口径 used by the experiment.
+        self.assertEqual(rl_metrics.mlp_parameter_count(102, [96, 96], 33), 22401)
+        self.assertEqual(rl_metrics.mlp_parameter_count(102, [256, 256], 33), 100641)
+        self.assertEqual(rl_metrics.mlp_parameter_count(102, [512, 512], 33), 332321)
+
+
 class CurriculumTests(unittest.TestCase):
     def test_staged_curriculum_spends_increasing_budget_per_level(self):
         levels = ["L0", "L1", "L2", "L3"]

@@ -12,6 +12,15 @@ from collections import Counter
 import numpy as np
 
 
+def mlp_parameter_count(input_dim: int, hidden: list[int], output_dim: int) -> int:
+    """Trainable parameters (weights + biases) of an MLP with ReLU hidden layers."""
+    dims = [int(input_dim), *[int(width) for width in hidden], int(output_dim)]
+    return sum(
+        dims[index] * dims[index + 1] + dims[index + 1]
+        for index in range(len(dims) - 1)
+    )
+
+
 def compute_gae(
     rewards: np.ndarray,
     values: np.ndarray,
