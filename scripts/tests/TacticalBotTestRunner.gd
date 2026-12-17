@@ -50,6 +50,7 @@ func _ready() -> void:
 	await _run_test("navigation_model_preserves_weighted_path_choice", _test_navigation_model_preserves_weighted_path_choice)
 	await _run_test("dense_native_navigation_preserves_danger_and_reconfigure", _test_dense_native_navigation)
 	await _run_test("blocked_bot_detects_stall_and_recovers", _test_blocked_bot_detects_stall_and_recovers)
+	await _run_test("local_avoidance_modes_both_recover_and_report", _test_local_avoidance_modes)
 	await _run_test("visible_enemy_is_acquired_then_burst_fired", _test_visible_enemy_is_acquired_then_burst_fired)
 	await _run_test("visible_enemy_wins_over_nearer_occluded_enemy", _test_visible_enemy_wins_over_nearer_occluded_enemy)
 	await _run_test("pistol_bot_buys_rifle_before_utility_once", _test_pistol_bot_buys_rifle_before_utility_once)
@@ -1794,6 +1795,35 @@ func _test_blocked_bot_detects_stall_and_recovers() -> void:
 	_assert_true(int(ai.get("stuck_recoveries", 0)) >= 1, "bot should count a recovery after sustained navigation stall")
 	_assert_true(actor.global_position.z > 8.15, "recovery steering should back the bot out of a three-sided obstruction")
 	await _cleanup_fixture(fixture)
+
+func _test_local_avoidance_modes() -> void:
+	for mode in ["legacy", "improved"]:
+		var fixture := await _make_fixture()
+		var world := fixture.world as Node3D
+		var player := fixture.player as CharacterBody3D
+		var actor := fixture.actor as CharacterBody3D
+		player.set("is_dead", true)
+		_add_test_wall(world, Vector3(0.0, 1.5, 7.2), Vector3(4.0, 3.0, 0.5))
+		_add_test_wall(world, Vector3(-0.85, 1.5, 8.0), Vector3(0.3, 3.0, 2.0))
+		_add_test_wall(world, Vector3(0.85, 1.5, 8.0), Vector3(0.3, 3.0, 2.0))
+		actor.global_position = Vector3(0.0, 1.15, 8.0)
+		actor.call("configure_from_record", {
+			"name": "避让模式测试_" + mode, "team": "enemy", "aiEnabled": true,
+			"routePoints": [[0.0, 8.0], [0.0, 0.0]],
+			"aiLocalAvoidance": mode,
+		})
+		RoundManager.set_live()
+		for _frame in range(100):
+			await get_tree().physics_frame
+		var ai := (actor.call("get_combat_snapshot") as Dictionary).get("ai", {}) as Dictionary
+		_assert_equal(String(ai.get("local_avoidance_mode", "")), String(mode), String(mode) + " local avoidance mode reported")
+		_assert_true(int(ai.get("stuck_recoveries", 0)) >= 1, String(mode) + " counts a recovery")
+		_assert_true(actor.global_position.z > 8.15, String(mode) + " backs out of three-sided obstruction")
+		if String(mode) == "improved":
+			_assert_true(int(ai.get("avoidance_activations", 0)) >= 1, "improved mode reports avoidance activations")
+			_assert_true(String(ai.get("avoidance_maneuver", "")) != "", "improved mode reports maneuver")
+		await _cleanup_fixture(fixture)
+
 
 func _test_visible_enemy_is_acquired_then_burst_fired() -> void:
 	var fixture := await _make_fixture()
