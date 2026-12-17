@@ -68,6 +68,22 @@ class BehaviorValueHelperTests(unittest.TestCase):
             _obs(visible=True, ammo=0.1, target_distance=0.4)
         )
         self.assertGreater(low_ammo["reload"], 30.0)
+        support_obs = _obs(visible=False)
+        support_obs["allowed"][2] = True
+        support_obs["features"][10] = 1.0
+        for row in support_obs["candidates"]:
+            if row["action"] == "support":
+                row["allowed"] = True
+        self.assertGreater(
+            behavior_value.improved_rule_scores(support_obs)["support"], 46.0
+        )
+        save_obs = _obs(visible=True, health=0.3, target_distance=0.2)
+        save_obs["allowed"][5] = True
+        save_obs["features"][13] = 1.0
+        for row in save_obs["candidates"]:
+            if row["action"] == "save":
+                row["allowed"] = True
+        self.assertGreater(behavior_value.improved_rule_scores(save_obs)["save"], 22.0)
 
     def test_value_network_forward_masks_illegal_actions_and_combines(self):
         # Identity-like 48 -> 2 -> 1 network where output = engage_onehot - 1.
@@ -93,6 +109,19 @@ class BehaviorValueHelperTests(unittest.TestCase):
         # With weight 10: 55 + 10 = 65 > 62, engage should win.
         self.assertEqual(
             behavior_value.choose_rule_plus_correction(obs, policy, 10.0), 1
+        )
+        # Low-confidence fallback: margin 2.0 > advantage gap 1.0 -> rule.
+        self.assertEqual(
+            behavior_value.choose_rule_plus_correction_fallback(
+                obs, policy, 10.0, confidence_margin=2.0
+            ),
+            0,
+        )
+        self.assertEqual(
+            behavior_value.choose_rule_plus_correction_fallback(
+                obs, policy, 10.0, confidence_margin=0.5
+            ),
+            1,
         )
 
     def test_normalized_value_policy_is_applied(self):

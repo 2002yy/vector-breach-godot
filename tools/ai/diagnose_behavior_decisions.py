@@ -27,7 +27,7 @@ from behavior_rl import (  # noqa: E402
     mask_logits_numpy,
     validate_observation,
 )
-from behavior_value import CONTROLLED_SCENARIOS  # noqa: E402
+from behavior_value import CONTROLLED_SCENARIOS, NATURAL_SCENARIOS  # noqa: E402
 from heavy_run_lock import HeavyRunLock  # noqa: E402
 
 GODOT_EXE = r"D:\Godot\4.7.1\Godot_v4.7.1-stable_win64_console.exe"
@@ -76,6 +76,7 @@ def analyze_episodes(
     seeds: list[int],
     scenarios: list[str],
     policy: BehaviorNumpyPolicy | None,
+    map_id: str = "arena_a",
     max_steps: int = 25,
 ) -> dict:
     legal_coverage: Counter = Counter()
@@ -94,21 +95,29 @@ def analyze_episodes(
     total_steps = 0
     illegal_actions = 0
     override_rejected = 0
+    task_interruptions = 0
+    task_resumes = 0
+    mask_changes = 0
     episodes = 0
     successes = 0
     for scenario_arg in scenarios:
         scenario = "" if scenario_arg == "default" else scenario_arg
         for seed in seeds:
-            obs, info = client.reset(seed, scenario)
+            obs, info = client.reset(seed, scenario, map_id)
             validate_observation(obs)
             done = False
             steps = 0
             episode_return = 0.0
             current_executed = ""
             current_duration = 0
+            last_allowed: tuple[bool, ...] | None = None
             while not done and steps < max_steps:
                 validate_observation(obs)
                 allowed = [bool(flag) for flag in obs["allowed"]]
+                allowed_key = tuple(allowed)
+                if last_allowed is not None and allowed_key != last_allowed:
+                    mask_changes += 1
+                last_allowed = allowed_key
                 for index, name in enumerate(ACTION_NAMES):
                     if allowed[index]:
                         legal_coverage[name] += 1
@@ -144,6 +153,11 @@ def analyze_episodes(
                     illegal_actions += 1
                 if bool(step_info.get("override_rejected", False)):
                     override_rejected += 1
+                executor = step_info.get("task_executor", {}) or {}
+                task_interruptions = max(
+                    task_interruptions, int(executor.get("interruptions", 0))
+                )
+                task_resumes = max(task_resumes, int(executor.get("resumes", 0)))
                 steps += 1
                 done = bool(terminated or truncated)
                 last_info = step_info
@@ -177,6 +191,10 @@ def analyze_episodes(
         "chosen_executed_mismatch_rate": round(
             chosen_executed_mismatch / max(1, total_steps), 4
         ),
+        "mask_change_count": mask_changes,
+        "task_interruptions_max_per_episode": task_interruptions,
+        "task_resumes_max_per_episode": task_resumes,
+        "map_id": map_id,
         "legal_action_coverage": dict(legal_coverage),
         "legal_action_availability_rate": {
             name: round(legal_coverage.get(name, 0) / max(1, total_steps), 4)
@@ -215,8 +233,9 @@ def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument(
         "--scenarios",
-        default=",".join([*CONTROLLED_SCENARIOS, "default"]),
+        default=",".join([*CONTROLLED_SCENARIOS, *NATURAL_SCENARIOS]),
     )
+    parser.add_argument("--map-id", default="arena_a")
     parser.add_argument("--seed-start", type=int, default=1000)
     parser.add_argument("--seed-count", type=int, default=5)
     parser.add_argument("--policy", type=Path, default=None)
@@ -256,15 +275,20 @@ def main() -> int:
             "schema": 1,
             "kind": "r63a_behavior_diagnostics",
             "scenarios": scenarios,
+            "map_id": args.map_id,
             "seeds": seeds,
-            "rule": analyze_episodes(client, seeds, scenarios, None),
+            "rule": analyze_episodes(
+                client, seeds, scenarios, None, map_id=args.map_id
+            ),
         }
         if args.policy is not None:
             policy = BehaviorNumpyPolicy(args.policy.resolve())
             report["policy"] = {
                 "path": str(policy.path),
                 "metadata": policy.metadata,
-                "diagnostics": analyze_episodes(client, seeds, scenarios, policy),
+                "diagnostics": analyze_episodes(
+                    client, seeds, scenarios, policy, map_id=args.map_id
+                ),
             }
         out.write_text(
             json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8"

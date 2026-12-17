@@ -113,6 +113,68 @@ func _run() -> void:
 		JSON.stringify(engage_first.get("observation", {})) == JSON.stringify(engage_repeat.get("observation", {})),
 		"controlled scenario reset/observation deterministic"
 	)
+	# R63-B: support, save, task interruption, intel change and map coverage.
+	var support_reset: Dictionary = await env.call("reset", 2000, "support_fight", "arena_a")
+	var support_obs: Dictionary = support_reset.get("observation", {}) as Dictionary
+	var support_allowed: Array = support_obs.get("allowed", []) as Array
+	var support_info: Dictionary = support_reset.get("info", {}) as Dictionary
+	_assert(bool(support_allowed[2]), "support scenario exposes support candidate")
+	_assert(String(support_info.get("plan_role", "")) == "support_fight", "support scenario uses TeamBrain support order")
+	_assert(float((support_obs.get("features", []) as Array)[10]) > 0.5, "support context flag matches formal BotDecision support_available")
+	var save_reset: Dictionary = await env.call("reset", 2000, "save_gun", "arena_a")
+	var save_obs: Dictionary = save_reset.get("observation", {}) as Dictionary
+	var save_allowed: Array = save_obs.get("allowed", []) as Array
+	_assert(bool(save_allowed[5]), "save scenario exposes save candidate")
+	_assert(float((save_obs.get("features", []) as Array)[13]) > 0.5, "save context flag matches formal BotDecision save_gun")
+	var intel_first: Dictionary = await env.call("reset", 2000, "intel_change", "arena_a")
+	var intel_obs: Dictionary = intel_first.get("observation", {}) as Dictionary
+	_assert(not bool((intel_obs.get("allowed", []) as Array)[6]), "intel_change starts without investigate intel")
+	await env.call("step", -1)
+	var intel_after: Dictionary = env.call("snapshot") as Dictionary
+	var intel_step: Dictionary = await env.call("step", -1)
+	var intel_step_info: Dictionary = intel_step.get("info", {}) as Dictionary
+	_assert(intel_after.has("episode_step"), "intel_change episode advances")
+	var intel_next_obs: Dictionary = intel_step.get("observation", {}) as Dictionary
+	_assert(bool((intel_next_obs.get("allowed", []) as Array)[6]), "intel_change timed event exposes investigate candidate")
+	_assert(bool(intel_step_info.has("task_executor")), "intel_change keeps TaskExecutor visibility")
+	var interrupt_reset: Dictionary = await env.call("reset", 2000, "task_interrupt", "arena_a")
+	_assert(String((interrupt_reset.get("info", {}) as Dictionary).get("scenario", "")) == "task_interrupt", "task_interrupt scenario reported")
+	var interrupt_seen := false
+	for _step_index in range(4):
+		var interrupt_step: Dictionary = await env.call("step", -1)
+		var executor: Dictionary = (interrupt_step.get("info", {}) as Dictionary).get("task_executor", {}) as Dictionary
+		if int(int(executor.get("interruptions", 0)) >= 1):
+			interrupt_seen = true
+			break
+	_assert(interrupt_seen, "task_interrupt records TaskExecutor objective interruption")
+	var arena_reset: Dictionary = await env.call("reset", 2000, "dynamic_mix", "arena_c")
+	var arena_info: Dictionary = arena_reset.get("info", {}) as Dictionary
+	_assert(String(arena_info.get("map_id", "")) == "arena_c", "arena map id reported")
+	var arena_repeat: Dictionary = await env.call("reset", 2000, "dynamic_mix", "arena_c")
+	_assert(
+		JSON.stringify(arena_reset.get("observation", {})) == JSON.stringify(arena_repeat.get("observation", {})),
+		"dynamic_mix map reset deterministic"
+	)
+	# Formal self-defense coverage stays active in the default natural mode
+	# (controlled scenarios deliberately set aiSelfDefenseRange=0 for execution clarity).
+	var self_defense_seed := -1
+	for probe_seed in range(1000, 1020):
+		var probe_reset: Dictionary = await env.call("reset", probe_seed, "", "arena_a")
+		var probe_obs: Dictionary = probe_reset.get("observation", {}) as Dictionary
+		if bool(probe_obs.get("visible", false)):
+			self_defense_seed = probe_seed
+			break
+	_assert(self_defense_seed >= 0, "default random mode has a visible-enemy seed")
+	if self_defense_seed >= 0:
+		await env.call("reset", self_defense_seed, "", "arena_a")
+		var self_step: Dictionary = await env.call("step", 0)
+		var self_info: Dictionary = self_step.get("info", {}) as Dictionary
+		var self_executed := String(self_info.get("executed_action", ""))
+		var self_state := String(self_info.get("executed_state", ""))
+		_assert(
+			self_executed == "engage" or self_state in ["ENGAGE", "RETREAT"],
+			"default self-defense overrides forced objective under visible threat"
+		)
 	env.queue_free()
 	print("BEHAVIOR_ENV_TEST_OK checks=", _checks, " failures=", _failures.size())
 	for failure in _failures:

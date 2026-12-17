@@ -26,7 +26,12 @@ CONTROLLED_SCENARIOS = [
     "retreat_low_health",
     "reload_window",
     "hidden_report",
+    "support_fight",
+    "save_gun",
+    "task_interrupt",
+    "intel_change",
 ]
+NATURAL_SCENARIOS = ["dynamic_mix", "default"]
 
 
 def rule_candidate_scores(obs: dict) -> dict[str, float]:
@@ -47,8 +52,17 @@ def improved_rule_scores(obs: dict) -> dict[str, float]:
     health = float(features[4])
     under_fire = float(features[5]) > 0.5
     report = float(features[14]) > 0.5
+    support_available = float(features[10]) > 0.5
+    save_gun = float(features[13]) > 0.5
     if "hold" in scores:
         scores["hold"] -= 15.0
+    if "support" in scores and support_available and not visible:
+        scores["support"] += 5.0
+    if "save" in scores and save_gun:
+        if health < 0.35:
+            scores["save"] += 9.0
+        if under_fire:
+            scores["save"] += 4.0
     if "objective" in scores:
         if not visible and not report:
             scores["objective"] += 12.0
@@ -164,6 +178,26 @@ def choose_rule_plus_correction(
             best_score = score
             best_index = index
     return best_index
+
+
+def choose_rule_plus_correction_fallback(
+    obs: dict,
+    policy: dict,
+    correction_weight: float,
+    confidence_margin: float = 1.0,
+) -> int:
+    """Rule+learning correction, but fall back to the rule action unless the
+    predicted advantage of the chosen action beats the rule action's advantage
+    by at least confidence_margin (and the chosen action differs)."""
+    rule_index = int(obs.get("rule_action_index", ACTION_COUNT - 1))
+    corrected = choose_rule_plus_correction(obs, policy, correction_weight)
+    if corrected == rule_index:
+        return rule_index
+    advantages = predict_advantages(policy, obs)
+    confidence = float(advantages[corrected]) - float(advantages[rule_index])
+    if confidence >= confidence_margin and float(advantages[corrected]) > 0.0:
+        return corrected
+    return rule_index
 
 
 def summarize_rows(rows: list[dict]) -> dict:

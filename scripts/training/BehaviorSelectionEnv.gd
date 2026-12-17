@@ -22,6 +22,25 @@ const FEATURE_DIM := 40
 const HIGH_LEVEL_FRAMES := 30
 const MAX_EPISODE_STEPS := 20
 const REACH_RADIUS := 2.0
+const ARENA_MAPS := ["arena_a", "arena_b", "arena_c", "arena_d"]
+const ARENA_COVERS := {
+	"arena_a": [],
+	"arena_b": [
+		[1.5, 0.9, 1.5, 2.0, 1.8, 2.0],
+		[-1.5, 0.9, -2.0, 1.6, 1.8, 1.6],
+	],
+	"arena_c": [
+		[2.5, 0.9, -1.5, 1.8, 1.8, 2.4],
+		[0.0, 0.9, 2.5, 1.6, 1.8, 1.6],
+		[-7.5, 0.9, 1.0, 1.4, 1.8, 2.0],
+	],
+	"arena_d": [
+		[-2.0, 0.9, 1.0, 1.2, 1.8, 2.4],
+		[1.0, 0.9, 4.5, 2.0, 1.8, 2.0],
+		[-6.8, 0.9, 4.5, 1.6, 1.8, 1.8],
+		[3.5, 0.9, -2.5, 1.8, 1.8, 2.0],
+	],
+}
 
 const TeamBrain = preload("res://scripts/ai/TeamBrain.gd")
 
@@ -67,6 +86,15 @@ var _enemy_kill_seen := false
 var _report_seeded := false
 var _last_plan_version := 1
 var _scenario := ""
+var _arena_map := "arena_a"
+var _cover_bodies: Array = []
+var _support_target := Vector3.ZERO
+var _economy_eco := false
+var _timed_event_type := ""
+var _timed_event_step := -1
+var _timed_event_position := Vector3.ZERO
+var _timed_event_done := true
+var _forward_dir := Vector3(0.0, 0.0, 1.0)
 
 
 func _ready() -> void:
@@ -131,6 +159,33 @@ func _build_arena() -> void:
 			else Vector3(-24.0 if side == 2 else 24.0, 1.5, 0.0)
 		)
 		add_child(wall)
+	for map_name in ARENA_MAPS:
+		for cover_variant in (ARENA_COVERS.get(map_name, []) as Array):
+			var cover := cover_variant as Array
+			var body := StaticBody3D.new()
+			body.collision_layer = 0
+			body.collision_mask = 1
+			var shape_node := CollisionShape3D.new()
+			var shape := BoxShape3D.new()
+			shape.size = Vector3(
+				float(cover[3]), float(cover[4]), float(cover[5])
+			)
+			shape_node.shape = shape
+			body.add_child(shape_node)
+			body.position = Vector3(float(cover[0]), float(cover[1]), float(cover[2]))
+			add_child(body)
+			_cover_bodies.append({"map": String(map_name), "body": body})
+
+
+func _apply_arena_map(map_id_in: String) -> void:
+	_arena_map = map_id_in.strip_edges().to_lower()
+	if not ARENA_MAPS.has(_arena_map):
+		_arena_map = "arena_a"
+	for entry_variant in _cover_bodies:
+		var entry := entry_variant as Dictionary
+		var body := entry.get("body") as StaticBody3D
+		if body != null and is_instance_valid(body):
+			body.collision_layer = 1 if String(entry.get("map", "")) == _arena_map else 0
 
 
 func _build_grid_graph() -> void:
@@ -213,14 +268,19 @@ func _configure_bot(
 	_bot.velocity = Vector3.ZERO
 	_bot_brain.call("configure_objective", "plant", _objective_target, _plan_site, false)
 	if _plan_role == "support_fight":
+		var support_destination := (
+			_support_target if _support_target != Vector3.ZERO else _objective_target
+		)
 		_bot_brain.call(
 			"apply_team_order",
 			"support_fight",
 			_plan_site,
-			_objective_target,
+			support_destination,
 			_last_plan_version,
 			"TeamBrain: support_fighter",
 		)
+		# Support action follows team_order_target; objective keeps the plant target.
+		_bot_brain.set("objective_target", _objective_target)
 	else:
 		_bot_brain.call(
 			"apply_team_order",
@@ -231,6 +291,9 @@ func _configure_bot(
 			"TeamBrain: attack_site",
 		)
 	_bot_brain.set("utility_decisions", true)
+	if _economy_eco:
+		_bot_brain.set("economy_mode", "eco")
+		_bot_brain.set("save_gun_enabled", true)
 
 
 func _configure_enemy(
@@ -273,11 +336,20 @@ func _configure_enemy(
 	_enemy_brain.set("utility_decisions", false)
 
 
-func reset(seed_value: int = 0, scenario: String = "") -> Dictionary:
+func reset(
+	seed_value: int = 0, scenario: String = "", map_id: String = ""
+) -> Dictionary:
 	if not _setup_ready:
 		await get_tree().process_frame
 	_seed = seed_value
 	_scenario = scenario.strip_edges().to_lower()
+	var chosen_map := map_id.strip_edges().to_lower()
+	if chosen_map.is_empty():
+		if _scenario == "dynamic_mix":
+			chosen_map = String(ARENA_MAPS[absi(seed_value * 37 + 5) % ARENA_MAPS.size()])
+		else:
+			chosen_map = "arena_a"
+	_apply_arena_map(chosen_map)
 	var rng := RandomNumberGenerator.new()
 	rng.seed = seed_value * 2654435761 + 17
 	var bot_start := Vector3(rng.randf_range(-6.0, 6.0), 1.15, rng.randf_range(-6.0, 6.0))
@@ -317,7 +389,34 @@ func reset(seed_value: int = 0, scenario: String = "") -> Dictionary:
 	var enemy_health: float = float(enemy_health_choices[int(rng.randi() % 3)])
 	var notify_damage := false
 	var force_report := false
-	if not _scenario.is_empty():
+	var force_support := false
+	var economy_eco := false
+	var support_target := Vector3.ZERO
+	var timed_event_type := ""
+	var timed_event_step := -1
+	var timed_event_position := Vector3.ZERO
+	_forward_dir = (
+		to_objective.normalized() if to_objective.length_squared() > 0.01 else Vector3(0.0, 0.0, 1.0)
+	)
+	if _scenario == "dynamic_mix":
+		# Dynamic random combination: randomized threat/ammo/health/save/support
+		# and occasional timed intel events instead of replaying one fixed scene.
+		if rng.randf() < 0.35:
+			economy_eco = true
+			initial_health = float([25.0, 35.0, 45.0][int(rng.randi() % 3)])
+		if rng.randf() < 0.45:
+			force_support = true
+			support_target = (
+				bot_start + _forward_dir * rng.randf_range(3.0, 6.0)
+				+ Vector3(rng.randf_range(-2.0, 2.0), 0.0, 0.0)
+			)
+		if rng.randf() < 0.35:
+			timed_event_type = ["report", "damage"][int(rng.randi() % 2)]
+			timed_event_step = 1 + int(rng.randi() % 2)
+			timed_event_position = enemy_start
+		if not enemy_visible_scenario and rng.randf() < 0.45:
+			force_report = true
+	elif not _scenario.is_empty():
 		# Controlled counterfactual scenarios: fixed roles with seed jitter so
 		# different legal candidates are expected to have different value.
 		bot_start = Vector3(
@@ -371,9 +470,56 @@ func reset(seed_value: int = 0, scenario: String = "") -> Dictionary:
 				enemy_health = 45.0
 				enemy_start = bot_start - forward_dir * 8.0
 				force_report = true
+			"support_fight":
+				scenario_distance = rng.randf_range(13.0, 15.0)
+				enemy_visible_scenario = false
+				initial_health = 80.0
+				magazine = 30
+				reserve = 90
+				enemy_health = 45.0
+				enemy_start = bot_start - forward_dir * 10.0 + Vector3(2.0, 0.0, 0.0)
+				force_support = true
+				support_target = (
+					bot_start + forward_dir * rng.randf_range(4.5, 6.5)
+					+ Vector3(rng.randf_range(1.2, 2.4), 0.0, 0.0)
+				)
+			"save_gun":
+				scenario_distance = rng.randf_range(11.0, 13.0)
+				enemy_visible_scenario = true
+				initial_health = 30.0
+				magazine = 30
+				reserve = 90
+				enemy_health = 60.0
+				enemy_start = (
+					bot_start + forward_dir * rng.randf_range(6.5, 8.0) + Vector3(0.8, 0.0, 0.0)
+				)
+				notify_damage = true
+				economy_eco = true
+			"task_interrupt":
+				scenario_distance = rng.randf_range(13.0, 15.0)
+				enemy_visible_scenario = true
+				initial_health = 55.0
+				magazine = 20
+				reserve = 60
+				enemy_health = 45.0
+				enemy_start = (
+					bot_start + forward_dir * rng.randf_range(13.0, 14.5) + Vector3(1.0, 0.0, 0.0)
+				)
+			"intel_change":
+				scenario_distance = 12.0
+				enemy_visible_scenario = false
+				initial_health = 70.0
+				magazine = 30
+				reserve = 90
+				enemy_health = 45.0
+				enemy_start = bot_start - forward_dir * 9.0 + Vector3(2.0, 0.0, 0.0)
+				timed_event_type = "report" if int(seed_value) % 2 == 0 else "damage"
+				timed_event_step = 1
+				timed_event_position = enemy_start
 			_:
 				scenario_known = false
 		if scenario_known:
+			_forward_dir = forward_dir
 			_objective_target = bot_start + forward_dir * scenario_distance
 			_objective_target = Vector3(
 				clampf(_objective_target.x, -16.0, 16.0),
@@ -407,6 +553,23 @@ func reset(seed_value: int = 0, scenario: String = "") -> Dictionary:
 	var supporter: Dictionary = TeamBrain.choose_supporter(members)
 	_plan_support_selected = not supporter.is_empty() and int(supporter.get("id", 0)) == 2
 	_plan_role = "support_fight" if _plan_support_selected else "plant"
+	if force_support:
+		var support_members: Array = [
+			{"id": 1, "site": "A", "in_fight": true, "fight_travel": 4.0, "exclude": false},
+			{"id": 2, "site": "A", "in_fight": false, "fight_travel": 1.5, "exclude": false},
+			{"id": 3, "site": "A", "in_fight": false, "fight_travel": 6.0, "exclude": false},
+		]
+		var urgent_supporter: Dictionary = TeamBrain.choose_supporter(support_members)
+		_plan_support_selected = (
+			not urgent_supporter.is_empty() and int(urgent_supporter.get("id", 0)) == 2
+		)
+		_plan_role = "support_fight" if _plan_support_selected else "plant"
+	_support_target = support_target
+	_economy_eco = economy_eco
+	_timed_event_type = timed_event_type
+	_timed_event_step = timed_event_step
+	_timed_event_position = timed_event_position
+	_timed_event_done = timed_event_type.is_empty()
 	_last_plan_version = 1 + int(seed_value % 5)
 	_report_seeded = false
 	_initial_bot_health = initial_health
@@ -465,6 +628,11 @@ func reset(seed_value: int = 0, scenario: String = "") -> Dictionary:
 		"info": {
 			"seed": seed_value,
 			"scenario": _scenario,
+			"map_id": _arena_map,
+			"support_target": _array3(_support_target),
+			"economy_eco": _economy_eco,
+			"timed_event_type": _timed_event_type,
+			"timed_event_step": _timed_event_step,
 			"feature_dim": FEATURE_DIM,
 			"action_names": ACTION_NAMES,
 			"plan_site": _plan_site,
@@ -521,6 +689,8 @@ func _allowed_and_candidates() -> Dictionary:
 
 func _observation_bundle() -> Dictionary:
 	var data := _allowed_and_candidates()
+	# Feature layout documented in tools/ai/behavior_value.py:
+	# 0 visible, 10 support_available, 13 save_gun, 14 report_available, etc.
 	var context: Dictionary = data.get("context", {}) as Dictionary
 	var allowed: Array = data.get("allowed", []) as Array
 	var bot_valid := _bot_brain != null and is_instance_valid(_bot_brain)
@@ -572,6 +742,7 @@ func _observation_bundle() -> Dictionary:
 	return {
 		"features": features,
 		"feature_dim": FEATURE_DIM,
+		"map_id": _arena_map,
 		"allowed": allowed,
 		"candidates": data.get("candidates", []),
 		"rule_action": data.get("rule_action", "hold"),
@@ -656,6 +827,7 @@ func step(action_index: int = -1) -> Dictionary:
 	if bot_dead:
 		reward -= 4.0
 	_episode_step += 1
+	_apply_timed_event_if_due()
 	_prev_objective_distance = objective_distance
 	_prev_bot_health = bot_health
 	_prev_enemy_health = enemy_health
@@ -670,6 +842,7 @@ func step(action_index: int = -1) -> Dictionary:
 	var info := {
 		"seed": _seed,
 		"scenario": _scenario,
+		"map_id": _arena_map,
 		"episode_step": _episode_step,
 		"sim_time": snappedf(_sim_time, 0.001),
 		"action_index": chosen_index,
@@ -681,6 +854,7 @@ func step(action_index: int = -1) -> Dictionary:
 		"override_rejected": bool(decision.get("override_rejected", false)),
 		"illegal_action": illegal_action,
 		"executed_action": executed_action,
+		"executed_state": String(bot_snapshot.get("executed_state", "")),
 		"decision_action": String(decision.get("action", "")),
 		"decision_switches": int(bot_snapshot.get("decision_switches", 0)),
 		"objective_distance": snappedf(objective_distance, 0.001),
@@ -703,6 +877,30 @@ func step(action_index: int = -1) -> Dictionary:
 		"execution_failures": (bot_snapshot.get("execution_failures", {}) as Dictionary).duplicate(true),
 	}
 	return _episode_result(observation, reward, terminated, truncated, info)
+
+
+func _apply_timed_event_if_due() -> void:
+	if _timed_event_done or _timed_event_step < 0 or _episode_step < _timed_event_step:
+		return
+	_timed_event_done = true
+	if _bot_brain == null or not is_instance_valid(_bot_brain):
+		return
+	match _timed_event_type:
+		"report":
+			_bot_brain.call("notify_teammate_report", _timed_event_position, "CT")
+			_report_seeded = true
+		"damage":
+			_bot_brain.call(
+				"notify_damage", _timed_event_position, "CT", _timed_event_position
+			)
+
+
+func _array3(value: Vector3) -> Array:
+	return [
+		snappedf(value.x, 0.001),
+		snappedf(value.y, 0.001),
+		snappedf(value.z, 0.001),
+	]
 
 
 func _episode_result(
@@ -730,6 +928,7 @@ func snapshot() -> Dictionary:
 		enemy_pos = _enemy.global_position
 	return {
 		"seed": _seed,
+		"map_id": _arena_map,
 		"episode_step": _episode_step,
 		"sim_time": _sim_time,
 		"objective_target": [_objective_target.x, _objective_target.y, _objective_target.z],
