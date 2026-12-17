@@ -66,6 +66,7 @@ var _enemy_initially_alive := true
 var _enemy_kill_seen := false
 var _report_seeded := false
 var _last_plan_version := 1
+var _scenario := ""
 
 
 func _ready() -> void:
@@ -196,6 +197,8 @@ func _configure_bot(
 			"aiFovDegrees": 110.0,
 			"aiReactionTime": 0.25,
 			"aiAimAcquisitionTime": 0.25,
+			"aiSelfDefenseRange": 0.0 if not _scenario.is_empty() else 20.0,
+			"aiLocalAvoidance": "legacy",
 			"aiDecisionHz": 10.0,
 			"aiPerceptionHz": 20.0,
 			"weaponAmmoMag": magazine,
@@ -203,7 +206,6 @@ func _configure_bot(
 			"navigationGraph": _grid_graph,
 		}
 	)
-	_bot.call("reset_actor")
 	_bot.global_position = start
 	_bot.rotation.y = yaw
 	_bot.set("current_health", float(health))
@@ -257,12 +259,12 @@ func _configure_enemy(
 			"aiAimAcquisitionTime": 0.70,
 			"aiAimTrackingTime": 0.25,
 			"aiDamage": 4,
+			"aiLocalAvoidance": "legacy",
 			"aiDecisionHz": 10.0,
 			"aiPerceptionHz": 20.0,
 			"navigationGraph": _grid_graph,
 		}
 	)
-	_enemy.call("reset_actor")
 	_enemy.global_position = start
 	_enemy.rotation.y = yaw
 	_enemy.set("current_health", float(health))
@@ -271,10 +273,11 @@ func _configure_enemy(
 	_enemy_brain.set("utility_decisions", false)
 
 
-func reset(seed_value: int = 0) -> Dictionary:
+func reset(seed_value: int = 0, scenario: String = "") -> Dictionary:
 	if not _setup_ready:
 		await get_tree().process_frame
 	_seed = seed_value
+	_scenario = scenario.strip_edges().to_lower()
 	var rng := RandomNumberGenerator.new()
 	rng.seed = seed_value * 2654435761 + 17
 	var bot_start := Vector3(rng.randf_range(-6.0, 6.0), 1.15, rng.randf_range(-6.0, 6.0))
@@ -312,6 +315,82 @@ func reset(seed_value: int = 0) -> Dictionary:
 	var reserve: int = int(reserve_choices[int(rng.randi() % 4)])
 	var enemy_health_choices := [30.0, 45.0, 60.0]
 	var enemy_health: float = float(enemy_health_choices[int(rng.randi() % 3)])
+	var notify_damage := false
+	var force_report := false
+	if not _scenario.is_empty():
+		# Controlled counterfactual scenarios: fixed roles with seed jitter so
+		# different legal candidates are expected to have different value.
+		bot_start = Vector3(
+			-4.0 + rng.randf_range(-0.4, 0.4), 1.15, -4.0 + rng.randf_range(-0.4, 0.4)
+		)
+		var forward_dir := Vector3(sin(rng.randf_range(-0.08, 0.08)), 0.0, 1.0).normalized()
+		var scenario_distance := 12.0
+		var scenario_known := true
+		match _scenario:
+			"open_objective":
+				scenario_distance = rng.randf_range(10.0, 13.0)
+				enemy_visible_scenario = false
+				initial_health = 100.0
+				magazine = 30
+				reserve = 90
+				enemy_health = 30.0
+				enemy_start = bot_start - forward_dir * rng.randf_range(11.0, 14.0) + Vector3(2.5, 0.0, 0.0)
+			"engage_dilemma":
+				scenario_distance = rng.randf_range(13.0, 15.0)
+				enemy_visible_scenario = true
+				initial_health = 100.0 if int(seed_value) % 2 == 0 else 55.0
+				magazine = 30
+				reserve = 90
+				enemy_health = 45.0
+				enemy_start = bot_start + forward_dir * rng.randf_range(7.0, 8.5)
+			"retreat_low_health":
+				scenario_distance = rng.randf_range(11.0, 13.0)
+				enemy_visible_scenario = true
+				initial_health = 30.0
+				magazine = 30
+				reserve = 90
+				enemy_health = 60.0
+				enemy_start = (
+					bot_start + forward_dir * rng.randf_range(6.0, 7.5) + Vector3(0.8, 0.0, 0.0)
+				)
+				notify_damage = true
+			"reload_window":
+				scenario_distance = 14.0
+				enemy_visible_scenario = true
+				initial_health = 80.0
+				magazine = 3
+				reserve = 60
+				enemy_health = 60.0
+				enemy_start = bot_start + forward_dir * 16.0 + Vector3(1.0, 0.0, 0.0)
+			"hidden_report":
+				scenario_distance = 12.0
+				enemy_visible_scenario = false
+				initial_health = 80.0
+				magazine = 30
+				reserve = 90
+				enemy_health = 45.0
+				enemy_start = bot_start - forward_dir * 8.0
+				force_report = true
+			_:
+				scenario_known = false
+		if scenario_known:
+			_objective_target = bot_start + forward_dir * scenario_distance
+			_objective_target = Vector3(
+				clampf(_objective_target.x, -16.0, 16.0),
+				1.15,
+				clampf(_objective_target.z, -16.0, 16.0),
+			)
+			var controlled_to_objective := _objective_target - bot_start
+			controlled_to_objective.y = 0.0
+			bot_yaw = atan2(-controlled_to_objective.x, -controlled_to_objective.z)
+			enemy_start = Vector3(
+				clampf(enemy_start.x, -18.0, 18.0), 1.15, clampf(enemy_start.z, -18.0, 18.0)
+			)
+			var controlled_enemy_to_bot := bot_start - enemy_start
+			controlled_enemy_to_bot.y = 0.0
+			enemy_yaw = atan2(-controlled_enemy_to_bot.x, -controlled_enemy_to_bot.z)
+		else:
+			_scenario = ""
 	# Reuse TeamBrain pure planning for site and support role.
 	var costs := {
 		"A": rng.randf_range(6.0, 14.0), "B": rng.randf_range(6.0, 14.0)
@@ -338,12 +417,33 @@ func reset(seed_value: int = 0) -> Dictionary:
 	_round_manager.call("set_live")
 	_round_manager.set("time_remaining", 115.0)
 	_combat_events.call("begin_round")
-	set_idle_frozen(false)
 	_spawn_fresh_actors()
+	set_idle_frozen(false)
 	_configure_bot(bot_start, bot_yaw, initial_health, magazine, reserve, seed_value)
 	_configure_enemy(enemy_start, enemy_yaw, enemy_health, seed_value)
+	# Let the physics server register the new actor transforms/collision shapes
+	# while actor logic is paused via physics_process (process_mode stays active
+	# so the physics bodies sync), then refresh legal perception once.
+	_bot.set_physics_process(false)
+	_enemy.set_physics_process(false)
+	await _await_physics_done()
+	await _await_physics_done()
+	_bot.set_physics_process(true)
+	_enemy.set_physics_process(true)
+	if _bot_brain != null and is_instance_valid(_bot_brain):
+		var perception = _bot_brain.get("_perception")
+		if perception != null:
+			var scanned_target = perception.call(
+				"scan", _bot_brain.call("_perception_config")
+			)
+			_bot_brain.set("_target", scanned_target)
+	if notify_damage:
+		_bot_brain.call("notify_damage", enemy_start, "CT", enemy_start)
 	# Hidden-enemy seeds sometimes get a legal teammate report for investigate.
-	if not enemy_visible_scenario and (int(seed_value) % 3 != 0):
+	var should_report := force_report or (
+		_scenario.is_empty() and not enemy_visible_scenario and (int(seed_value) % 3 != 0)
+	)
+	if should_report:
 		_bot_brain.call("notify_teammate_report", enemy_start, "CT")
 		_report_seeded = true
 	_episode_step = 0
@@ -364,6 +464,7 @@ func reset(seed_value: int = 0) -> Dictionary:
 		"observation": observation,
 		"info": {
 			"seed": seed_value,
+			"scenario": _scenario,
 			"feature_dim": FEATURE_DIM,
 			"action_names": ACTION_NAMES,
 			"plan_site": _plan_site,
@@ -568,6 +669,7 @@ func step(action_index: int = -1) -> Dictionary:
 	var observation := _observation_bundle()
 	var info := {
 		"seed": _seed,
+		"scenario": _scenario,
 		"episode_step": _episode_step,
 		"sim_time": snappedf(_sim_time, 0.001),
 		"action_index": chosen_index,

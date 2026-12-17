@@ -85,7 +85,9 @@ func _run() -> void:
 			elif command == "reset":
 				_env.call("set_idle_frozen", false)
 				var result: Dictionary = await _env.call(
-					"reset", int(dict.get("seed", 0))
+					"reset",
+					int(dict.get("seed", 0)),
+					String(dict.get("scenario", "")),
 				)
 				result["ok"] = true
 				_send(result)

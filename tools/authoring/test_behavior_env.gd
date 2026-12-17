@@ -98,6 +98,21 @@ func _run() -> void:
 		for axis in range(mini(fa.size(), fb.size())):
 			max_diff = maxf(max_diff, absf(float(fa[axis]) - float(fb[axis])))
 	_assert(max_diff < 0.01, "same seed/action trajectory deterministic (diff=%.4f)" % max_diff)
+	# R63-A P2: controlled scenarios seed initial legal perception and candidate masks.
+	var engage_first: Dictionary = await env.call("reset", 2000, "engage_dilemma")
+	var engage_obs: Dictionary = engage_first.get("observation", {}) as Dictionary
+	_assert(bool(engage_obs.get("visible", false)), "controlled engage scenario sees initial enemy")
+	var engage_allowed: Array = engage_obs.get("allowed", []) as Array
+	_assert(bool(engage_allowed[1]), "controlled engage scenario exposes engage candidate")
+	var reload_first: Dictionary = await env.call("reset", 2000, "reload_window")
+	var reload_obs: Dictionary = reload_first.get("observation", {}) as Dictionary
+	var reload_allowed: Array = reload_obs.get("allowed", []) as Array
+	_assert(bool(reload_allowed[3]), "controlled reload scenario exposes reload candidate")
+	var engage_repeat: Dictionary = await env.call("reset", 2000, "engage_dilemma")
+	_assert(
+		JSON.stringify(engage_first.get("observation", {})) == JSON.stringify(engage_repeat.get("observation", {})),
+		"controlled scenario reset/observation deterministic"
+	)
 	env.queue_free()
 	print("BEHAVIOR_ENV_TEST_OK checks=", _checks, " failures=", _failures.size())
 	for failure in _failures:

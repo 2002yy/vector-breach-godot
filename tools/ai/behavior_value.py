@@ -1,0 +1,196 @@
+"""R63-A P2/P3 helpers for personal behavior value diagnostics and utility correction.
+
+Policy features (40) from BehaviorSelectionEnv:
+  0 visible, 1 target_distance/40, 2 ammo_ratio, 3 reserve/90,
+  4 health_ratio, 5 under_fire, 6 bomb_planted, 7 bomb_seconds/115,
+  8 must_defuse, 9 objective_available, 10 support_available, 11 site_anchor,
+  12 bomb_carrier, 13 save_gun, 14 report_available, 15 route_blocked/4,
+  16 navigation_unreachable, 17 aggression, 18 patience, 19 teamwork,
+  20 retreat_threshold, 21 objective_distance/30, 22 low_health,
+  23 bot_health, 24..31 legal action mask, 32..39 current action one-hot.
+"""
+
+from __future__ import annotations
+
+from collections import Counter
+
+import numpy as np
+
+from behavior_env_client import ACTION_NAMES, FEATURE_DIM
+
+ACTION_COUNT = len(ACTION_NAMES)
+VALUE_FEATURE_DIM = FEATURE_DIM + ACTION_COUNT
+CONTROLLED_SCENARIOS = [
+    "open_objective",
+    "engage_dilemma",
+    "retreat_low_health",
+    "reload_window",
+    "hidden_report",
+]
+
+
+def rule_candidate_scores(obs: dict) -> dict[str, float]:
+    scores: dict[str, float] = {}
+    for row in obs.get("candidates", []):
+        if bool(row.get("allowed", False)):
+            scores[str(row["action"])] = float(row.get("score", 0.0))
+    return scores
+
+
+def improved_rule_scores(obs: dict) -> dict[str, float]:
+    """Handcrafted diagnostic-informed rule score baseline (not learned)."""
+    scores = rule_candidate_scores(obs)
+    features = obs["features"]
+    visible = float(features[0]) > 0.5
+    target_distance_norm = float(features[1])
+    ammo = float(features[2])
+    health = float(features[4])
+    under_fire = float(features[5]) > 0.5
+    report = float(features[14]) > 0.5
+    if "hold" in scores:
+        scores["hold"] -= 15.0
+    if "objective" in scores:
+        if not visible and not report:
+            scores["objective"] += 12.0
+        if visible and target_distance_norm > 0.30:
+            scores["objective"] -= 3.0
+    if "engage" in scores and visible:
+        if ammo >= 0.25 and health >= 0.35:
+            scores["engage"] += 8.0
+        if health < 0.35:
+            scores["engage"] -= 18.0
+        if ammo < 0.20:
+            scores["engage"] -= 12.0
+    if "retreat" in scores:
+        if health < 0.35:
+            scores["retreat"] += 14.0
+        if under_fire and health < 0.50:
+            scores["retreat"] += 6.0
+    if "reload" in scores:
+        if ammo < 0.20:
+            scores["reload"] += 10.0
+        if visible and target_distance_norm < 0.35:
+            scores["reload"] -= 8.0
+    if "investigate" in scores and report and not visible:
+        scores["investigate"] += 10.0
+    return scores
+
+
+def choose_improved_rule(obs: dict) -> int:
+    scores = improved_rule_scores(obs)
+    allowed = obs["allowed"]
+    best_index = -1
+    best_score = -1e18
+    for index, name in enumerate(ACTION_NAMES):
+        if not bool(allowed[index]):
+            continue
+        score = float(scores.get(name, -1e18))
+        if score > best_score:
+            best_score = score
+            best_index = index
+    if best_index < 0:
+        return int(obs.get("rule_action_index", ACTION_COUNT - 1))
+    return best_index
+
+
+def value_inputs(obs: dict, action_index: int) -> np.ndarray:
+    features = np.asarray(obs["features"], dtype=np.float32)
+    action_one_hot = np.zeros(ACTION_COUNT, dtype=np.float32)
+    if 0 <= action_index < ACTION_COUNT:
+        action_one_hot[action_index] = 1.0
+    return np.concatenate([features, action_one_hot])
+
+
+def load_value_policy(path: str | dict) -> dict:
+    if isinstance(path, dict):
+        return path
+    import json
+    from pathlib import Path
+
+    return json.loads(Path(path).read_text(encoding="utf-8"))
+
+
+def predict_value(policy: dict, inputs: np.ndarray) -> np.ndarray:
+    x = np.asarray(inputs, dtype=np.float32)
+    if x.ndim == 1:
+        x = x[None, :]
+    normalization = policy.get("normalization")
+    if normalization:
+        mean = np.asarray(normalization["mean"], dtype=np.float32)
+        std = np.asarray(normalization["std"], dtype=np.float32)
+        std = np.where(np.abs(std) < 1e-6, 1.0, std)
+        x = (x - mean) / std
+    for index, layer in enumerate(policy["layers"]):
+        weight = np.asarray(layer["weight"], dtype=np.float32)
+        bias = np.asarray(layer["bias"], dtype=np.float32)
+        x = x @ weight.T + bias
+        if index < len(policy["layers"]) - 1:
+            x = np.maximum(x, 0.0)
+    return x.reshape(-1)
+
+
+def predict_advantages(policy: dict, obs: dict) -> np.ndarray:
+    allowed = obs["allowed"]
+    legal = [index for index, flag in enumerate(allowed) if bool(flag)]
+    if not legal:
+        return np.zeros(ACTION_COUNT, dtype=np.float32)
+    batch = np.stack([value_inputs(obs, index) for index in legal], axis=0)
+    values = predict_value(policy, batch)
+    output = np.full(ACTION_COUNT, -1e9, dtype=np.float32)
+    for index, value in zip(legal, values, strict=True):
+        output[index] = float(value)
+    return output
+
+
+def choose_network_value(obs: dict, policy: dict) -> int:
+    values = predict_advantages(policy, obs)
+    return int(np.argmax(values))
+
+
+def choose_rule_plus_correction(
+    obs: dict, policy: dict, correction_weight: float
+) -> int:
+    rule = rule_candidate_scores(obs)
+    advantages = predict_advantages(policy, obs)
+    best_index = int(obs.get("rule_action_index", ACTION_COUNT - 1))
+    best_score = -1e18
+    for index, name in enumerate(ACTION_NAMES):
+        if not bool(obs["allowed"][index]):
+            continue
+        score = float(rule.get(name, 0.0)) + correction_weight * float(
+            advantages[index]
+        )
+        if score > best_score:
+            best_score = score
+            best_index = index
+    return best_index
+
+
+def summarize_rows(rows: list[dict]) -> dict:
+    count = max(1, len(rows))
+    action_counts: Counter = Counter()
+    for row in rows:
+        action_counts.update(row.get("actions", {}))
+
+    def mean(key: str) -> float:
+        return sum(float(row.get(key, 0.0)) for row in rows) / count
+
+    def rate(key: str) -> float:
+        return sum(1 for row in rows if bool(row.get(key, False))) / count
+
+    return {
+        "episodes": len(rows),
+        "success_rate": round(rate("success"), 4),
+        "mean_return": round(mean("return"), 4),
+        "mean_steps": round(mean("steps"), 2),
+        "mean_progress": round(mean("progress"), 4),
+        "mean_final_objective_distance": round(mean("final_objective_distance"), 2),
+        "bot_death_rate": round(rate("bot_dead"), 4),
+        "enemy_kill_rate": round(rate("enemy_killed"), 4),
+        "illegal_action_rate": round(
+            sum(int(row.get("illegal_actions", 0)) for row in rows)
+            / max(1, sum(int(row.get("steps", 0)) for row in rows)),
+            4,
+        ),
+        "action_distribution": dict(action_counts.most_common()),
+    }

@@ -263,6 +263,34 @@ Python+ONNX 163.6/165.4 步/秒（环境物理 5.5–6.1 ms/步为主瓶颈）�
 pre_server_fix），见 `R62F_REAL_MAP_HYBRID_2026-12-16.md`。正式 AI/试玩包
 不变；下一优先为动态角色 L6 避让/恢复与受历史服务器缺陷影响对照的重测。
 
+R63-A P2/P3 个人行为价值学习（`r63a/behavior-value`，2026-12-17，基线
+`d8431b2`）：`BehaviorSelectionEnv` 增加 5 个受控场景（open_objective/
+engage_dilemma/retreat_low_health/reload_window/hidden_report）+ `scenario`
+reset（默认向后兼容），固定 `aiLocalAvoidance="legacy"` 隔离 P1 运行时变化，
+reset 等待物理帧同步后刷新合法感知并修正新 actor 弹匣被 reset_actor 重置的
+问题。P2 诊断（5 seed×6 场景=30 回合）：合法候选覆盖 objective/hold 100%、
+engage 36.7%、investigate 33.3%、reload 28.2%、retreat 20.3%、support/save
+0%（每决策仅 2–5 个合法候选）；规则“选择 vs 实际执行”不一致 31.1%（BC 策略
+15.8%）；连续执行时长中位 4 步、P90 8、max 12；单步回报 mean .884/std 2.675，
+回合回报 mean 5.22/std 11.54；规则演示只选 objective/engage/retreat，解释
+R62-G BC 策略塌缩 objective。反事实采集（同初始状态各合法候选执行 1 个 0.5 s
+高层步后规则继续）：train/val/test seeds 2000–2011/50000–50004/60000–60009
+×6 场景 = 72/30/60 初始状态（239/101/198 候选记录），同状态 feature 差 0.0；
+受控场景候选价值差明显（engage_dilemma objective -25 vs engage 0；reload_window
+objective -2 vs engage +23；hidden_report objective -3 vs hold +19 等）。P3
+监督小型 MLP（48→64→32→1，**5,249 参数**）预测反事实优势：train MSE 18.57
+vs 94.99 均值基线（最佳候选命中 68.1%），val 58.0 vs 121.8（56.7%）。留出
+测试（60 回合）：规则 46.7%/回报 6.15/死亡 53.3%；改进规则手写启发式 41.7%/
+4.46；网络价值 46.7%/8.93/死亡 25%；**规则+学习修正（λ=5）58.3%/9.54/死亡
+31.7%/击杀 48.3%**；随机 26.7%/1.96；全部非法动作率 0%（验证集规则 53.3%/
+7.74 → 规则+学习 63.3%/10.66）。增益主要集中在受控 reload_window（规则 0%→
+学习 100%）与低血量死亡下降；默认随机片段测试持平 50%、hidden_report 未
+改善、验证默认片段 100%→80%；样本仅 60 回合、单模型/种子，故**暂不做 PPO
+微调与正式运行时集成**，保持实验默认关闭与 5,249 参数不扩量；证据
+`D:\AgentGamePipeline\evidence\r63a\p2\`、`p3\`，见
+`R63A_PERSONAL_BEHAVIOR_VALUE_2026-12-17.md`。pytest 25 passed（含
+`test_behavior_env.gd` 27 checks），ruff clean；未改正式 AI/未导出。
+
 R62-G 训练可信度修复与学习方向调整（`r62g/credibility-behavior`，2026-12-17，
 基线 `1ff40c1`，PR #192 已合并）：R62-C/D/E 文档加服务器时序缺陷历史标注
 （原始证据保留）。P0 `verify_timing_contract.py` 在 movement/real_map 真实
