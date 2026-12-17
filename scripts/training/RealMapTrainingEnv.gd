@@ -92,6 +92,7 @@ var _episode_reward := 0.0
 var _last_action := 0
 var _last_rule_action := 0
 var _setup_ready := false
+var _setup_error := ""
 var _level := "L5"
 var _map_id := "mirage-classic-local"
 var _nav_mode := "hybrid"
@@ -196,7 +197,7 @@ func _load_map(map_id: String) -> Dictionary:
 	if not MAPS.has(map_id):
 		push_error("unknown map: " + map_id)
 		return {}
-	var level_data := LevelDataLoader.load_level(map_id)
+	var level_data := LevelDataLoader.load_level(map_id, false)
 	if level_data.is_empty():
 		return {}
 	var root_node := Node3D.new()
@@ -1055,6 +1056,8 @@ func reset(
 			"nav_mode": _nav_mode,
 			"layout": _layout,
 			"rule_mode": _rule_mode,
+			"map_ready": _setup_error.is_empty(),
+			"setup_error": _setup_error,
 			"dynamic_scenario": _dynamic_scenario,
 			"dynamic_boxes": _dynamic_specs.size(),
 			"dynamic_companions": _companion_specs.size(),
@@ -1076,6 +1079,43 @@ func reset(
 var _map_load_ms := 0.0
 
 
+func _clear_dynamic_for_error() -> void:
+	_dynamic_enabled = false
+	_dynamic_scenario = ""
+	_dynamic_specs.clear()
+	_companion_specs.clear()
+	for body_variant in _dynamic_bodies:
+		var body := body_variant as StaticBody3D
+		body.collision_layer = 0
+		body.position = Vector3(0.0, -100.0, 0.0)
+	for companion_variant in _other_actors:
+		var companion := companion_variant as CharacterBody3D
+		companion.collision_layer = 0
+		companion.global_position = Vector3(0.0, -100.0, 0.0)
+		companion.velocity = Vector3.ZERO
+		companion.set_physics_process(false)
+
+
+func _clear_task_for_error(error: String) -> void:
+	_setup_error = error
+	_start = Vector3.ZERO
+	_goal = Vector3.ZERO
+	_waypoints = []
+	_target = Vector3.ZERO
+	_waypoint_index = 0
+	_nav_path_indices = []
+	_nav_path_length = 0.0
+	_path_y_span = 0.0
+	_steps = 0
+	_path_length = 0.0
+	_action_counts = {}
+	_collision_frames = 0
+	_blocked_steps = 0
+	_last_action = 0
+	_last_rule_action = 0
+	_clear_dynamic_for_error()
+
+
 func _step_setup(
 	seed_value: int,
 	level_in: String,
@@ -1085,6 +1125,7 @@ func _step_setup(
 	rule_mode_in: String = "legacy",
 ) -> void:
 	_seed = seed_value
+	_setup_error = ""
 	var lvl := level_in.strip_edges().to_upper()
 	if not LEVELS.has(lvl):
 		lvl = "L5"
@@ -1092,27 +1133,26 @@ func _step_setup(
 	var map_id := map_in.strip_edges()
 	if map_id.is_empty():
 		map_id = String(LEVEL_DEFAULT_MAP.get(lvl, "mirage-classic-local"))
-	if not MAPS.has(map_id):
-		map_id = "mirage-classic-local"
 	_map_id = map_id
 	_nav_mode = nav_mode_in if nav_mode_in in ["hybrid", "direct", "rule"] else "hybrid"
 	_rule_mode = rule_mode_in if rule_mode_in in ["legacy", "improved"] else "legacy"
+	_layout = layout_in.strip_edges().to_lower()
+	if _layout.is_empty():
+		_layout = "legacy"
+	if not MAPS.has(map_id):
+		_clear_task_for_error("unknown_map:" + map_id)
+		return
 	var load_began := Time.get_ticks_usec()
 	var info := _load_map(map_id)
 	_map_load_ms = float(Time.get_ticks_usec() - load_began) / 1000.0
+	if info.is_empty() or not bool(info.get("ready", false)):
+		_clear_task_for_error("missing_map_data:" + map_id)
+		return
 	_set_map_active(map_id)
 	var task := _pick_task(map_id, _level, seed_value, _nav_mode)
 	_rng.seed = seed_value
 	if task.is_empty():
-		push_error("no task for map=" + map_id + " level=" + _level)
-		_start = Vector3(0.0, 1.0, 0.0)
-		_goal = Vector3.ZERO
-		_waypoints = [_goal]
-		_target = _goal
-		_waypoint_index = 0
-		_nav_path_indices = []
-		_nav_path_length = 0.0
-		_path_y_span = 0.0
+		_clear_task_for_error("no_task:" + map_id + ":" + _level)
 		return
 	_start = task.start_point as Vector3
 	_goal = task.goal_point as Vector3
@@ -1177,9 +1217,51 @@ func _reset_actor_at_start() -> void:
 	_rule_maneuver = "direct"
 
 
+func _failed_step_result(action: int) -> Dictionary:
+	_steps += 1
+	var position := actor.global_position if actor != null and is_instance_valid(actor) else Vector3.ZERO
+	return {
+		"observation": observe(),
+		"reward": 0.0,
+		"terminated": false,
+		"truncated": true,
+		"info": {
+			"steps": _steps,
+			"level": _level,
+			"map_id": _map_id,
+			"nav_mode": _nav_mode,
+			"layout": _layout,
+			"rule_mode": _rule_mode,
+			"map_ready": false,
+			"setup_error": _setup_error,
+			"success": false,
+			"distance": 0.0,
+			"distance_to_goal": 0.0,
+			"progress": 0.0,
+			"blocked": false,
+			"collision": false,
+			"horizontal_move": 0.0,
+			"path_length": 0.0,
+			"episode_reward": 0.0,
+			"action": 0,
+			"rule_action": 0 if action < 0 else int(action),
+			"rule_maneuver": "error",
+			"waypoint_index": 0,
+			"waypoints_total": 0,
+			"waypoints_reached": 0,
+			"target": _array3(_target),
+			"goal": _array3(_goal),
+			"sim_time": 0.0,
+			"position": _array3(position),
+		},
+	}
+
+
 func step(action: int = 0, frames: int = DEFAULT_STEP_FRAMES) -> Dictionary:
 	if not _setup_ready:
 		await get_tree().process_frame
+	if not _setup_error.is_empty():
+		return _failed_step_result(int(action))
 	var action_used := int(action)
 	var effective := action_used
 	if action_used < 0:
@@ -1595,6 +1677,8 @@ func snapshot() -> Dictionary:
 		"level": _level,
 		"map_id": _map_id,
 		"nav_mode": _nav_mode,
+		"setup_error": _setup_error,
+		"map_ready": _setup_error.is_empty(),
 		"steps": _steps,
 		"distance": snappedf(_distance_to_target(), 0.001),
 		"distance_to_goal": snappedf(_distance_to_goal(), 0.001),

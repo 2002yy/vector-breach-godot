@@ -69,8 +69,19 @@ sim_time；结果 `D:\AgentGamePipeline\evidence\r62g\p0\timing_contract.json`�
 
 契约单测同步扩充：`test_movement_env.gd` 42 checks（新增 8 帧 sim_time、
 idle freeze 20 物理帧无漂移、恢复后帧数连续）、`test_real_map_env.gd`
-24 checks（同等帧/冻结检查 + improved rule 到达 L4/L5 + varied L6 动态场景
-确定性）。
+27 checks（同等帧/冻结检查 + improved rule + varied L6 动态场景确定性 +
+缺失/未知地图失败契约）。
+
+**Linux CI 失败根因与修复（#193 首轮 Tests）**：`test_real_map_env.py` 两项
+`varied L6` 断言失败的根因不是跨平台随机性——`mirage-classic-local.json` 等
+经典本地地图由 `.gitignore` 忽略，Linux CI 没有该数据，而旧
+`RealMapTrainingEnv._load_map` 失败后 `_step_setup` 仍伪造零长度目标（原点附近
+距离 1.0 m ≤ 1.2 m），导致旧测试在缺失地图上“假通过”；本轮新增断言才暴露。
+修复（不放宽有效契约）：环境对未知/缺失地图设置 `setup_error`、
+`map_ready=false`，`step` 以 `truncated=true` 安全失败而非假成功；契约主路径
+改用 tracked Gatehouse（L4/L7/varied L6/direct/fast-reload），Mirage 检查只在
+经典数据存在时运行，缺失时反向验证 `missing_map_data` 失败分支；
+`test_real_map_env.py` 额外断言输出无 `SCRIPT ERROR`。
 
 ### 1.3 R62-D 小模型关键对照重跑（修复版服务器，100k 步）
 

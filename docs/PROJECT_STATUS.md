@@ -297,7 +297,12 @@ checks、ruff 通过；重型运行均持跨窗口锁、无残留服务器。证
 泄漏特征运行隔离在 `p2\main_pre_legal_fix`/`trial_pre_legal_fix` 不作结论），
 见 `R62G_CREDIBILITY_BEHAVIOR_2026-12-17.md`。正式 AI 默认/20261216 试玩包
 不变；下一步按用户路线进入 R63 个人行为价值学习（默认关闭、独立 PR、先规则
-基线），不再扩量通用移动模型。
+基线），不再扩量通用移动模型。**#193 Linux CI 修复**：首轮 Tests 失败根因是
+经典本地地图 JSON 被 `.gitignore` 忽略（CI 无数据）+ 旧环境对缺失地图伪造
+零长度任务假成功；已让未知/缺失地图返回 `setup_error`/`map_ready=false` 并
+安全截断，契约主路径改用 tracked Gatehouse、Mirage 检查按数据可用性条件运行
+并验证缺失分支，`test_real_map_env.gd` 27 checks、`test_real_map_env.py` 断言
+无 `SCRIPT ERROR`。
 
 ## 前批：R60-C 职责解耦（已关闭，2026-12-14）
 
