@@ -1,4 +1,4 @@
-extends Node
+﻿extends Node
 
 signal hud_state_changed(snapshot: Dictionary)
 signal area_damage_resolved(result: Dictionary, shooter_name: String, shooter_team: String)
@@ -17,6 +17,10 @@ var team_brain_ct_enabled: bool = true
 ## R60-A switch: personal utility decisions replace the fixed priority chain.
 ## Off by default so the legacy individual AI remains the shipped behavior.
 var bot_decision_enabled: bool = false
+## R63-A: runtime local avoidance mode for TacticalBotBrain movement.
+## "improved" ports the validated R62-G all-direction/hysteresis recovery;
+## "legacy" keeps the previous 90-degree probe behavior for A/B comparison.
+var local_avoidance_mode: String = "improved"
 ## R61-B/C profile config. Defaults are neutral: normal difficulty, no
 ## personality, no weapon preference => existing behavior is unchanged.
 var bot_difficulty: String = "normal"

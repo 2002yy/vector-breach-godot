@@ -53,6 +53,7 @@ func _run() -> void:
 	var weapon_preference: Array = []
 	if args.size() > 10 and not String(args[10]).is_empty():
 		weapon_preference = Array(String(args[10]).split(",", false))
+	var local_avoidance_mode: String = args[11] if args.size() > 11 else "improved"
 	Engine.physics_ticks_per_second = 60
 	_started = Time.get_ticks_msec()
 	_game = root.get_node("GameState")
@@ -65,6 +66,7 @@ func _run() -> void:
 	_game.set("bot_personality_mode", personality_mode)
 	_game.set("bot_personality", personality)
 	_game.set("bot_weapon_preference", weapon_preference)
+	_game.set("local_avoidance_mode", local_avoidance_mode)
 	AiProfile.enabled = true
 	AiProfile.reset()
 
@@ -130,6 +132,7 @@ func _run() -> void:
 		"personality_mode": personality_mode,
 		"personality": personality,
 		"weapon_preference": weapon_preference,
+		"local_avoidance_mode": local_avoidance_mode,
 		"rounds_requested": max_rounds,
 		"rounds": _rounds,
 	}
