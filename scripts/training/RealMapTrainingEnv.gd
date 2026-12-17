@@ -108,8 +108,16 @@ var _dynamic_bodies: Array = []
 var _dynamic_specs: Array = []
 var _companion_specs: Array = []
 var _dynamic_enabled := false
+var _layout := "legacy"
+var _rule_mode := "legacy"
+var _dynamic_scenario := ""
 var _env_time := 0.0
 var _frame_notifier: FrameNotifier
+var _rule_stuck_steps := 0
+var _rule_side_sign := 1
+var _rule_side_hold := 0
+var _rule_last_pos := Vector3.ZERO
+var _rule_maneuver := "direct"
 
 
 func _ready() -> void:
@@ -143,7 +151,7 @@ func _spawn_actor() -> void:
 
 
 func _spawn_companions() -> void:
-	for index in range(2):
+	for index in range(4):
 		var companion := _actor_scene.instantiate() as CharacterBody3D
 		companion.name = "Companion%d" % index
 		companion.position = Vector3(0.0, -100.0, 0.0)
@@ -163,7 +171,7 @@ func _spawn_companions() -> void:
 
 
 func _spawn_dynamic_boxes() -> void:
-	for index in range(2):
+	for index in range(4):
 		var body := StaticBody3D.new()
 		body.name = "DynamicObstacle%d" % index
 		body.collision_layer = 0
@@ -730,72 +738,286 @@ func _pick_task(map_id: String, level: String, seed_value: int, nav_mode: String
 	}
 
 
-func _configure_dynamic_for_task(map_id: String, level: String, task: Dictionary) -> void:
+func _waypoint_at_fraction(waypoints: Array[Vector3], fraction: float) -> Vector3:
+	if waypoints.is_empty():
+		return Vector3.ZERO
+	if waypoints.size() == 1:
+		return waypoints[0]
+	var scaled := clampf(fraction, 0.0, 1.0) * float(waypoints.size() - 1)
+	var index := int(floor(scaled))
+	var next_index := mini(index + 1, waypoints.size() - 1)
+	var alpha := scaled - float(index)
+	return (waypoints[index] as Vector3).lerp(waypoints[next_index] as Vector3, alpha)
+
+
+func _route_dir_at_fraction(waypoints: Array[Vector3], fraction: float) -> Vector3:
+	var a := _waypoint_at_fraction(waypoints, clampf(fraction, 0.0, 1.0))
+	var lo := maxf(0.0, fraction - 0.08)
+	var hi := minf(1.0, fraction + 0.08)
+	var b := _waypoint_at_fraction(waypoints, hi)
+	if hi - lo < 0.02:
+		b = _waypoint_at_fraction(waypoints, maxf(0.0, fraction - 0.08))
+	var direction := b - a
+	direction.y = 0.0
+	if direction.length_squared() < 0.01:
+		direction = Vector3(1.0, 0.0, 0.0)
+	return direction.normalized()
+
+
+func _place_dynamic_box(index: int, base: Vector3, axis: Vector3, amplitude: float, speed: float, phase: float) -> void:
+	if index >= _dynamic_bodies.size():
+		return
+	var box := _dynamic_bodies[index] as StaticBody3D
+	box.collision_layer = 1
+	var center := Vector3(base.x, base.y + 0.05, base.z)
+	box.position = center
+	_dynamic_specs.append({
+		"base": center,
+		"axis": axis.normalized(),
+		"amplitude": amplitude,
+		"angular_speed": speed,
+		"phase": phase,
+	})
+
+
+func _place_dynamic_companion(index: int, base: Vector3, axis: Vector3, amplitude: float, speed: float, phase: float) -> void:
+	if index >= _other_actors.size():
+		return
+	var companion := _other_actors[index] as CharacterBody3D
+	companion.collision_layer = 1
+	companion.spawn_position = base
+	companion.spawn_yaw = 0.0
+	companion.call("reset_actor")
+	companion.global_position = base
+	companion.velocity = Vector3.ZERO
+	companion.set_physics_process(true)
+	_companion_specs.append({
+		"base": base,
+		"axis": axis.normalized(),
+		"amplitude": amplitude,
+		"angular_speed": speed,
+		"phase": phase,
+	})
+
+
+func _configure_dynamic_for_task(
+	map_id: String, level: String, task: Dictionary, layout_in: String = "legacy"
+) -> void:
 	_dynamic_enabled = level == "L6"
+	_layout = layout_in.strip_edges().to_lower()
+	if _layout.is_empty():
+		_layout = "legacy"
+	_dynamic_scenario = ""
 	_dynamic_specs.clear()
 	_companion_specs.clear()
 	for body_variant in _dynamic_bodies:
 		var body := body_variant as StaticBody3D
-		if _dynamic_enabled:
-			body.collision_layer = 1
-		else:
-			body.collision_layer = 0
+		body.collision_layer = 0
 		body.position = Vector3(0.0, -100.0, 0.0)
 	for companion_variant in _other_actors:
 		var companion := companion_variant as CharacterBody3D
-		companion.collision_layer = 0 if not _dynamic_enabled else 1
+		companion.collision_layer = 0
 		companion.global_position = Vector3(0.0, -100.0, 0.0)
 		companion.velocity = Vector3.ZERO
-		companion.set_physics_process(_dynamic_enabled)
+		companion.set_physics_process(false)
 	if not _dynamic_enabled:
 		return
 	var waypoints: Array[Vector3] = task.waypoints as Array[Vector3]
 	var info: Dictionary = _maps[map_id] as Dictionary
 	if waypoints.is_empty():
+		_dynamic_scenario = "empty"
 		return
-	# Place dynamic obstacles around the middle third of the authored path and
-	# companions along the route so they physically coexist with the learner.
-	var mid_idx := clampi(int(float(waypoints.size()) * 0.45), 0, waypoints.size() - 1)
-	var late_idx := clampi(int(float(waypoints.size()) * 0.7), 0, waypoints.size() - 1)
-	var mid_point := waypoints[mid_idx]
-	var late_point := waypoints[late_idx]
-	var route_dir := late_point - mid_point
-	route_dir.y = 0.0
-	if route_dir.length_squared() < 0.01:
-		route_dir = Vector3(1.0, 0.0, 0.0)
-	route_dir = route_dir.normalized()
-	var perp := Vector3(-route_dir.z, 0.0, route_dir.x)
-	for index in range(2):
-		var base := mid_point if index == 0 else late_point
-		var box := _dynamic_bodies[index] as StaticBody3D
-		var floor_y := base.y - 0.9
-		box.position = Vector3(base.x, floor_y + 0.9 + 0.05, base.z)
-		_dynamic_specs.append({
-			"base": Vector3(base.x, floor_y + 0.9 + 0.05, base.z),
-			"axis": perp if index == 0 else Vector3(route_dir.z, 0.0, -route_dir.x).normalized(),
-			"amplitude": 1.8 if index == 0 else 1.4,
-			"angular_speed": 1.1 + 0.25 * float(index),
-			"phase": 0.0 if index == 0 else PI * 0.6,
-		})
-	for index in range(2):
-		var idx := clampi(
-			int(float(waypoints.size()) * (0.30 if index == 0 else 0.62)),
-			0, waypoints.size() - 1
-		)
-		var base_point := waypoints[idx]
-		var companion := _other_actors[index] as CharacterBody3D
-		companion.spawn_position = base_point
-		companion.spawn_yaw = 0.0
-		companion.call("reset_actor")
-		companion.global_position = base_point
-		companion.velocity = Vector3.ZERO
-		_companion_specs.append({
-			"base": base_point,
-			"axis": route_dir,
-			"amplitude": 1.8 if index == 0 else 2.2,
-			"angular_speed": 0.7 + 0.2 * float(index),
-			"phase": PI * 0.5 * float(index),
-		})
+	var route_dir := _route_dir_at_fraction(waypoints, 0.55)
+	var perp := Vector3(-route_dir.z, 0.0, route_dir.x).normalized()
+	if _layout == "legacy":
+		# Exact R62-F L6 layout (kept for historical reproduction).
+		_dynamic_scenario = "legacy"
+		var mid_idx := clampi(int(float(waypoints.size()) * 0.45), 0, waypoints.size() - 1)
+		var late_idx := clampi(int(float(waypoints.size()) * 0.7), 0, waypoints.size() - 1)
+		var mid_point := waypoints[mid_idx]
+		var late_point := waypoints[late_idx]
+		var legacy_dir := late_point - mid_point
+		legacy_dir.y = 0.0
+		if legacy_dir.length_squared() < 0.01:
+			legacy_dir = Vector3(1.0, 0.0, 0.0)
+		legacy_dir = legacy_dir.normalized()
+		var legacy_perp := Vector3(-legacy_dir.z, 0.0, legacy_dir.x)
+		for index in range(2):
+			var base := mid_point if index == 0 else late_point
+			_place_dynamic_box(
+				index,
+				base,
+				legacy_perp if index == 0 else Vector3(legacy_dir.z, 0.0, -legacy_dir.x).normalized(),
+				1.8 if index == 0 else 1.4,
+				1.1 + 0.25 * float(index),
+				0.0 if index == 0 else PI * 0.6,
+			)
+		for index in range(2):
+			var idx := clampi(
+				int(float(waypoints.size()) * (0.30 if index == 0 else 0.62)),
+				0, waypoints.size() - 1
+			)
+			_place_dynamic_companion(
+				index,
+				waypoints[idx],
+				legacy_dir,
+				1.8 if index == 0 else 2.2,
+				0.7 + 0.2 * float(index),
+				PI * 0.5 * float(index),
+			)
+		return
+	var families := ["corridor_blocker", "waypoint_oscillator", "crossing_pair", "headon_companions"]
+	var seed_hash := absi(_seed * 1103515245 + 12345)
+	var scenario := _layout
+	if scenario in ["varied", "mixed"]:
+		scenario = String(families[seed_hash % families.size()])
+	if not scenario in families:
+		scenario = "corridor_blocker"
+	_dynamic_scenario = scenario
+	var rng := RandomNumberGenerator.new()
+	rng.seed = seed_hash + 7919
+	var jitter := func(amount: float) -> float:
+		return rng.randf_range(-amount, amount)
+	match scenario:
+		"corridor_blocker":
+			var fractions := [0.38, 0.50, 0.62]
+			for index in range(3):
+				var fraction := clampf(float(fractions[index]) + float(jitter.call(0.04)), 0.25, 0.78)
+				var base := _waypoint_at_fraction(waypoints, fraction)
+				var local_dir := _route_dir_at_fraction(waypoints, fraction)
+				var local_perp := Vector3(-local_dir.z, 0.0, local_dir.x).normalized()
+				var axis := local_perp.rotated(Vector3.UP, rng.randf_range(-0.35, 0.35)).normalized()
+				_place_dynamic_box(
+					index,
+					base,
+					axis,
+					rng.randf_range(1.2, 2.2),
+					rng.randf_range(0.7, 1.4),
+					float(jitter.call(PI)),
+				)
+			for index in range(2):
+				var fraction := 0.25 if index == 0 else 0.75
+				var base := _waypoint_at_fraction(waypoints, fraction)
+				var local_dir := _route_dir_at_fraction(waypoints, fraction)
+				_place_dynamic_companion(
+					index,
+					base,
+					local_dir,
+					rng.randf_range(1.2, 2.2),
+					rng.randf_range(0.5, 1.0),
+					float(jitter.call(PI)),
+				)
+		"waypoint_oscillator":
+			for index in range(2):
+				var fraction := (0.45 if index == 0 else 0.70) + float(jitter.call(0.04))
+				var base := _waypoint_at_fraction(waypoints, clampf(fraction, 0.25, 0.80))
+				var local_dir := _route_dir_at_fraction(waypoints, fraction)
+				var local_perp := Vector3(-local_dir.z, 0.0, local_dir.x).normalized()
+				_place_dynamic_box(
+					index,
+					base,
+					local_perp,
+					rng.randf_range(1.5, 2.5),
+					rng.randf_range(0.8, 1.4),
+					float(jitter.call(PI)),
+				)
+			for index in range(2):
+				var fraction := 0.30 if index == 0 else 0.62
+				var base := _waypoint_at_fraction(waypoints, fraction)
+				var local_dir := _route_dir_at_fraction(waypoints, fraction)
+				_place_dynamic_companion(
+					index,
+					base,
+					local_dir,
+					rng.randf_range(1.4, 2.4),
+					rng.randf_range(0.55, 1.0),
+					float(jitter.call(PI)),
+				)
+		"crossing_pair":
+			for index in range(2):
+				var fraction := (0.42 if index == 0 else 0.64) + float(jitter.call(0.05))
+				var base := _waypoint_at_fraction(waypoints, clampf(fraction, 0.25, 0.80))
+				var local_dir := _route_dir_at_fraction(waypoints, fraction)
+				var local_perp := Vector3(-local_dir.z, 0.0, local_dir.x).normalized()
+				var axis := local_perp.rotated(Vector3.UP, rng.randf_range(-0.4, 0.4)).normalized()
+				_place_dynamic_box(
+					index,
+					base,
+					axis,
+					rng.randf_range(1.9, 2.9),
+					rng.randf_range(0.75, 1.35),
+					float(jitter.call(PI)),
+				)
+			for index in range(2):
+				var fraction := 0.32 if index == 0 else 0.56
+				var base := _waypoint_at_fraction(waypoints, fraction)
+				var local_dir := _route_dir_at_fraction(waypoints, fraction)
+				var local_perp := Vector3(-local_dir.z, 0.0, local_dir.x).normalized()
+				_place_dynamic_companion(
+					index,
+					base,
+					local_perp.rotated(Vector3.UP, rng.randf_range(-0.5, 0.5)).normalized(),
+					rng.randf_range(1.4, 2.4),
+					rng.randf_range(0.5, 0.95),
+					float(jitter.call(PI)),
+				)
+		"headon_companions":
+			var box_base := _waypoint_at_fraction(waypoints, clampf(0.5 + float(jitter.call(0.04)), 0.3, 0.72))
+			var box_dir := _route_dir_at_fraction(waypoints, 0.5)
+			_place_dynamic_box(
+				0,
+				box_base,
+				Vector3(-box_dir.z, 0.0, box_dir.x).normalized(),
+				rng.randf_range(1.4, 2.2),
+				rng.randf_range(0.8, 1.3),
+				float(jitter.call(PI)),
+			)
+			var fractions := [0.22, 0.40, 0.60, 0.78]
+			for index in range(4):
+				var fraction := clampf(float(fractions[index]) + float(jitter.call(0.03)), 0.16, 0.86)
+				var base := _waypoint_at_fraction(waypoints, fraction)
+				var local_dir := _route_dir_at_fraction(waypoints, fraction)
+				_place_dynamic_companion(
+					index,
+					base,
+					local_dir,
+					rng.randf_range(1.4, 2.4),
+					rng.randf_range(0.55, 1.05),
+					float(jitter.call(PI)),
+				)
+		_:
+			# mixed: 3 oscillating boxes and 3 companions with mixed axes
+			for index in range(3):
+				var fraction := float([0.34, 0.52, 0.68][index]) + float(jitter.call(0.04))
+				var base := _waypoint_at_fraction(waypoints, clampf(fraction, 0.25, 0.80))
+				var local_dir := _route_dir_at_fraction(waypoints, fraction)
+				var local_perp := Vector3(-local_dir.z, 0.0, local_dir.x).normalized()
+				var axis := local_perp if index % 2 == 0 else local_dir
+				axis = axis.rotated(Vector3.UP, rng.randf_range(-0.4, 0.4)).normalized()
+				_place_dynamic_box(
+					index,
+					base,
+					axis,
+					rng.randf_range(1.4, 2.5),
+					rng.randf_range(0.7, 1.35),
+					float(jitter.call(PI)),
+				)
+			for index in range(3):
+				var fraction := float([0.24, 0.50, 0.76][index]) + float(jitter.call(0.04))
+				var base := _waypoint_at_fraction(waypoints, clampf(fraction, 0.16, 0.86))
+				var local_dir := _route_dir_at_fraction(waypoints, fraction)
+				var local_perp := Vector3(-local_dir.z, 0.0, local_dir.x).normalized()
+				var axis := local_dir if index % 2 == 0 else local_perp
+				axis = axis.rotated(Vector3.UP, rng.randf_range(-0.4, 0.4)).normalized()
+				_place_dynamic_companion(
+					index,
+					base,
+					axis,
+					rng.randf_range(1.3, 2.3),
+					rng.randf_range(0.55, 1.05),
+					float(jitter.call(PI)),
+				)
+	return
 
 
 func reset(
@@ -804,10 +1026,12 @@ func reset(
 	level: String = "L5",
 	map_id: String = "",
 	nav_mode: String = "hybrid",
+	layout: String = "legacy",
+	rule_mode: String = "legacy",
 ) -> Dictionary:
 	if not _setup_ready:
 		await get_tree().process_frame
-	_step_setup(seed_value, level, map_id, nav_mode)
+	_step_setup(seed_value, level, map_id, nav_mode, layout, rule_mode)
 	if mode == "reload":
 		if actor != null and is_instance_valid(actor):
 			actor.queue_free()
@@ -829,6 +1053,11 @@ func reset(
 			"level": _level,
 			"map_id": _map_id,
 			"nav_mode": _nav_mode,
+			"layout": _layout,
+			"rule_mode": _rule_mode,
+			"dynamic_scenario": _dynamic_scenario,
+			"dynamic_boxes": _dynamic_specs.size(),
+			"dynamic_companions": _companion_specs.size(),
 			"start": _array3(start_pos),
 			"goal": _array3(goal),
 			"target": _array3(_target),
@@ -847,7 +1076,14 @@ func reset(
 var _map_load_ms := 0.0
 
 
-func _step_setup(seed_value: int, level_in: String, map_in: String, nav_mode_in: String) -> void:
+func _step_setup(
+	seed_value: int,
+	level_in: String,
+	map_in: String,
+	nav_mode_in: String,
+	layout_in: String = "legacy",
+	rule_mode_in: String = "legacy",
+) -> void:
 	_seed = seed_value
 	var lvl := level_in.strip_edges().to_upper()
 	if not LEVELS.has(lvl):
@@ -860,6 +1096,7 @@ func _step_setup(seed_value: int, level_in: String, map_in: String, nav_mode_in:
 		map_id = "mirage-classic-local"
 	_map_id = map_id
 	_nav_mode = nav_mode_in if nav_mode_in in ["hybrid", "direct", "rule"] else "hybrid"
+	_rule_mode = rule_mode_in if rule_mode_in in ["legacy", "improved"] else "legacy"
 	var load_began := Time.get_ticks_usec()
 	var info := _load_map(map_id)
 	_map_load_ms = float(Time.get_ticks_usec() - load_began) / 1000.0
@@ -901,7 +1138,12 @@ func _step_setup(seed_value: int, level_in: String, map_in: String, nav_mode_in:
 	_last_rule_action = 0
 	_configure_dynamic_for_task(map_id, _level, {
 		"waypoints": _waypoints, "goal_point": _goal, "start_point": _start,
-	})
+	}, layout_in)
+	_rule_stuck_steps = 0
+	_rule_side_sign = 1
+	_rule_side_hold = 0
+	_rule_last_pos = _start
+	_rule_maneuver = "direct"
 
 
 func _await_physics_done() -> void:
@@ -929,6 +1171,10 @@ func _reset_actor_at_start() -> void:
 	actor.velocity = Vector3.ZERO
 	actor.global_position = _start
 	_last_position = actor.global_position
+	_rule_last_pos = _start
+	_rule_stuck_steps = 0
+	_rule_side_hold = 0
+	_rule_maneuver = "direct"
 
 
 func step(action: int = 0, frames: int = DEFAULT_STEP_FRAMES) -> Dictionary:
@@ -937,7 +1183,7 @@ func step(action: int = 0, frames: int = DEFAULT_STEP_FRAMES) -> Dictionary:
 	var action_used := int(action)
 	var effective := action_used
 	if action_used < 0:
-		effective = _rule_action(_target)
+		effective = _rule_action_for_mode(_target)
 		_last_rule_action = effective
 	_last_action = effective
 	var course := _action_direction_speed(effective)
@@ -1006,6 +1252,10 @@ func step(action: int = 0, frames: int = DEFAULT_STEP_FRAMES) -> Dictionary:
 			"level": _level,
 			"map_id": _map_id,
 			"nav_mode": _nav_mode,
+			"layout": _layout,
+			"rule_mode": _rule_mode,
+			"rule_maneuver": _rule_maneuver,
+			"dynamic_scenario": _dynamic_scenario,
 			"success": success,
 			"distance": snappedf(_distance_to_target(), 0.001),
 			"distance_to_goal": snappedf(_distance_to_goal(), 0.001),
@@ -1093,6 +1343,111 @@ func _rule_action(target: Vector3) -> int:
 		angle += TAU
 	var sector := int(floor(angle / (TAU / float(DIRECTION_BINS)) + 0.5)) % DIRECTION_BINS
 	return 1 + sector * 2 + 1
+
+
+func _rule_sector_for_direction(direction: Vector3) -> int:
+	var angle := atan2(direction.x, direction.z)
+	if angle < 0.0:
+		angle += TAU
+	return int(floor(angle / (TAU / float(DIRECTION_BINS)) + 0.5)) % DIRECTION_BINS
+
+
+func _rule_direction_clear(direction: Vector3, distance: float) -> bool:
+	return not bool(actor.call("ai_motion_blocked", direction * distance))
+
+
+func _rule_action_for_mode(target: Vector3) -> int:
+	if _rule_mode == "improved":
+		return _improved_rule_action(target)
+	_rule_maneuver = "legacy"
+	return _rule_action(target)
+
+
+func _improved_rule_action(target: Vector3) -> int:
+	# R62-G P1 deterministic improved local recovery: all-direction clearance
+	# check on the 16-bin action lattice, persistent side preference to avoid
+	# left/right oscillation, slow sidestep/detour, and wait when fully boxed.
+	var position := actor.global_position
+	var desired := target - position
+	desired.y = 0.0
+	if desired.length_squared() < 0.001:
+		_rule_maneuver = "arrived"
+		return 0
+	var desired_dir := desired.normalized()
+	var moved := Vector2(position.x - _rule_last_pos.x, position.z - _rule_last_pos.z).length()
+	_rule_last_pos = position
+	if moved < 0.10:
+		_rule_stuck_steps = mini(_rule_stuck_steps + 1, 99)
+	else:
+		_rule_stuck_steps = maxi(0, _rule_stuck_steps - 1)
+	if _rule_side_hold > 0:
+		_rule_side_hold -= 1
+	var direct_clear := (
+		_rule_direction_clear(desired_dir, 0.55)
+		and _rule_direction_clear(desired_dir, 0.95)
+	)
+	if direct_clear and _rule_stuck_steps < 2:
+		_rule_maneuver = "direct"
+		return 1 + _rule_sector_for_direction(desired_dir) * 2 + 1
+	var best_score := -INF
+	var best_dir := Vector3.ZERO
+	var best_side := 0
+	for clearance in [0.55, 0.30]:
+		best_score = -INF
+		for sector in range(DIRECTION_BINS):
+			var theta := TAU * float(sector) / float(DIRECTION_BINS)
+			var dir := Vector3(sin(theta), 0.0, cos(theta))
+			if not _rule_direction_clear(dir, float(clearance)):
+				continue
+			var forward := dir.dot(desired_dir)
+			var cross_y := desired_dir.x * dir.z - desired_dir.z * dir.x
+			var side := 1 if cross_y > 0.05 else (-1 if cross_y < -0.05 else 0)
+			var score := forward
+			if _rule_direction_clear(dir, 0.95):
+				score += 0.25
+			if _rule_stuck_steps >= 1:
+				if forward < -0.1:
+					score -= 0.85
+				if side != 0 and side == _rule_side_sign:
+					score += 0.50
+				if absf(forward) <= 0.55:
+					score += 0.25
+				if _rule_side_hold > 0 and side != 0 and side == _rule_side_sign:
+					score += 0.20
+			else:
+				if side != 0 and side == _rule_side_sign and _rule_side_hold > 0:
+					score += 0.35
+				if forward <= 0.0:
+					score -= 0.45
+			if side != 0 and _rule_side_sign == 0:
+				# Choose a consistent initial side when otherwise tied.
+				score += 0.02 if side > 0 else 0.01
+			if score > best_score:
+				best_score = score
+				best_dir = dir
+				best_side = side
+		if best_score > -INF:
+			break
+	if best_score <= -INF or best_dir.length_squared() < 0.001:
+		_rule_maneuver = "wait"
+		return 0
+	if best_side != 0 and _rule_stuck_steps >= 1:
+		if _rule_side_hold <= 0 or _rule_side_sign == 0:
+			_rule_side_sign = best_side
+		_rule_side_hold = maxi(_rule_side_hold, 5)
+	var sector := _rule_sector_for_direction(best_dir)
+	var forward_best := best_dir.dot(desired_dir)
+	if sector == _rule_sector_for_direction(desired_dir) and direct_clear and _rule_stuck_steps < 2:
+		_rule_maneuver = "direct"
+		return 1 + sector * 2 + 1
+	if best_side != 0:
+		_rule_maneuver = "sidestep_right" if best_side > 0 else "sidestep_left"
+	elif forward_best < -0.2:
+		_rule_maneuver = "backtrack"
+	else:
+		_rule_maneuver = "detour"
+	# Slow tier for recovery maneuvers; direct steering stays full speed.
+	return 1 + sector * 2
 
 
 func _distance_to_target() -> float:

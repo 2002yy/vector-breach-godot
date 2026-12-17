@@ -1,0 +1,114 @@
+﻿extends SceneTree
+## R62-G P2 BehaviorSelectionEnv contract test: feature/mask schema, rule legality,
+## deterministic reset, real component reuse (TeamBrain/TaskExecutor/navigation),
+## high-level step timing and idle freeze.
+
+const EnvScript = preload("res://scripts/training/BehaviorSelectionEnv.gd")
+
+var _checks := 0
+var _failures: Array[String] = []
+
+
+func _assert(condition: bool, message: String) -> void:
+	_checks += 1
+	if not condition:
+		_failures.append(message)
+
+
+func _initialize() -> void:
+	_run.call_deferred()
+
+
+func _run() -> void:
+	var env: Node3D = EnvScript.new()
+	root.add_child(env)
+	await process_frame
+	await physics_frame
+	await process_frame
+	var first: Dictionary = await env.call("reset", 11)
+	var second: Dictionary = await env.call("reset", 11)
+	var obs: Dictionary = first.get("observation", {}) as Dictionary
+	var allowed: Array = obs.get("allowed", []) as Array
+	var features: Array = obs.get("features", []) as Array
+	_assert(int(obs.get("feature_dim", 0)) == 40, "feature dim is 40")
+	_assert(features.size() == 40, "feature vector has 40 values")
+	_assert(allowed.size() == 8, "allowed mask covers 8 actions")
+	_assert(int(obs.get("rule_action_index", -1)) >= 0 and int(obs.get("rule_action_index", -1)) < 8, "rule action index is valid")
+	var rule_index := int(obs.get("rule_action_index", -1))
+	_assert(rule_index >= 0 and bool(allowed[rule_index]), "rule action is legal")
+	var any_allowed := false
+	for value in allowed:
+		if bool(value):
+			any_allowed = true
+	_assert(any_allowed, "at least one legal candidate exists")
+	var candidates: Array = obs.get("candidates", []) as Array
+	_assert(candidates.size() == 8, "all candidate rows are exposed")
+	_assert(
+		JSON.stringify(first.get("observation", {})) == JSON.stringify(second.get("observation", {})),
+		"same seed reset is deterministic"
+	)
+	var info: Dictionary = first.get("info", {}) as Dictionary
+	_assert(String(info.get("plan_source", "")) != "" or String(info.get("plan_role", "")) != "", "plan role reported")
+	var initial_snapshot: Dictionary = env.call("snapshot") as Dictionary
+	_assert(String(initial_snapshot.get("plan_source", "")) == "TeamBrain", "TeamBrain supplies plan context")
+	_assert(int(String(initial_snapshot.get("plan_site", "")).length()) == 1, "TeamBrain site is A/B")
+	# Rule step uses existing BotDecision and existing brain execution.
+	var reset_step: Dictionary = await env.call("reset", 11)
+	var before_snap: Dictionary = env.call("snapshot") as Dictionary
+	var step_result: Dictionary = await env.call("step", -1)
+	var step_info: Dictionary = step_result.get("info", {}) as Dictionary
+	var after_snap: Dictionary = env.call("snapshot") as Dictionary
+	_assert(absf(float(step_info.get("sim_time", 0.0)) - 0.5) < 0.002, "high-level step is 0.5 s sim")
+	_assert(int(step_info.get("navigation_nodes", 0)) == 25, "real BotNavigationModel consumed grid graph")
+	_assert(int(step_info.get("perception_scans", 0)) > 0, "real TacticalBotBrain perception ticks")
+	_assert(step_info.has("task_executor"), "TaskExecutor snapshot present")
+	_assert(String(step_info.get("plan_source", "")) == "TeamBrain", "plan source recorded")
+	_assert(is_finite(float(step_result.get("reward", NAN))), "step reward is finite")
+	_assert(
+		float(step_info.get("objective_distance", 0.0)) >= 0.0
+		and float(step_info.get("bot_health", 0.0)) >= 0.0,
+		"step info carries objective/health metrics"
+	)
+	var feature_step: Dictionary = await env.call("step", 7)
+	var feature_info: Dictionary = feature_step.get("info", {}) as Dictionary
+	_assert(bool(feature_info.get("override_requested", false)), "override request recorded for hold")
+	_assert(not bool(feature_info.get("illegal_action", true)), "hold is always legal")
+	# Idle freeze: actors do not move between requests.
+	env.call("set_idle_frozen", true)
+	var frozen_before: Dictionary = env.call("snapshot") as Dictionary
+	for _i in range(20):
+		await physics_frame
+	var frozen_after: Dictionary = env.call("snapshot") as Dictionary
+	var idle_delta := 0.0
+	for key in ["bot_position", "enemy_position"]:
+		var a: Array = frozen_before.get(key, []) as Array
+		var b: Array = frozen_after.get(key, []) as Array
+		for axis in range(3):
+			idle_delta = maxf(idle_delta, absf(float(a[axis]) - float(b[axis])))
+	_assert(idle_delta < 0.0001, "idle freeze keeps actors still (delta=%.5f)" % idle_delta)
+	env.call("set_idle_frozen", false)
+	# Same seed + same action sequence repeats with identical observations.
+	var run_a: Array = await _trajectory(env, 11, [-1, 7, -1])
+	var run_b: Array = await _trajectory(env, 11, [-1, 7, -1])
+	_assert(run_a.size() == run_b.size() and run_a.size() == 3, "trajectory length matches")
+	var max_diff := 0.0
+	for index in range(mini(run_a.size(), run_b.size())):
+		var fa: Array = (run_a[index] as Dictionary).get("features", []) as Array
+		var fb: Array = (run_b[index] as Dictionary).get("features", []) as Array
+		for axis in range(mini(fa.size(), fb.size())):
+			max_diff = maxf(max_diff, absf(float(fa[axis]) - float(fb[axis])))
+	_assert(max_diff < 0.01, "same seed/action trajectory deterministic (diff=%.4f)" % max_diff)
+	env.queue_free()
+	print("BEHAVIOR_ENV_TEST_OK checks=", _checks, " failures=", _failures.size())
+	for failure in _failures:
+		print("  FAIL ", failure)
+	quit(0 if _failures.is_empty() else 1)
+
+
+func _trajectory(env: Node, seed_value: int, actions: Array) -> Array:
+	await env.call("reset", seed_value)
+	var rows: Array = []
+	for action in actions:
+		var result: Dictionary = await env.call("step", int(action))
+		rows.append(result.get("observation", {}) as Dictionary)
+	return rows

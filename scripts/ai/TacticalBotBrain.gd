@@ -137,6 +137,11 @@ var economy_mode: String = "force"
 var save_gun_enabled: bool = true
 ## R60-A experiment switch: false keeps the legacy fixed-priority chain.
 var utility_decisions: bool = false
+## R62-G P2 experiment hook: when enabled, the existing legal candidate list is
+## kept but the selected candidate may be supplied by an external behavior
+## selector. Default off; no effect on the formal AI when unused.
+var behavior_override_enabled: bool = false
+var _behavior_override_action := ""
 var _decision_action := ""
 var _decision_intent := ""
 var _decision_dwell := 0.0
@@ -926,9 +931,41 @@ func _scheduled_decision(delta: float, visible: bool) -> Dictionary:
 	return result
 
 
+func set_behavior_override(enabled_flag: bool, action_name: String = "") -> void:
+	behavior_override_enabled = enabled_flag
+	_behavior_override_action = action_name if enabled_flag else ""
+
+
+func preview_behavior() -> Dictionary:
+	var visible := bool(_perception.visible)
+	var context := _decision_context(visible)
+	var decision := BotDecision.decide(context, _decision_action, _decision_dwell)
+	return {"visible": visible, "context": context, "decision": decision}
+
+
 func _decide(delta: float, visible: bool) -> Dictionary:
 	var profile_began := Time.get_ticks_usec() if AiProfile.enabled else 0
 	var result := BotDecision.decide(_decision_context(visible), _decision_action, _decision_dwell)
+	if behavior_override_enabled and not _behavior_override_action.is_empty():
+		var chosen: Dictionary = {}
+		for row_variant in (result.get("candidates", []) as Array):
+			var row := row_variant as Dictionary
+			if (
+				String(row.get("action", "")) == _behavior_override_action
+				and bool(row.get("allowed", false))
+			):
+				chosen = row
+				break
+		var adjusted := result.duplicate(true)
+		if not chosen.is_empty():
+			adjusted["action"] = String(chosen.get("action", ""))
+			adjusted["score"] = float(chosen.get("score", 0.0))
+			adjusted["reason"] = "行为选择器：" + String(chosen.get("reason", ""))
+			adjusted["switched"] = String(chosen.get("action", "")) != _decision_action
+			adjusted["override_applied"] = true
+		else:
+			adjusted["override_rejected"] = true
+		result = adjusted
 	if AiProfile.enabled:
 		AiProfile.count("decision.calls")
 		AiProfile.add_usec("decision.decide_usec", Time.get_ticks_usec() - profile_began)
@@ -1422,6 +1459,8 @@ func _reset_runtime() -> void:
 	_decision_travel_seconds = INF
 	_decision_action = ""
 	_decision_intent = ""
+	behavior_override_enabled = false
+	_behavior_override_action = ""
 	_decision_dwell = 0.0
 	_decision_switches = 0
 	_decision_avoid_key = ""

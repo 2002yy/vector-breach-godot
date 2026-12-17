@@ -49,6 +49,8 @@ class RealMapEnvClient:
         level: str = "L5",
         map_id: str = "",
         nav_mode: str = "hybrid",
+        layout: str = "legacy",
+        rule_mode: str = "legacy",
     ) -> tuple[np.ndarray, dict]:
         response = self.request(
             {
@@ -58,6 +60,8 @@ class RealMapEnvClient:
                 "level": str(level),
                 "map_id": str(map_id),
                 "nav_mode": str(nav_mode),
+                "layout": str(layout),
+                "rule_mode": str(rule_mode),
             }
         )
         self.last_legal = response["observation"]

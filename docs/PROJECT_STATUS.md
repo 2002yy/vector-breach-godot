@@ -263,6 +263,42 @@ Python+ONNX 163.6/165.4 步/秒（环境物理 5.5–6.1 ms/步为主瓶颈）�
 pre_server_fix），见 `R62F_REAL_MAP_HYBRID_2026-12-16.md`。正式 AI/试玩包
 不变；下一优先为动态角色 L6 避让/恢复与受历史服务器缺陷影响对照的重测。
 
+R62-G 训练可信度修复与学习方向调整（`r62g/credibility-behavior`，2026-12-17，
+基线 `1ff40c1`，PR #192 已合并）：R62-C/D/E 文档加服务器时序缺陷历史标注
+（原始证据保留）。P0 `verify_timing_contract.py` 在 movement/real_map 真实
+TCP 服务器验证 8 帧核算（12 步 1.6 s）、0/5/50/500/2000 ms 间隔、2 s 空闲、
+3 s PPO 更新暂停、4 环境交错调度，全部 max_obs_diff=0.0、max_position_diff=0.0
+通过；`test_movement_env.gd` 42 checks、`test_real_map_env.gd` 24 checks。
+按用户决定只重跑 R62-D 小模型关键对照（96×96、L0–L3 staged、100k 步×3 seed×
+BC/从零，修复版服务器）：规则验证 100%，BC warm-start 10k 验证 **92.5%** vs
+从零 **19.2%**，100k 均 **99.17%**；最终测试贪心 **99.79%** vs **99.17%**，
+随机采样均 **100%**；原“BC 早期样本效率优势、100k 收敛到规则上限”结论仍成立；
+未重跑 300k/18 组规模实验。P1 L6 动态避让：新增 4 类独立布局族 + `varied`
+seed 抖动（保留 `legacy` 复现）与确定性改进规则（全方向净空 + 侧向迟滞 +
+慢速绕行/等待）；4 地图 L6 varied 旧规则 90%→改进规则 **95%**（步数
+144.5→106.5、效率 .844→.947、受阻秒 8.29→1.23）；留出 Inferno+Dustline L6
+varied 旧规则 90%→改进规则 **100%**（步数 139.1→72.7、效率 .827→.999、受阻
+秒 8.15→0.07、最长受阻 37.3→0.3 步），4 个显式布局族均全面更优。L6 varied
+BC+PPO 50k 小型策略 3 seeds 验证 100% 到达但步数/效率未超规则；留出地图
+“改进规则+学习局部恢复”3 seed 均值 100%/71.6 步/效率 .997/恢复激活 0.4 次，
+改进规则本身 100%/72.7 步/.999/0 次——学习恢复无明确增益，**按预设判据不
+保留**；hybrid 仍 101–127 步/效率 .67–.83。保留确定性改进规则，不加入正式 AI。
+P2 分层行为选择有限实验：新增 `BehaviorSelectionEnv.gd`（有限非完整对局：
+单机器人+单敌人、真实 `TacticalBotBrain` 执行既有 `TeamBrain` 计划、
+`BotDecision` 8 个合法候选、`TaskExecutor`/`BotNavigationModel`/
+`BotCombatExecutor`，不重新学习基础操作）+ default-off 行为覆盖钩子；40 维
+合法特征（不含隐藏敌方血量/存活）+ 合法掩码 mask PPO/BC+PPO（64×64，策略
+7,304 参数）；规则验证 60%/测试 42.5%，随机 20%/12.5%，BC+PPO 验证 55%/
+测试 42.5%，从零 PPO 验证 55%/测试 40%，所有评估非法动作率 0%，策略泛化到
+未见 seed 但未超规则，BC/从零均收敛到确定性 objective 策略（检查点 1024/
+2048/4096 验证持平，PPO 饱和）。测试 pytest **21 passed**、Godot 42+24+23
+checks、ruff 通过；重型运行均持跨窗口锁、无残留服务器。证据
+`D:\AgentGamePipeline\evidence\r62g\`（`p0\`、`p1\`、`p2\main`；早期 42 维
+泄漏特征运行隔离在 `p2\main_pre_legal_fix`/`trial_pre_legal_fix` 不作结论），
+见 `R62G_CREDIBILITY_BEHAVIOR_2026-12-17.md`。正式 AI 默认/20261216 试玩包
+不变；下一步按用户路线进入 R63 个人行为价值学习（默认关闭、独立 PR、先规则
+基线），不再扩量通用移动模型。
+
 ## 前批：R60-C 职责解耦（已关闭，2026-12-14）
 
 第一切片：任务身份（`avoid_key`、`plan_stale` 不耗预算、换目标更新 `task_key`）。
