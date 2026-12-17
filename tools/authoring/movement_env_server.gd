@@ -44,6 +44,8 @@ func _run() -> void:
 	await process_frame
 	await physics_frame
 	await process_frame
+	# Freeze only the actor while idle so fixed-frame steps cannot drift.
+	_env.call("set_idle_frozen", true)
 	if _server.listen(_port, "127.0.0.1") != OK:
 		push_error("cannot listen on port %d" % _port)
 		quit(1)
@@ -51,6 +53,7 @@ func _run() -> void:
 	print("MOVEMENT_ENV_READY port=", _port)
 	while true:
 		await process_frame
+		_env.call("set_idle_frozen", true)
 		if _peer == null:
 			if _server.is_connection_available():
 				_peer = _server.take_connection()
@@ -90,6 +93,7 @@ func _run() -> void:
 			if command == "ping":
 				_send({"ok": true, "pong": true})
 			elif command == "reset":
+				_env.call("set_idle_frozen", false)
 				var result: Dictionary = await _env.call(
 					"reset",
 					int(dict.get("seed", 0)),
@@ -99,6 +103,7 @@ func _run() -> void:
 				result["ok"] = true
 				_send(result)
 			elif command == "step":
+				_env.call("set_idle_frozen", false)
 				var result_step: Dictionary = await _env.call(
 					"step", int(dict.get("action", 0)), int(dict.get("frames", 8))
 				)

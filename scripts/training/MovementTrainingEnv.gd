@@ -1,5 +1,16 @@
 extends Node3D
 ## Lightweight movement-control training environment (R62-C/R62-D).
+
+
+class FrameNotifier:
+	extends Node
+	signal physics_done
+	var armed := false
+
+	func _physics_process(_delta: float) -> void:
+		if armed:
+			armed = false
+			physics_done.emit()
 ##
 ## Reuses the real TacticalActor physics/movement rules and shared movement
 ## policy, but skips Main menu/presentation/debug panels. Static world floor,
@@ -81,10 +92,15 @@ var _obstacle_shapes: Array[CollisionShape3D] = []
 var _obstacle_boxes: Array[BoxShape3D] = []
 var _gatehouse_boxes: Array = []
 var _gatehouse_loaded := false
+var _frame_notifier: FrameNotifier
 
 
 func _ready() -> void:
 	_actor_scene = load("res://scenes/combat/TacticalActor.tscn") as PackedScene
+	_frame_notifier = FrameNotifier.new()
+	_frame_notifier.name = "FrameNotifier"
+	_frame_notifier.process_physics_priority = 1000000
+	add_child(_frame_notifier)
 	_build_world()
 	_spawn_actor()
 	_apply_layout(OBSTACLES)
@@ -347,6 +363,18 @@ func _point_clear(point: Vector3) -> bool:
 	return absf(point.x) <= limit and absf(point.z) <= limit
 
 
+func _await_physics_done() -> void:
+	_frame_notifier.armed = true
+	await _frame_notifier.physics_done
+
+
+func set_idle_frozen(frozen: bool) -> void:
+	if actor != null and is_instance_valid(actor):
+		actor.process_mode = (
+			Node.PROCESS_MODE_DISABLED if frozen else Node.PROCESS_MODE_INHERIT
+		)
+
+
 func _reset_actor_at_start() -> void:
 	# Use the actor's own round reset (shared runtime state) so fast reuse and
 	# reload both start from the exact same spawn/rotation/internal state.
@@ -354,8 +382,8 @@ func _reset_actor_at_start() -> void:
 	actor.set("spawn_yaw", 0.0)
 	actor.call("reset_actor")
 	actor.velocity = Vector3.ZERO
-	await get_tree().physics_frame
-	await get_tree().physics_frame
+	await _await_physics_done()
+	await _await_physics_done()
 	actor.velocity = Vector3.ZERO
 	actor.global_position = Vector3(_start.x, 0.901, _start.z)
 
@@ -417,7 +445,7 @@ func step(action: int = 0, frames: int = DEFAULT_STEP_FRAMES) -> Dictionary:
 	var course := _action_direction_speed(effective)
 	for _frame in range(maxi(1, frames)):
 		_apply_command(course["direction"] as Vector3, float(course["speed"]))
-		await get_tree().physics_frame
+		await _await_physics_done()
 		_sim_time += 1.0 / 60.0
 		if actor.is_on_wall() or actor.get_slide_collision_count() > 0:
 			_collision_frames += 1
