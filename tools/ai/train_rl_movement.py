@@ -49,12 +49,12 @@ from rl_metrics import (  # noqa: E402
     aggregate_episode_summaries,
     compute_gae,
     episode_metrics,
+    mlp_parameter_count,
     stage_level_for_progress,
     summarize_episodes,
 )
 
 GODOT_EXE = r"D:\Godot\4.7.1\Godot_v4.7.1-stable_win64_console.exe"
-HIDDEN = [96, 96]
 VALIDATION_SEED_START = 50000
 TEST_SEED_START = 60000
 MAX_EVAL_STEPS = 140
@@ -574,6 +574,11 @@ def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--bc-model", type=Path, default=None)
     parser.add_argument("--init-mode", choices=["bc", "scratch"], default="scratch")
+    parser.add_argument(
+        "--hidden",
+        default="96,96",
+        help="comma list of hidden widths, e.g. 96,96 or 256,256 or 512,512",
+    )
     parser.add_argument("--levels", default="L2", help="comma list: r62c,L0,L1,L2,L3")
     parser.add_argument("--level-mix", choices=["staged", "uniform"], default="staged")
     parser.add_argument("--envs", type=int, default=1)
@@ -601,6 +606,9 @@ def main() -> int:
 
     torch.set_num_threads(1)
     torch.manual_seed(args.seed)
+    hidden = [int(item.strip()) for item in args.hidden.split(",") if item.strip()]
+    if not hidden or any(width <= 0 for width in hidden) or len(hidden) > 3:
+        parser.error("--hidden must be 1-3 positive widths, e.g. 96,96")
     levels = [item.strip() for item in args.levels.split(",") if item.strip()]
     if not levels:
         parser.error("--levels cannot be empty")
@@ -642,6 +650,19 @@ def main() -> int:
         "env_count": args.envs,
         "steps_requested": args.steps,
         "feature_dim": TRAINING_FEATURE_DIM,
+        "model": {
+            "hidden": hidden,
+            "input_dim": TRAINING_FEATURE_DIM,
+            "output_dim": ACTION_COUNT,
+            "policy_params": mlp_parameter_count(
+                TRAINING_FEATURE_DIM, hidden, ACTION_COUNT
+            ),
+            "value_params": mlp_parameter_count(TRAINING_FEATURE_DIM, hidden, 1),
+        },
+        "model_params_total": mlp_parameter_count(
+            TRAINING_FEATURE_DIM, hidden, ACTION_COUNT
+        )
+        + mlp_parameter_count(TRAINING_FEATURE_DIM, hidden, 1),
         "bc_model": str(args.bc_model) if args.bc_model else None,
         "warmstart_steps": args.warmstart_steps,
         "warmstart_epochs": args.warmstart_epochs,
@@ -664,7 +685,7 @@ def main() -> int:
             "gae_lambda": args.gae_lambda,
             "clip": args.clip,
             "entropy_coef": args.entropy_coef,
-            "policy_hidden": HIDDEN,
+            "policy_hidden": hidden,
             "value_shared_normalization": True,
             "truncation_bootstrap": True,
             "train_action_selection": "stochastic",
@@ -755,7 +776,7 @@ def main() -> int:
         mean_arr = calibration["mean_array"]
         std_arr = calibration["std_array"]
         policy = PolicyValue(
-            TRAINING_FEATURE_DIM, ACTION_COUNT, HIDDEN, mean_arr, std_arr
+            TRAINING_FEATURE_DIM, ACTION_COUNT, hidden, mean_arr, std_arr
         )
         print(
             "[r62d]",
@@ -1231,6 +1252,8 @@ def main() -> int:
                 "env_count": args.envs,
                 "env_steps": total_steps,
                 "seed": args.seed,
+                "hidden": hidden,
+                "policy_params": summary["model"]["policy_params"],
                 "feature_spec": "move_training_v2_obstacle_probes",
                 "test_success_rate": summary["final_test_greedy"]["aggregate"][
                     "success_rate"
