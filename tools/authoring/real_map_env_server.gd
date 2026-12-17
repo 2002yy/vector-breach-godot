@@ -99,7 +99,9 @@ func _run() -> void:
 					String(dict.get("mode", "fast")),
 					String(dict.get("level", "L5")),
 					String(dict.get("map_id", "")),
-					String(dict.get("nav_mode", "hybrid"))
+					String(dict.get("nav_mode", "hybrid")),
+					String(dict.get("layout", "legacy")),
+					String(dict.get("rule_mode", "legacy"))
 				)
 				result["ok"] = true
 				_send(result)

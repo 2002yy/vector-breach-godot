@@ -38,6 +38,7 @@ class RealMapEnvTests(unittest.TestCase):
         )
         output = result.stdout + result.stderr
         self.assertEqual(result.returncode, 0, output)
+        self.assertNotIn("SCRIPT ERROR", output)
         self.assertIn("REAL_MAP_ENV_TEST_OK", output)
         self.assertIn("failures=0", output)
 

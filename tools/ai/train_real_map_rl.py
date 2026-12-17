@@ -138,7 +138,11 @@ def policy_greedy_action(policy: PolicyValue, obs: np.ndarray) -> int:
 
 
 def calibrate_normalization(
-    client, tasks: list[tuple[str, str]], seed_start: int, max_steps: int
+    client,
+    tasks: list[tuple[str, str]],
+    seed_start: int,
+    max_steps: int,
+    layout: str = "legacy",
 ) -> dict:
     observations: list[np.ndarray] = []
     rng = np.random.default_rng(seed_start + 17)
@@ -152,6 +156,7 @@ def calibrate_normalization(
             level=level,
             map_id=map_id,
             nav_mode="hybrid",
+            layout=layout,
         )
         use_random = episode % 2 == 1
         done = False
@@ -195,6 +200,8 @@ def bc_warmstart(
     demo_steps: int,
     demo_seed_base: int,
     epochs: int,
+    layout: str = "legacy",
+    rule_mode: str = "legacy",
 ) -> dict:
     demo_obs: list[np.ndarray] = []
     demo_actions: list[int] = []
@@ -211,6 +218,8 @@ def bc_warmstart(
             level=level,
             map_id=map_id,
             nav_mode="hybrid",
+            layout=layout,
+            rule_mode=rule_mode,
         )
         done = False
         steps = 0
@@ -289,9 +298,17 @@ def eval_episode(
     fallback_blocked_streak: int = 2,
     fallback_stagnant_steps: int = 8,
     fallback_duration: int = 6,
+    layout: str = "legacy",
+    rule_mode: str = "legacy",
 ) -> dict:
     obs, info = client.reset(
-        seed=seed, mode="fast", level=level, map_id=map_id, nav_mode="hybrid"
+        seed=seed,
+        mode="fast",
+        level=level,
+        map_id=map_id,
+        nav_mode="hybrid",
+        layout=layout,
+        rule_mode=rule_mode,
     )
     initial_goal_distance = max(float(info.get("distance_to_goal", 1.0)), 1e-6)
     nav_path_length = float(info.get("nav_path_length", 0.0))
@@ -421,13 +438,23 @@ def evaluate_validation(
     seeds: list[int],
     use_policy: bool = True,
     nav_mode: str = "hybrid",
+    layout: str = "legacy",
+    rule_mode: str = "legacy",
 ) -> dict:
     rows: list[dict] = []
     by_task: dict[str, list[dict]] = {}
     for level, map_id in tasks:
         for seed in seeds:
             if use_policy and policy is not None:
-                row = eval_episode(client, policy, level, map_id, seed)
+                row = eval_episode(
+                    client,
+                    policy,
+                    level,
+                    map_id,
+                    seed,
+                    layout=layout,
+                    rule_mode=rule_mode,
+                )
             else:
                 # Rule baseline on the same hybrid env tasks.
                 obs, info = client.reset(
@@ -436,6 +463,8 @@ def evaluate_validation(
                     level=level,
                     map_id=map_id,
                     nav_mode=nav_mode,
+                    layout=layout,
+                    rule_mode=rule_mode,
                 )
                 initial_distance = max(float(info.get("distance_to_goal", 1.0)), 1e-6)
                 nav_length = float(info.get("nav_path_length", 0.0))
@@ -504,6 +533,8 @@ def evaluate_validation(
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--hidden", default="96,96")
+    parser.add_argument("--layout", default="legacy")
+    parser.add_argument("--rule-mode", default="legacy")
     parser.add_argument("--envs", type=int, default=4)
     parser.add_argument("--steps", type=int, default=100000)
     parser.add_argument("--train-tasks", default=DEFAULT_TRAIN_TASKS)
@@ -575,6 +606,8 @@ def main() -> int:
         },
         "train_tasks": [{"level": lv, "map_id": mid} for lv, mid in train_tasks],
         "val_tasks": [{"level": lv, "map_id": mid} for lv, mid in val_tasks],
+        "layout": args.layout,
+        "rule_mode": args.rule_mode,
         "val_seeds": val_seeds,
         "seeds": {
             "train_seed_base": train_seed_base,
@@ -629,7 +662,14 @@ def main() -> int:
         print("[r62f]", args.tag, "servers ready", args.envs, flush=True)
         # Rule validation baseline on held-out validation regions.
         baseline_rule = evaluate_validation(
-            clients[0], None, val_tasks, val_seeds, use_policy=False, nav_mode="rule"
+            clients[0],
+            None,
+            val_tasks,
+            val_seeds,
+            use_policy=False,
+            nav_mode="rule",
+            layout=args.layout,
+            rule_mode=args.rule_mode,
         )
         summary["baselines_validation"] = {"rule": baseline_rule}
         print(
@@ -641,7 +681,11 @@ def main() -> int:
         )
         log_json({"baselines_validation": summary["baselines_validation"]})
         calibration = calibrate_normalization(
-            clients[0], train_tasks, calibration_seed_base, args.norm_steps
+            clients[0],
+            train_tasks,
+            calibration_seed_base,
+            args.norm_steps,
+            layout=args.layout,
         )
         summary["normalization"] = {
             key: value
@@ -670,6 +714,8 @@ def main() -> int:
                 args.warmstart_steps,
                 demo_seed_base,
                 args.warmstart_epochs,
+                layout=args.layout,
+                rule_mode=args.rule_mode,
             )
             print(
                 "[r62f]",
@@ -680,7 +726,12 @@ def main() -> int:
             )
             log_json({"warmstart": summary["warmstart"]})
             summary["baselines_validation"]["bc_env_warmstart"] = evaluate_validation(
-                clients[0], policy, val_tasks, val_seeds
+                clients[0],
+                policy,
+                val_tasks,
+                val_seeds,
+                layout=args.layout,
+                rule_mode=args.rule_mode,
             )
             print(
                 "[r62f]",
@@ -752,7 +803,13 @@ def main() -> int:
             seed = train_seed_base + index * 30000 + episode_counts[index]
             began = time.time()
             obs, info = clients[index].reset(
-                seed=seed, mode="fast", level=level, map_id=map_id, nav_mode="hybrid"
+                seed=seed,
+                mode="fast",
+                level=level,
+                map_id=map_id,
+                nav_mode="hybrid",
+                layout=args.layout,
+                rule_mode=args.rule_mode,
             )
             elapsed = time.time() - began
             reset_time_total += elapsed
@@ -862,6 +919,8 @@ def main() -> int:
                             level=level,
                             map_id=map_id,
                             nav_mode="hybrid",
+                            layout=args.layout,
+                            rule_mode=args.rule_mode,
                         )
                         elapsed = time.time() - reset_began
                         reset_time_total += elapsed
@@ -1041,7 +1100,12 @@ def main() -> int:
                 policy.eval()
                 eval_began = time.time()
                 validation = evaluate_validation(
-                    clients[0], policy, val_tasks, val_seeds
+                    clients[0],
+                    policy,
+                    val_tasks,
+                    val_seeds,
+                    layout=args.layout,
+                    rule_mode=args.rule_mode,
                 )
                 timing["checkpoint_eval_s"] += time.time() - eval_began
                 checkpoint_row = {
@@ -1099,7 +1163,12 @@ def main() -> int:
         summary["checkpoints"] = checkpoints
         policy.eval()
         summary["final_validation_hybrid_greedy"] = evaluate_validation(
-            clients[0], policy, val_tasks, val_seeds
+            clients[0],
+            policy,
+            val_tasks,
+            val_seeds,
+            layout=args.layout,
+            rule_mode=args.rule_mode,
         )
         weights_path = out_dir / f"policy_{args.tag}.json"
         save_policy_json(
@@ -1113,6 +1182,8 @@ def main() -> int:
                 "seed": args.seed,
                 "train_tasks": summary["train_tasks"],
                 "val_tasks": summary["val_tasks"],
+                "layout": args.layout,
+                "rule_mode": args.rule_mode,
                 "feature_spec": "move_training_v2_obstacle_probes",
                 "val_success_rate": summary["final_validation_hybrid_greedy"][
                     "aggregate"

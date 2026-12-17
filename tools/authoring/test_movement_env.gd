@@ -156,6 +156,30 @@ func _run() -> void:
 			layout_max_position = maxf(layout_max_position, absf(float(lf[axis]) - float(lr[axis])))
 	_assert(layout_fast.size() == layout_reload.size(), "L2 fast/reload same step count")
 	_assert(layout_max_position < 0.01, "L2 fast/reload physics position parity (diff=%.4f)" % layout_max_position)
+	# R62-G P0: fixed 8-frame accounting and idle freeze contract.
+	await env.call("reset", 7, "fast")
+	var frame_step: Dictionary = await env.call("step", 17, 8)
+	var frame_info: Dictionary = frame_step.get("info", {}) as Dictionary
+	_assert(absf(float(frame_info.get("sim_time", 0.0)) - 8.0 / 60.0) < 0.002, "8-frame step advances sim_time by exactly 8/60")
+	env.call("set_idle_frozen", true)
+	var frozen_before: Dictionary = env.call("snapshot") as Dictionary
+	for _i in range(20):
+		await physics_frame
+	var frozen_after: Dictionary = env.call("snapshot") as Dictionary
+	var frozen_delta := 0.0
+	for axis in range(3):
+		frozen_delta = maxf(
+			frozen_delta,
+			absf(
+				float((frozen_before.get("position", []) as Array)[axis])
+				- float((frozen_after.get("position", []) as Array)[axis])
+			)
+		)
+	_assert(frozen_delta < 0.0001, "idle-frozen actor does not drift (delta=%.5f)" % frozen_delta)
+	env.call("set_idle_frozen", false)
+	var resumed: Dictionary = await env.call("step", 17, 8)
+	var resumed_info: Dictionary = resumed.get("info", {}) as Dictionary
+	_assert(absf(float(resumed_info.get("sim_time", 0.0)) - 16.0 / 60.0) < 0.002, "resumed step continues fixed frame count")
 	env.queue_free()
 	print("MOVEMENT_ENV_TEST_OK checks=", _checks, " failures=", _failures.size())
 	for failure in _failures:
