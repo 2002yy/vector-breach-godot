@@ -47,8 +47,12 @@ class BehaviorEnvClient:
             raise RuntimeError(f"behavior env error: {response}")
         return response
 
-    def reset(self, seed: int = 0) -> tuple[dict[str, Any], dict[str, Any]]:
-        response = self.request({"cmd": "reset", "seed": int(seed)})
+    def reset(
+        self, seed: int = 0, scenario: str = ""
+    ) -> tuple[dict[str, Any], dict[str, Any]]:
+        response = self.request(
+            {"cmd": "reset", "seed": int(seed), "scenario": str(scenario)}
+        )
         return response["observation"], dict(response.get("info", {}))
 
     def step(
