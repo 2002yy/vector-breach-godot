@@ -332,6 +332,21 @@ checks、ruff 通过；重型运行均持跨窗口锁、无残留服务器。证
 并验证缺失分支，`test_real_map_env.gd` 27 checks、`test_real_map_env.py` 断言
 无 `SCRIPT ERROR`。
 
+R63-A P1 正式运行时局部避让回收（`r63a/runtime-avoidance`，2026-12-17，基线
+`d8431b2`）：新增 `GameState.local_avoidance_mode`（默认 `improved`）与记录
+`aiLocalAvoidance` 逐角色覆盖，保留 `legacy`；`TacticalBotBrain._move_toward_impl`
+接入 R62-G 改进避让（16 方向净空、侧向迟滞、慢速绕行/等待，直接前进 1 次
+0.55 m 探查、遇阻扫描缓存 3 ticks 控性能）；快照新增模式/避让动作/激活计数。
+`TacticalBotTestRunner` **57 tests PASS**（新增双模式脱困/字段契约）。受控
+动态队友窄走廊探针 4 相位：legacy/improved 均 4/4 完成、平均 118 帧/受阻
+2 帧，improved 4/4 均触发避让；平均帧成本 690 vs 684 µs（+0.9%），P95
+1004 vs 976 µs。完整地图真实经典 AI 1 回合/图：Gatehouse/Inferno/Dustline
+结果一致（T ELIMINATION / T BOMB EXPLODED / T ELIMINATION），Mirage 回合
+结果不同（CT TIME→T BOMB EXPLODED，合法行为差异）；帧均值 Inferno -3%、
+Gatehouse +3.7%、Mirage +6.6%（帧数 10490→9676）、Dustline +4.4%，无
+`SCRIPT ERROR`。证据 `D:\AgentGamePipeline\evidence\r63a\p1\`，见
+`R63A_RUNTIME_AVOIDANCE_2026-12-17.md`；未改发布包/导出。
+
 ## 前批：R60-C 职责解耦（已关闭，2026-12-14）
 
 第一切片：任务身份（`avoid_key`、`plan_stale` 不耗预算、换目标更新 `task_key`）。

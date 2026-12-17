@@ -191,6 +191,22 @@ var _recovery_seconds: float = 0.0
 var _recovery_direction: Vector3 = Vector3.ZERO
 var _recovery_flip: bool = false
 var _stuck_recoveries: int = 0
+## R63-A runtime local avoidance state (all-direction clearance + side
+## hysteresis + slow detour/wait); mirrors the validated R62-G rule.
+const AVOIDANCE_SIDE_HOLD_TICKS := 40
+const AVOIDANCE_STUCK_MOVE_METERS := 0.015
+var local_avoidance_mode: String = "improved"
+var _avoidance_stuck_ticks: int = 0
+var _avoidance_side_sign: int = 0
+var _avoidance_side_hold: int = 0
+var _avoidance_last_position := Vector3.INF
+var _avoidance_maneuver: String = "direct"
+var _avoidance_activations: int = 0
+const AVOIDANCE_CACHE_TICKS := 3
+var _avoidance_cached_direction := Vector3.ZERO
+var _avoidance_cached_speed_scale: float = 1.0
+var _avoidance_cached_wait: bool = false
+var _avoidance_cache_ticks: int = 0
 var _navigation_state := BotNavigationState.new()
 # Compatibility shims: tests and authoring probes still read/write these names.
 # The navigation state remains the single owner of the values.
@@ -410,6 +426,12 @@ func configure(record: Dictionary) -> void:
 	has_defuse_kit = bool(record.get("defuseKit", has_defuse_kit))
 	combat_enabled = bool(record.get("aiCombatEnabled", combat_enabled))
 	learned_move_enabled = bool(record.get("aiLearnedMove", false))
+	var requested_avoidance := String(
+		record.get("aiLocalAvoidance", GameState.local_avoidance_mode)
+	)
+	local_avoidance_mode = (
+		requested_avoidance if requested_avoidance in ["legacy", "improved"] else "improved"
+	)
 	perception_hz = clampf(float(record.get("aiPerceptionHz", perception_hz)), 5.0, 60.0)
 	decision_hz = clampf(float(record.get("aiDecisionHz", decision_hz)), 2.0, 60.0)
 	ai_money = clampi(int(record.get("aiMoney", ai_money)), 0, 16000)
@@ -1362,6 +1384,9 @@ func get_snapshot() -> Dictionary:
 		"active_navigation_link": _active_navigation_link.duplicate(true),
 		"stuck_seconds": _no_progress_seconds,
 		"stuck_recoveries": _stuck_recoveries,
+		"local_avoidance_mode": local_avoidance_mode,
+		"avoidance_maneuver": _avoidance_maneuver,
+		"avoidance_activations": _avoidance_activations,
 		"route_replans": _navigation_state.replans,
 		"route_attempts": _navigation_state.progress.attempts,
 		"route_stalled_seconds": _navigation_state.progress.stalled_seconds,
@@ -1513,6 +1538,16 @@ func _reset_runtime() -> void:
 	_recovery_direction = Vector3.ZERO
 	_recovery_flip = false
 	_stuck_recoveries = 0
+	_avoidance_stuck_ticks = 0
+	_avoidance_side_sign = 0
+	_avoidance_side_hold = 0
+	_avoidance_last_position = actor.global_position if actor != null else Vector3.INF
+	_avoidance_maneuver = "direct"
+	_avoidance_activations = 0
+	_avoidance_cached_direction = Vector3.ZERO
+	_avoidance_cached_speed_scale = 1.0
+	_avoidance_cached_wait = false
+	_avoidance_cache_ticks = 0
 	_navigation_state.reset()
 	_rotated_site = false
 	tactical_reason = "执行出生分工"
@@ -2524,16 +2559,28 @@ func _move_toward_impl(destination: Vector3, delta: float, c4_recovery: bool = f
 	var desired_direction := planar.normalized()
 	_update_navigation_progress(delta, desired_direction)
 	var direction := desired_direction
-	if _recovery_seconds > 0.0:
-		_recovery_seconds = maxf(0.0, _recovery_seconds - delta)
-		direction = _choose_open_recovery_direction(_recovery_direction, desired_direction)
-	elif bool(actor.call("ai_motion_blocked", direction * 0.45)):
-		var left := direction.rotated(Vector3.UP, PI * 0.5)
-		var right := direction.rotated(Vector3.UP, -PI * 0.5)
-		if not bool(actor.call("ai_motion_blocked", left * 0.45)):
-			direction = left
-		elif not bool(actor.call("ai_motion_blocked", right * 0.45)):
-			direction = right
+	var avoidance_speed_scale := 1.0
+	var avoidance_wait := false
+	if local_avoidance_mode == "improved":
+		# R63-A: all-direction clearance + side hysteresis + slow detour/wait.
+		# Legacy recovery state is suppressed here so improved does not fight it.
+		_recovery_seconds = 0.0
+		var avoidance := _improved_local_avoidance_direction(desired_direction, delta)
+		direction = avoidance.get("direction", desired_direction) as Vector3
+		avoidance_speed_scale = float(avoidance.get("speed_scale", 1.0))
+		avoidance_wait = bool(avoidance.get("wait", false))
+	else:
+		_avoidance_maneuver = "legacy"
+		if _recovery_seconds > 0.0:
+			_recovery_seconds = maxf(0.0, _recovery_seconds - delta)
+			direction = _choose_open_recovery_direction(_recovery_direction, desired_direction)
+		elif bool(actor.call("ai_motion_blocked", direction * 0.45)):
+			var left := direction.rotated(Vector3.UP, PI * 0.5)
+			var right := direction.rotated(Vector3.UP, -PI * 0.5)
+			if not bool(actor.call("ai_motion_blocked", left * 0.45)):
+				direction = left
+			elif not bool(actor.call("ai_motion_blocked", right * 0.45)):
+				direction = right
 	var precise := bool(_active_navigation_link.get("precise", false))
 	var crouch := bool(_active_navigation_link.get("crouch", false))
 	var speed := move_speed
@@ -2542,11 +2589,15 @@ func _move_toward_impl(destination: Vector3, delta: float, c4_recovery: bool = f
 	elif precise:
 		# Imported navmesh edges are all precise for arrival, including open ground.
 		speed = minf(move_speed * 0.72, 4.0)
+	speed *= clampf(avoidance_speed_scale, 0.0, 1.0)
 	actor.call("set_ai_crouching", crouch)
 	actor.call("set_ai_walking", bool(_active_navigation_link.get("quiet", false)))
 	var applied_direction := direction
 	var applied_speed := speed
-	var stay_command := false
+	var stay_command := avoidance_wait
+	if avoidance_wait:
+		applied_direction = Vector3.ZERO
+		applied_speed = 0.0
 	var learned_used := false
 	if _learned_fallback_seconds > 0.0:
 		_learned_fallback_seconds = maxf(0.0, _learned_fallback_seconds - delta)
@@ -2601,6 +2652,131 @@ func _move_toward_impl(destination: Vector3, delta: float, c4_recovery: bool = f
 			delta,
 			"learned_move" if learned_used else "move",
 		)
+
+
+func _avoidance_direction_clear(direction: Vector3, distance: float) -> bool:
+	return not bool(actor.call("ai_motion_blocked", direction * distance))
+
+
+func _avoidance_sector_for_direction(direction: Vector3) -> int:
+	var angle := atan2(direction.x, direction.z)
+	if angle < 0.0:
+		angle += TAU
+	return int(floor(angle / (TAU / 16.0) + 0.5)) % 16
+
+
+func _set_avoidance_maneuver(next_maneuver: String) -> void:
+	if next_maneuver != "direct" and _avoidance_maneuver == "direct":
+		_avoidance_activations += 1
+		_stuck_recoveries += 1
+	_avoidance_maneuver = next_maneuver
+
+
+func _improved_local_avoidance_direction(desired_dir: Vector3, delta: float) -> Dictionary:
+	if actor == null:
+		return {"direction": desired_dir, "speed_scale": 1.0, "wait": false}
+	var position := actor.global_position
+	var moved := 1.0
+	if _avoidance_last_position != Vector3.INF:
+		moved = Vector2(
+			position.x - _avoidance_last_position.x,
+			position.z - _avoidance_last_position.z
+		).length()
+	_avoidance_last_position = position
+	var current_speed := Vector2(actor.velocity.x, actor.velocity.z).length()
+	var stuck_threshold := maxf(
+		0.001, minf(AVOIDANCE_STUCK_MOVE_METERS, current_speed * delta * 0.25)
+	)
+	if moved < stuck_threshold:
+		_avoidance_stuck_ticks = mini(_avoidance_stuck_ticks + 1, 999)
+	else:
+		_avoidance_stuck_ticks = maxi(0, _avoidance_stuck_ticks - 1)
+	if _avoidance_side_hold > 0:
+		_avoidance_side_hold -= 1
+	# Reuse a chosen recovery direction briefly so the 60 Hz executor does not
+	# pay for a full 16-direction clearance sweep every physics frame. Direct
+	# steering still performs one cheap .55 m clearance probe per tick.
+	if _avoidance_cache_ticks > 0:
+		_avoidance_cache_ticks -= 1
+		return {
+			"direction": _avoidance_cached_direction,
+			"speed_scale": _avoidance_cached_speed_scale,
+			"wait": _avoidance_cached_wait,
+		}
+	var direct_clear := _avoidance_direction_clear(desired_dir, 0.55)
+	if direct_clear and _avoidance_stuck_ticks < 2:
+		_set_avoidance_maneuver("direct")
+		_avoidance_cache_ticks = 0
+		return {"direction": desired_dir, "speed_scale": 1.0, "wait": false}
+	var best_score := -INF
+	var best_dir := Vector3.ZERO
+	var best_side := 0
+	for clearance in [0.55, 0.30]:
+		best_score = -INF
+		best_dir = Vector3.ZERO
+		best_side = 0
+		for sector in range(16):
+			var theta := TAU * float(sector) / 16.0
+			var dir := Vector3(sin(theta), 0.0, cos(theta))
+			if not _avoidance_direction_clear(dir, float(clearance)):
+				continue
+			var forward := dir.dot(desired_dir)
+			var cross_y := desired_dir.x * dir.z - desired_dir.z * dir.x
+			var side := 1 if cross_y > 0.05 else (-1 if cross_y < -0.05 else 0)
+			var score := forward
+			if _avoidance_stuck_ticks >= 1:
+				if forward < -0.1:
+					score -= 0.85
+				if side != 0 and side == _avoidance_side_sign:
+					score += 0.50
+				if absf(forward) <= 0.55:
+					score += 0.25
+				if _avoidance_side_hold > 0 and side != 0 and side == _avoidance_side_sign:
+					score += 0.20
+			else:
+				if side != 0 and side == _avoidance_side_sign and _avoidance_side_hold > 0:
+					score += 0.35
+				if forward <= 0.0:
+					score -= 0.45
+			if side != 0 and _avoidance_side_sign == 0:
+				score += 0.02 if side > 0 else 0.01
+			if score > best_score:
+				best_score = score
+				best_dir = dir
+				best_side = side
+		if best_score > -INF:
+			break
+	if best_score <= -INF or best_dir.length_squared() < 0.001:
+		_set_avoidance_maneuver("wait")
+		_avoidance_cached_direction = Vector3.ZERO
+		_avoidance_cached_speed_scale = 0.0
+		_avoidance_cached_wait = true
+		_avoidance_cache_ticks = AVOIDANCE_CACHE_TICKS
+		return {"direction": Vector3.ZERO, "speed_scale": 0.0, "wait": true}
+	if best_side != 0 and _avoidance_stuck_ticks >= 1:
+		if _avoidance_side_hold <= 0 or _avoidance_side_sign == 0:
+			_avoidance_side_sign = best_side
+		_avoidance_side_hold = maxi(_avoidance_side_hold, AVOIDANCE_SIDE_HOLD_TICKS)
+	var sector := _avoidance_sector_for_direction(best_dir)
+	var forward_best := best_dir.dot(desired_dir)
+	if (
+		sector == _avoidance_sector_for_direction(desired_dir)
+		and direct_clear
+		and _avoidance_stuck_ticks < 2
+	):
+		_set_avoidance_maneuver("direct")
+		return {"direction": best_dir, "speed_scale": 1.0, "wait": false}
+	var maneuver := "detour"
+	if best_side != 0:
+		maneuver = "sidestep_right" if best_side > 0 else "sidestep_left"
+	elif forward_best < -0.2:
+		maneuver = "backtrack"
+	_set_avoidance_maneuver(maneuver)
+	_avoidance_cached_direction = best_dir
+	_avoidance_cached_speed_scale = 0.6
+	_avoidance_cached_wait = false
+	_avoidance_cache_ticks = AVOIDANCE_CACHE_TICKS
+	return {"direction": best_dir, "speed_scale": 0.6, "wait": false}
 
 
 func _trigger_learned_fallback() -> void:
