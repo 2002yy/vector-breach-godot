@@ -48,10 +48,15 @@ class BehaviorEnvClient:
         return response
 
     def reset(
-        self, seed: int = 0, scenario: str = ""
+        self, seed: int = 0, scenario: str = "", map_id: str = ""
     ) -> tuple[dict[str, Any], dict[str, Any]]:
         response = self.request(
-            {"cmd": "reset", "seed": int(seed), "scenario": str(scenario)}
+            {
+                "cmd": "reset",
+                "seed": int(seed),
+                "scenario": str(scenario),
+                "map_id": str(map_id),
+            }
         )
         return response["observation"], dict(response.get("info", {}))
 

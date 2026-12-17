@@ -291,6 +291,38 @@ vs 94.99 均值基线（最佳候选命中 68.1%），val 58.0 vs 121.8（56.7%�
 `R63A_PERSONAL_BEHAVIOR_VALUE_2026-12-17.md`。pytest 25 passed（含
 `test_behavior_env.gd` 27 checks），ruff clean；未改正式 AI/未导出。
 
+R63-B 个人行为价值学习与泛化（`r63b/behavior-generalization`，2026-12-17/
+18，基线 main `36caa49`，含已合并的 #194 `6741c56` 与 #195 `36caa49`）：
+P0 #194/#195 精确 Head CI 全绿后按序合并。P1 `BehaviorSelectionEnv` 增加 4 个
+简化地图变体 `arena_a/b/c/d`（掩体差异）及 `support_fight` / `save_gun` /
+`task_interrupt` / `intel_change` / 随机组合 `dynamic_mix`（TeamBrain 支援
+计划、eco+低血 save、objective 被中断（实测 TaskExecutor interruptions）、
+step 1 注入合法情报改变候选掩码）；`test_behavior_env.gd` 42 checks 验证
+上下文标志/候选掩码/TaskExecutor/地图/动态组合/默认模式自保覆盖一致性；
+诊断 55 回合（arena_a）support 合法 21.7%、save 9.8%、2–7 合法候选、情报
+掩码变化 61、TaskExecutor 中断 max2、规则选择/执行不一致 29.1%。P2 反事实
+数据：池 994 状态（训练 576 / 验证 110 / 测试 308）→按规则失败/低回报优先
++对照筛选采集 **960 状态（560/100/300，共 3,458 候选记录）**；地图切分
+训练 arena_a+b、验证 arena_c、测试未见 arena_d；场景训练 9 族（不含
+intel_change/default）、验证/测试 11 族；support 覆盖 88/14/43、save
+86/15/42；同状态 feature 差 0.0、规则候选 vs 基线回报不一致 0、受控执行
+意图一致率 100%；采集耗时 382/80/219 s。P3 保持 5,249 参数 MLP、3 seed：
+在线测试 arena_d 55 回合/模式：规则 29.1%/回报 2.79/死亡 67.3%；修正规则
+36.4%/3.84/63.6%；纯学习 27.3%/3.10/35.2%（种子 38.2/38.2/5.5%，s2 塌缩
+hold）；规则+学习 **43.6%/6.00/53.3%**；低置信回退 43.0%/5.93/54.5%；随机
+18.2%/0.15；非法动作率均 0。离线遗憾（测试 300 状态）规则 8.79/top 33.7%
+→纯学习 2.26/63.3%、规则+学习 4.79/53.7%、回退 4.78/53.1%（验证 100
+状态同方向）。但在线收益集中于受控 reload_window（0→100%）与 task_interrupt
+（规则 0→学习 100%，修正规则已 100%）；hidden_report 40→13.3%、未见
+intel_change 20→0%（最差场景 -40pp）；自然随机 default 持平 20%/回报
+-1.01→-0.88，dynamic_mix 成功 40→46.7% 但回报 9.38→5.65。**未满足自然
+随机/陌生场景稳定收益门槛，不进入正式运行时实验、不集成正式 AI、不改默认
+配置、不做大规模 PPO、不重新导出**；保留默认关闭的 3 个监督基线与数据。
+测试：pytest 选择集 25 passed（行为环境 42 checks）、tooling gate 164 cases、
+16 个 Godot 场景全 PASS、ruff clean。证据
+`D:\AgentGamePipeline\evidence\r63b\`，见
+`R63B_BEHAVIOR_GENERALIZATION_2026-12-17.md`。
+
 R62-G 训练可信度修复与学习方向调整（`r62g/credibility-behavior`，2026-12-17，
 基线 `1ff40c1`，PR #192 已合并）：R62-C/D/E 文档加服务器时序缺陷历史标注
 （原始证据保留）。P0 `verify_timing_contract.py` 在 movement/real_map 真实

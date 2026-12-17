@@ -88,6 +88,7 @@ func _run() -> void:
 					"reset",
 					int(dict.get("seed", 0)),
 					String(dict.get("scenario", "")),
+					String(dict.get("map_id", "")),
 				)
 				result["ok"] = true
 				_send(result)

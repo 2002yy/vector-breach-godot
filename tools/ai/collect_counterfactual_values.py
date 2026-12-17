@@ -1,12 +1,14 @@
-"""R63-A P2 counterfactual behavior-value data collection.
+"""R63-A/R63-B counterfactual behavior-value data collection.
 
-For each (scenario, seed) initial state:
-  * run the existing BotDecision rule from the initial state to completion;
-  * for every legal candidate at the initial state, reset to the SAME state,
-    execute that candidate for one high-level step (0.5 s), then continue with
-    the rule policy to episode end.
-Stores short-term outcome + long-term return/advantage per candidate. Uses the
-existing learning-only BehaviorSelectionEnv (no formal AI changes).
+For each (map, scenario, seed) state:
+  * run the existing BotDecision rule from the initial state (screening);
+  * prioritize states where the rule shows a loss (failure or low return) and
+    retain normal control states up to a target budget;
+  * for every selected state and every legal initial candidate, reset to the
+    SAME state, execute that candidate for one high-level step (0.5 s), then
+    continue with the rule policy to episode end.
+Stores short-term outcome + long-term return/advantage per candidate, plus
+state/feature/rule-continuation/execution consistency checks.
 """
 
 from __future__ import annotations
@@ -17,7 +19,7 @@ import socket
 import subprocess
 import sys
 import time
-from collections import Counter, defaultdict
+from collections import Counter
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -38,14 +40,15 @@ def free_port() -> int:
         return int(sock.getsockname()[1])
 
 
-def run_counterfactual(
+def run_rollout(
     client,
     seed: int,
     scenario: str,
+    map_id: str,
     first_action: int | None,
     max_steps: int = 25,
 ) -> dict:
-    obs, info = client.reset(seed, scenario)
+    obs, info = client.reset(seed, scenario, map_id)
     validate_observation(obs)
     obs0 = obs
     reset_info = info
@@ -85,6 +88,8 @@ def run_counterfactual(
             for key in (
                 "action_name",
                 "executed_action",
+                "executed_state",
+                "decision_action",
                 "override_applied",
                 "override_rejected",
                 "illegal_action",
@@ -98,28 +103,54 @@ def run_counterfactual(
                 "damage_taken",
                 "damage_dealt",
                 "reward_progress",
+                "task_executor",
             )
         },
         "executed_actions": dict(executed_actions),
+        "task_interruptions": int(
+            (last_info.get("task_executor", {}) or {}).get("interruptions", 0)
+        ),
+        "task_resumes": int(
+            (last_info.get("task_executor", {}) or {}).get("resumes", 0)
+        ),
     }
+
+
+def selection_order_key(state: dict) -> int:
+    text = f"{state['map_id']}:{state['scenario']}:{state['seed']}"
+    value = 17
+    for char in text:
+        value = (value * 31 + ord(char)) % 1000003
+    return value
 
 
 def main() -> int:
     parser = argparse.ArgumentParser()
-    parser.add_argument("--scenarios", default=",".join(CONTROLLED_SCENARIOS))
+    parser.add_argument(
+        "--scenarios", default=",".join([*CONTROLLED_SCENARIOS, "dynamic_mix"])
+    )
+    parser.add_argument("--maps", default="arena_a,arena_b")
     parser.add_argument("--seed-start", type=int, default=1000)
     parser.add_argument("--seed-count", type=int, default=12)
+    parser.add_argument("--target-states", type=int, default=0)
+    parser.add_argument(
+        "--priority-return-threshold",
+        type=float,
+        default=2.0,
+        help="states with rule failure or return <= threshold are prioritized as loss states",
+    )
     parser.add_argument("--max-steps", type=int, default=25)
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--tag", default="r63a-counterfactual")
     args = parser.parse_args()
     scenarios = [item.strip() for item in args.scenarios.split(",") if item.strip()]
+    maps = [item.strip() for item in args.maps.split(",") if item.strip()]
     seeds = [args.seed_start + index for index in range(args.seed_count)]
     out = args.out.resolve()
     out.parent.mkdir(parents=True, exist_ok=True)
     port = free_port()
     log_file = out.with_suffix(".server.log").open("w", encoding="utf-8")
-    lock = HeavyRunLock(task=args.tag, project=str(ROOT), need_gb=1.5, timeout_s=1800)
+    lock = HeavyRunLock(task=args.tag, project=str(ROOT), need_gb=1.5, timeout_s=3600)
     if not lock.acquire():
         return 2
     proc = subprocess.Popen(
@@ -143,85 +174,163 @@ def main() -> int:
     try:
         client = connect_with_retry(port, timeout=60)
         started = time.time()
+        pool: list[dict] = []
+        # Stage 1: rule screening for every pooled (map, scenario, seed) state.
+        for map_id in maps:
+            for scenario in scenarios:
+                for seed in seeds:
+                    baseline = run_rollout(
+                        client, seed, scenario, map_id, None, args.max_steps
+                    )
+                    loss = bool(
+                        (not baseline["success"])
+                        or baseline["bot_dead"]
+                        or float(baseline["return"]) <= args.priority_return_threshold
+                    )
+                    pool.append(
+                        {
+                            "map_id": map_id,
+                            "scenario": scenario,
+                            "seed": seed,
+                            "baseline": baseline,
+                            "priority_loss": loss,
+                        }
+                    )
+        loss_pool = [state for state in pool if state["priority_loss"]]
+        control_pool = [state for state in pool if not state["priority_loss"]]
+        if args.target_states > 0 and args.target_states < len(pool):
+            loss_sorted = sorted(loss_pool, key=selection_order_key)
+            control_sorted = sorted(control_pool, key=selection_order_key)
+            selected = loss_sorted[: args.target_states]
+            if len(selected) < args.target_states:
+                selected.extend(control_sorted[: args.target_states - len(selected)])
+            selected_keys = {
+                (state["map_id"], state["scenario"], state["seed"])
+                for state in selected
+            }
+            for state in pool:
+                state["selected_for_counterfactual"] = (
+                    state["map_id"],
+                    state["scenario"],
+                    state["seed"],
+                ) in selected_keys
+        else:
+            for state in pool:
+                state["selected_for_counterfactual"] = True
+        selected_states = [
+            state for state in pool if state["selected_for_counterfactual"]
+        ]
+        # Stage 2: enumerate all legal candidates for selected states.
         rows: list[dict] = []
         coverage = Counter()
         scenario_states = Counter()
+        map_states = Counter()
+        best_action_by_state = Counter()
+        states_with_value_spread = Counter()
+        rule_candidate_mismatches = 0
+        max_rule_return_mismatch = 0.0
         max_feature_match_diff = 0.0
-        for scenario in scenarios:
-            for seed in seeds:
-                baseline = run_counterfactual(
-                    client, seed, scenario, None, args.max_steps
-                )
-                obs0 = baseline["obs0"]
-                allowed = [bool(flag) for flag in obs0["allowed"]]
-                for index, name in enumerate(ACTION_NAMES):
-                    if allowed[index]:
-                        coverage[name] += 1
-                scenario_states[scenario] += 1
-                candidates = {
-                    str(row["action"]): {
-                        "allowed": bool(row.get("allowed", False)),
-                        "score": float(row.get("score", 0.0)),
-                    }
-                    for row in obs0.get("candidates", [])
+        executed_mismatch_total = 0
+        executed_total = 0
+        task_interruption_states = Counter()
+        for state in selected_states:
+            if int(state["baseline"]["task_interruptions"]) > 0:
+                task_interruption_states[state["scenario"]] += 1
+            map_id = state["map_id"]
+            scenario = state["scenario"]
+            seed = state["seed"]
+            baseline = state["baseline"]
+            obs0 = baseline["obs0"]
+            allowed = [bool(flag) for flag in obs0["allowed"]]
+            for index, name in enumerate(ACTION_NAMES):
+                if allowed[index]:
+                    coverage[name] += 1
+            scenario_states[scenario] += 1
+            map_states[map_id] += 1
+            candidates = {
+                str(row["action"]): {
+                    "allowed": bool(row.get("allowed", False)),
+                    "score": float(row.get("score", 0.0)),
                 }
-                for action_index, action_name in enumerate(ACTION_NAMES):
-                    if not allowed[action_index]:
-                        continue
-                    cf = run_counterfactual(
-                        client, seed, scenario, action_index, args.max_steps
-                    )
-                    cf_obs = cf["obs0"]
-                    feature_diff = float(
-                        max(
-                            abs(float(a) - float(b))
-                            for a, b in zip(
-                                obs0["features"], cf_obs["features"], strict=True
-                            )
+                for row in obs0.get("candidates", [])
+            }
+            state_rows: list[dict] = []
+            for action_index, action_name in enumerate(ACTION_NAMES):
+                if not allowed[action_index]:
+                    continue
+                cf = run_rollout(
+                    client, seed, scenario, map_id, action_index, args.max_steps
+                )
+                cf_obs = cf["obs0"]
+                feature_diff = float(
+                    max(
+                        abs(float(a) - float(b))
+                        for a, b in zip(
+                            obs0["features"], cf_obs["features"], strict=True
                         )
                     )
-                    max_feature_match_diff = max(max_feature_match_diff, feature_diff)
-                    rows.append(
-                        {
-                            "scenario": scenario,
-                            "seed": seed,
-                            "state_id": f"{scenario}:{seed}",
-                            "action_index": action_index,
-                            "action_name": action_name,
-                            "features": obs0["features"],
-                            "allowed": allowed,
-                            "candidate_actions": [
-                                row["action"] for row in obs0["candidates"]
-                            ],
-                            "candidates": candidates,
-                            "rule_action": obs0["rule_action"],
-                            "rule_action_index": int(obs0["rule_action_index"]),
-                            "is_rule_action": action_index
-                            == int(obs0["rule_action_index"]),
-                            "immediate_reward": cf["immediate_reward"],
-                            "immediate_info": cf["immediate_info"],
-                            "counterfactual_return": cf["return"],
-                            "counterfactual_success": cf["success"],
-                            "counterfactual_steps": cf["steps"],
-                            "counterfactual_final_distance": cf[
-                                "final_objective_distance"
-                            ],
-                            "rule_return": baseline["return"],
-                            "rule_success": baseline["success"],
-                            "rule_steps": baseline["steps"],
-                            "advantage_vs_rule": round(
-                                cf["return"] - baseline["return"], 4
-                            ),
-                            "relative_return": round(
-                                cf["return"] - baseline["return"], 4
-                            ),
-                            "immediate_progress": float(
-                                cf["immediate_info"].get("reward_progress", 0.0)
-                            ),
-                            "feature_match_diff": round(feature_diff, 6),
-                        }
-                    )
-        # Aggregate stats
+                )
+                max_feature_match_diff = max(max_feature_match_diff, feature_diff)
+                is_rule_action = action_index == int(obs0["rule_action_index"])
+                if is_rule_action:
+                    mismatch = abs(float(cf["return"]) - float(baseline["return"]))
+                    max_rule_return_mismatch = max(max_rule_return_mismatch, mismatch)
+                    if mismatch > 1e-4:
+                        rule_candidate_mismatches += 1
+                intended = action_name
+                executed_snapshot = str(cf["immediate_info"].get("executed_action", ""))
+                decision_action = str(cf["immediate_info"].get("decision_action", ""))
+                executed = executed_snapshot if executed_snapshot else decision_action
+                executed_mismatch = executed != intended
+                executed_total += 1
+                if executed_mismatch:
+                    executed_mismatch_total += 1
+                row = {
+                    "map_id": map_id,
+                    "scenario": scenario,
+                    "seed": seed,
+                    "state_id": f"{map_id}:{scenario}:{seed}",
+                    "priority_loss": bool(state["priority_loss"]),
+                    "selected_for_counterfactual": True,
+                    "action_index": action_index,
+                    "action_name": action_name,
+                    "features": obs0["features"],
+                    "allowed": allowed,
+                    "candidate_actions": [row["action"] for row in obs0["candidates"]],
+                    "candidates": candidates,
+                    "rule_action": obs0["rule_action"],
+                    "rule_action_index": int(obs0["rule_action_index"]),
+                    "is_rule_action": is_rule_action,
+                    "immediate_reward": cf["immediate_reward"],
+                    "immediate_info": cf["immediate_info"],
+                    "effective_executed_action": executed,
+                    "executed_matches_intended": not executed_mismatch,
+                    "counterfactual_return": cf["return"],
+                    "counterfactual_success": cf["success"],
+                    "counterfactual_steps": cf["steps"],
+                    "counterfactual_final_distance": cf["final_objective_distance"],
+                    "rule_return": baseline["return"],
+                    "rule_success": baseline["success"],
+                    "rule_steps": baseline["steps"],
+                    "rule_task_interruptions": baseline["task_interruptions"],
+                    "rule_task_resumes": baseline["task_resumes"],
+                    "advantage_vs_rule": round(cf["return"] - baseline["return"], 4),
+                    "relative_return": round(cf["return"] - baseline["return"], 4),
+                    "immediate_progress": float(
+                        cf["immediate_info"].get("reward_progress", 0.0)
+                    ),
+                    "feature_match_diff": round(feature_diff, 6),
+                }
+                state_rows.append(row)
+                rows.append(row)
+            if state_rows:
+                values = [float(row["counterfactual_return"]) for row in state_rows]
+                if max(values) - min(values) > 0.5:
+                    states_with_value_spread[scenario] += 1
+                best = max(
+                    state_rows, key=lambda row: float(row["counterfactual_return"])
+                )
+                best_action_by_state[best["action_name"]] += 1
         by_action: dict[str, dict] = {}
         for name in ACTION_NAMES:
             subset = [row for row in rows if row["action_name"] == name]
@@ -232,7 +341,8 @@ def main() -> int:
                 "samples": len(subset),
                 "mean_advantage": round(sum(advantages) / len(advantages), 4),
                 "positive_advantage_rate": round(
-                    sum(1 for value in advantages if value > 1e-6) / len(advantages), 4
+                    sum(1 for value in advantages if value > 1e-6) / len(advantages),
+                    4,
                 ),
                 "mean_immediate_reward": round(
                     sum(float(row["immediate_reward"]) for row in subset) / len(subset),
@@ -243,41 +353,50 @@ def main() -> int:
                     / len(subset),
                     4,
                 ),
+                "executed_matches_intended_rate": round(
+                    sum(1 for row in subset if row["executed_matches_intended"])
+                    / len(subset),
+                    4,
+                ),
             }
-        state_best_action: Counter = Counter()
-        by_state: dict[str, list[dict]] = defaultdict(list)
-        for row in rows:
-            by_state[row["state_id"]].append(row)
-        states_with_value_spread: Counter = Counter()
-        for scenario in scenarios:
-            spread_states = 0
-            for seed in seeds:
-                subset = by_state.get(f"{scenario}:{seed}", [])
-                if not subset:
-                    continue
-                best = max(subset, key=lambda row: float(row["counterfactual_return"]))
-                state_best_action[best["action_name"]] += 1
-            for seed in seeds:
-                subset = by_state.get(f"{scenario}:{seed}", [])
-                if not subset:
-                    continue
-                values = [float(row["counterfactual_return"]) for row in subset]
-                if max(values) - min(values) > 0.5:
-                    spread_states += 1
-            states_with_value_spread[scenario] = spread_states
+        screening = {
+            "pool_states": len(pool),
+            "loss_states": len(loss_pool),
+            "control_states": len(control_pool),
+            "selected_states": len(selected_states),
+            "selected_loss_states": sum(
+                1 for state in selected_states if state["priority_loss"]
+            ),
+            "selected_control_states": sum(
+                1 for state in selected_states if not state["priority_loss"]
+            ),
+            "best_action_by_state": dict(best_action_by_state),
+            "states_with_value_spread_gt_0_5": dict(states_with_value_spread),
+            "rule_candidate_return_mismatches": rule_candidate_mismatches,
+            "max_rule_return_mismatch": round(max_rule_return_mismatch, 6),
+            "max_feature_match_diff": round(max_feature_match_diff, 6),
+            "execution_mismatch_count": executed_mismatch_total,
+            "execution_total": executed_total,
+            "execution_mismatch_rate": round(
+                executed_mismatch_total / max(1, executed_total), 4
+            ),
+            "states_with_rule_task_interruptions": dict(task_interruption_states),
+        }
         report = {
             "schema": 1,
-            "kind": "r63a_counterfactual_values",
+            "kind": "r63b_counterfactual_values",
+            "maps": maps,
             "scenarios": scenarios,
             "seeds": seeds,
             "max_steps": args.max_steps,
+            "priority_return_threshold": args.priority_return_threshold,
             "elapsed_seconds": round(time.time() - started, 2),
+            "screening": screening,
             "coverage": dict(coverage),
             "scenario_states": dict(scenario_states),
-            "max_feature_match_diff": round(max_feature_match_diff, 6),
+            "map_states": dict(map_states),
             "by_action": by_action,
-            "best_action_by_state": dict(state_best_action),
-            "states_with_value_spread_gt_0_5": dict(states_with_value_spread),
+            "max_feature_match_diff": round(max_feature_match_diff, 6),
             "rows": rows,
         }
         out.write_text(
@@ -287,15 +406,17 @@ def main() -> int:
         print(
             "COUNTERFACTUAL_WRITTEN",
             out,
+            "pool=",
+            len(pool),
+            "selected=",
+            len(selected_states),
             "rows=",
             len(rows),
-            "states=",
-            len(by_state),
-            "feature_match_diff=",
-            max_feature_match_diff,
+            "elapsed=",
+            round(time.time() - started, 1),
             flush=True,
         )
-        print("coverage", dict(coverage), "best", dict(state_best_action), flush=True)
+        print("screening", json.dumps(screening, ensure_ascii=False), flush=True)
         return 0
     finally:
         try:
