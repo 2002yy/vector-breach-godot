@@ -226,6 +226,43 @@ R62-E 模型规模对照（`r62e/model-scale`，2026-12-16/17，基线 `9f4ba9d`
 / Godot 39 checks；证据 `D:\AgentGamePipeline\evidence\r62e\`，见
 `R62E_MODEL_SCALE_2026-12-16.md`。正式 AI/发布包不变。
 
+R62-F 真实地图迁移与混合导航（`r62f/real-map-hybrid`，2026-12-16/17，基线
+`01197b8`）：P0 新增 `RealMapTrainingEnv.gd`，复用真实地图碰撞（
+Gatehouse 真实盒体、经典地图 collision cache/trimesh）、authored 导航图
+（Gatehouse routes 39 点/48 边；Inferno 7,619/8,392；Mirage 6,082/6,654；
+Dustline 4,046/7,290）与 `TacticalActor` 物理，L4 Gatehouse 多连接区域、
+L5 经典局部多楼层、L6 动态障碍+共存角色、L7 完整地图；无表现层 setup
+Mirage 0.42 s/106 MB、Dustline 1.49 s/163 MB、Inferno 6.51 s/775 MB；
+4 环境混合任务 819.2 步/现实秒、峰值私有内存 2.13 GB（约 532 MB/环境）。
+**发现并修复既有 TCP 服务器空闲物理漂移/少帧缺陷**：修复前 idle 0.5 s
+漂 7.985 m、服务器每步少 1 帧（150 vs 133 步）；新增高优先级
+`FrameNotifier`（`RealMapTrainingEnv` + `MovementTrainingEnv`）并在
+process_frame 冻结 actor/companions，修复后 idle 无漂移、直接/服务器规则
+路径一致（Gatehouse L4 133 步、Mirage L5 83 步）；历史 R62-C/D/E 服务器
+证据保留但记录同源缺陷，未在本批重跑。P1 零样本：规则 9 任务×3 seeds
+100% 到达（127 步/16.9 s，效率 0.996）；现有 R62-D/E 纯学习局部仅
+18.5–33.3%；hybrid 零样本 96.3–100% 但 219–286 步/效率 0.74–0.85/回退
+12.5–23.8%。P2 小型 96×96/中型 256×256 各 3 seed，Gatehouse+Mirage 训练
+（L4 Gatehouse、L5/L6/L7 Mirage，BC 3000 步 + PPO 100k，reward-scale
+0.01），验证 Gatehouse L5/L6 留出区域、最终留出 Inferno+Dustline：6 run
+全部成功（236–265 s、399–424 步/秒、训练成功率 95.2–97.2%）；验证均
+100% 到达（规则 92.25 步/效率 0.945；小型 BC 104.2→PPO 100.4、效率
+0.879→0.907；中型 BC 96.4→PPO 104.2、0.920→0.898，PPO 增益不稳定）。
+最终留出 18 回合/策略：规则 94.4%（仅 Inferno L6 动态 1/3 失败）；
+hybrid 零样本均 88.9%（293–317 步/效率 0.59–0.66/回退 32–36%）；训练
+hybrid 小型 92.6%（211 步/效率 0.821/回退步 25.5%）、中型 94.4%（225 步/
+0.779/20.0%）；纯学习局部训练后仅 25.9–33.3%；**未找到神经网络稳定优于
+规则 AI 的具体场景**，动态 L6 是共同短板，学习型不能替代全局寻路。
+P3：核对 102 维训练与 94 维运行时差异（运行时缺 obstacle_probes 生产者、
+`LearnedMovePolicy` 仅接受 94 维）；102 维模型 GDScript 纯推理 batch1 中位
+0.47/2.28 ms（small/medium），ONNX Runtime CPU 单线程约 0.015–0.018 ms，
+特征 parity 0.0、logit 差 3–9e-5；端到端 4 任务 GDScript 140/105 步/秒 vs
+Python+ONNX 163.6/165.4 步/秒（环境物理 5.5–6.1 ms/步为主瓶颈）。
+测试 pytest 16 passed、Godot 39+17 checks、ruff clean；证据
+`D:\AgentGamePipeline\evidence\r62f\`（含失败对照 p2_failed_server_toggle、
+pre_server_fix），见 `R62F_REAL_MAP_HYBRID_2026-12-16.md`。正式 AI/试玩包
+不变；下一优先为动态角色 L6 避让/恢复与受历史服务器缺陷影响对照的重测。
+
 ## 前批：R60-C 职责解耦（已关闭，2026-12-14）
 
 第一切片：任务身份（`avoid_key`、`plan_stale` 不耗预算、换目标更新 `task_key`）。
