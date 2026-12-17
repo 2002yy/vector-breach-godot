@@ -175,6 +175,89 @@ func _run() -> void:
 			self_executed == "engage" or self_state in ["ENGAGE", "RETREAT"],
 			"default self-defense overrides forced objective under visible threat"
 		)
+	# R63-C: history features, task-specific success/reward, task_mode compatibility.
+	var history_reset: Dictionary = await env.call("reset", 2000, "open_objective", "arena_a", "scenario")
+	var history_obs: Dictionary = history_reset.get("observation", {}) as Dictionary
+	var history_values: Array = history_obs.get("history_features", []) as Array
+	_assert(int(history_obs.get("history_dim", 0)) == 8, "history dim is 8")
+	_assert(history_values.size() == 8, "history vector has 8 values")
+	_assert(String(history_obs.get("task_type", "")) == "objective", "open_objective task type objective")
+	for _hold_index in range(2):
+		var hold_step: Dictionary = await env.call("step", 7)
+		var hold_obs: Dictionary = hold_step.get("observation", {}) as Dictionary
+		history_values = hold_obs.get("history_features", []) as Array
+	_assert(absf(float(history_values[0]) - 0.1) < 0.002, "elapsed history matches 2/20 steps")
+	_assert(float(history_values[7]) >= 0.099, "consecutive hold history counts repeated holds")
+	_assert(float(history_values[4]) >= 0.099, "total hold history accumulates holds")
+	# Task-specific success criteria in scenario task mode.
+	var support_reset_c: Dictionary = await env.call("reset", 2000, "support_fight", "arena_a", "scenario")
+	var support_obs_s: Dictionary = support_reset_c.get("observation", {}) as Dictionary
+	var support_info_s: Dictionary = support_reset_c.get("info", {}) as Dictionary
+	_assert(String(support_info_s.get("task_type", "")) == "support", "support_fight task type support in scenario mode")
+	_assert(String(support_obs_s.get("task_type", "")) == "support", "observation exposes task type")
+	var support_start := float(support_info_s.get("task_start_distance", 0.0))
+	var support_progress_step: Dictionary = await env.call("step", 2)
+	var support_step_info: Dictionary = support_progress_step.get("info", {}) as Dictionary
+	_assert(float(support_step_info.get("task_target_distance", 99.0)) < support_start, "support action reduces support task distance")
+	var support_success_seen := bool(support_step_info.get("task_success", false))
+	for _support_index in range(8):
+		if support_success_seen:
+			break
+		var support_next: Dictionary = await env.call("step", 2)
+		support_step_info = support_next.get("info", {}) as Dictionary
+		support_success_seen = bool(support_step_info.get("task_success", false))
+	_assert(support_success_seen, "support task succeeds on reaching support target")
+	var save_reset_c: Dictionary = await env.call("reset", 2000, "save_gun", "arena_a", "scenario")
+	var save_info_s: Dictionary = save_reset_c.get("info", {}) as Dictionary
+	_assert(String(save_info_s.get("task_type", "")) == "save", "save_gun task type save in scenario mode")
+	var save_step_a: Dictionary = await env.call("step", 5)
+	var save_step_info_a: Dictionary = save_step_a.get("info", {}) as Dictionary
+	var save_components: Dictionary = save_step_info_a.get("reward_components", {}) as Dictionary
+	_assert(float(save_components.get("survival", 0.0)) > 0.0, "save task rewards alive survival tick")
+	_assert(absf(float(save_step_info_a.get("task_progress", 0.0)) - 0.05) < 0.002, "save task progress tracks survival horizon")
+	var hidden_reset: Dictionary = await env.call("reset", 2000, "hidden_report", "arena_a", "scenario")
+	var hidden_info_s: Dictionary = hidden_reset.get("info", {}) as Dictionary
+	_assert(String(hidden_info_s.get("task_type", "")) == "investigate", "hidden_report task type investigate")
+	_assert(bool(hidden_info_s.get("task_target_known", false)), "hidden_report legal report gives known investigate target")
+	var hidden_obs_s: Dictionary = hidden_reset.get("observation", {}) as Dictionary
+	var hidden_allowed: Array = hidden_obs_s.get("allowed", []) as Array
+	_assert(bool(hidden_allowed[6]), "hidden_report exposes investigate candidate")
+	var hidden_step: Dictionary = await env.call("step", 6)
+	var hidden_step_info: Dictionary = hidden_step.get("info", {}) as Dictionary
+	_assert(
+		float(hidden_step_info.get("task_target_distance", 99.0)) < float(hidden_info_s.get("task_start_distance", 0.0)),
+		"investigate action reduces investigate task distance"
+	)
+	var intel_s_reset: Dictionary = await env.call("reset", 2000, "intel_change", "arena_a", "scenario")
+	var intel_s_info: Dictionary = intel_s_reset.get("info", {}) as Dictionary
+	_assert(not bool(intel_s_info.get("task_target_known", true)), "intel_change starts without a known investigate target")
+	await env.call("step", -1)
+	var intel_s_second: Dictionary = await env.call("step", -1)
+	var intel_s_obs: Dictionary = intel_s_second.get("observation", {}) as Dictionary
+	var intel_s_values: Array = intel_s_obs.get("history_features", []) as Array
+	_assert(float(intel_s_values[6]) > 0.0, "intel_change legal event raises intel freshness")
+	_assert(bool(intel_s_second.get("info", {}).get("task_target_known", false)), "intel_change legal event reveals investigate target")
+	# Legacy objective task mode stays backward compatible.
+	var legacy_reset: Dictionary = await env.call("reset", 2000, "save_gun", "arena_a")
+	_assert(String((legacy_reset.get("info", {}) as Dictionary).get("task_mode", "")) == "objective", "default task mode is legacy objective")
+	_assert(String((legacy_reset.get("info", {}) as Dictionary).get("task_type", "")) == "objective", "legacy task mode keeps objective success/reward")
+	# Intermediate-state replay reproduces base + history features (DAgger guarantee).
+	var replay_first: Dictionary = await env.call("reset", 2000, "dynamic_mix", "arena_b", "scenario")
+	await env.call("step", -1)
+	await env.call("step", 0)
+	var replay_obs: Dictionary = (replay_first.get("observation", {}) as Dictionary).duplicate(true)
+	var replay_a1: Dictionary = await env.call("step", -1)
+	var replay_a2: Dictionary = await env.call("step", 0)
+	var replay_obs_a: Dictionary = replay_a2.get("observation", {}) as Dictionary
+	await env.call("reset", 2000, "dynamic_mix", "arena_b", "scenario")
+	await env.call("step", -1)
+	var replay_b2: Dictionary = await env.call("step", 0)
+	var replay_obs_b: Dictionary = replay_b2.get("observation", {}) as Dictionary
+	_assert(
+		JSON.stringify(replay_obs_a) == JSON.stringify(replay_obs_b),
+		"intermediate-state replay reproduces base and history features"
+	)
+	_assert(replay_a1.has("observation") and replay_obs.has("allowed"), "replay steps return observations")
 	env.queue_free()
 	print("BEHAVIOR_ENV_TEST_OK checks=", _checks, " failures=", _failures.size())
 	for failure in _failures:

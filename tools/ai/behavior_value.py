@@ -1,4 +1,4 @@
-"""R63-A P2/P3 helpers for personal behavior value diagnostics and utility correction.
+"""R63-A/B/C helpers for personal behavior value diagnostics and utility correction.
 
 Policy features (40) from BehaviorSelectionEnv:
   0 visible, 1 target_distance/40, 2 ammo_ratio, 3 reserve/90,
@@ -8,6 +8,15 @@ Policy features (40) from BehaviorSelectionEnv:
   16 navigation_unreachable, 17 aggression, 18 patience, 19 teamwork,
   20 retreat_threshold, 21 objective_distance/30, 22 low_health,
   23 bot_health, 24..31 legal action mask, 32..39 current action one-hot.
+
+R63-C sequential history features (8, appended after base 40 for the 56-dim
+sequential value model; all legal observations, no hidden enemy state):
+  0 episode_step/20, 1 task_target_distance/30, 2 task_progress (-1..1),
+  3 steps_since_progress/20, 4 hold_steps_total/20,
+  5 consecutive_chosen_steps/20, 6 intel_freshness (1 fresh..0 stale),
+  7 consecutive_hold_steps/20.
+Sequential value input = 40 base + 8 history + 8 action one-hot = 56.
+Legacy R63-A/B value input = 40 base + 8 action one-hot = 48.
 """
 
 from __future__ import annotations
@@ -16,10 +25,11 @@ from collections import Counter
 
 import numpy as np
 
-from behavior_env_client import ACTION_NAMES, FEATURE_DIM
+from behavior_env_client import ACTION_NAMES, FEATURE_DIM, HISTORY_DIM
 
 ACTION_COUNT = len(ACTION_NAMES)
 VALUE_FEATURE_DIM = FEATURE_DIM + ACTION_COUNT
+SEQUENTIAL_FEATURE_DIM = FEATURE_DIM + HISTORY_DIM + ACTION_COUNT
 CONTROLLED_SCENARIOS = [
     "open_objective",
     "engage_dilemma",
@@ -107,12 +117,35 @@ def choose_improved_rule(obs: dict) -> int:
     return best_index
 
 
-def value_inputs(obs: dict, action_index: int) -> np.ndarray:
+def history_inputs(obs: dict) -> np.ndarray:
+    raw = obs.get("history_features")
+    if not isinstance(raw, (list, tuple)) or len(raw) != HISTORY_DIM:
+        return np.zeros(HISTORY_DIM, dtype=np.float32)
+    return np.asarray(raw, dtype=np.float32)
+
+
+def value_inputs(
+    obs: dict, action_index: int, input_dim: int = VALUE_FEATURE_DIM
+) -> np.ndarray:
     features = np.asarray(obs["features"], dtype=np.float32)
     action_one_hot = np.zeros(ACTION_COUNT, dtype=np.float32)
     if 0 <= action_index < ACTION_COUNT:
         action_one_hot[action_index] = 1.0
+    if int(input_dim) == SEQUENTIAL_FEATURE_DIM:
+        return np.concatenate([features, history_inputs(obs), action_one_hot])
     return np.concatenate([features, action_one_hot])
+
+
+def value_inputs_sequential(obs: dict, action_index: int) -> np.ndarray:
+    return value_inputs(obs, action_index, SEQUENTIAL_FEATURE_DIM)
+
+
+def policy_input_dim(policy: dict) -> int:
+    declared = policy.get("input_dim")
+    if declared is not None:
+        return int(declared)
+    weight = policy["layers"][0]["weight"]
+    return int(len(weight[0]))
 
 
 def load_value_policy(path: str | dict) -> dict:
@@ -148,7 +181,8 @@ def predict_advantages(policy: dict, obs: dict) -> np.ndarray:
     legal = [index for index, flag in enumerate(allowed) if bool(flag)]
     if not legal:
         return np.zeros(ACTION_COUNT, dtype=np.float32)
-    batch = np.stack([value_inputs(obs, index) for index in legal], axis=0)
+    input_dim = policy_input_dim(policy)
+    batch = np.stack([value_inputs(obs, index, input_dim) for index in legal], axis=0)
     values = predict_value(policy, batch)
     output = np.full(ACTION_COUNT, -1e9, dtype=np.float32)
     for index, value in zip(legal, values, strict=True):
@@ -198,6 +232,24 @@ def choose_rule_plus_correction_fallback(
     if confidence >= confidence_margin and float(advantages[corrected]) > 0.0:
         return corrected
     return rule_index
+
+
+def choose_for_selector(
+    obs: dict,
+    policy: dict,
+    selector: str,
+    correction_weight: float,
+    confidence_margin: float = 1.0,
+) -> int:
+    if selector == "network_value":
+        return choose_network_value(obs, policy)
+    if selector == "rule_plus_learning":
+        return choose_rule_plus_correction(obs, policy, correction_weight)
+    if selector == "rule_plus_fallback":
+        return choose_rule_plus_correction_fallback(
+            obs, policy, correction_weight, confidence_margin
+        )
+    raise ValueError(selector)
 
 
 def summarize_rows(rows: list[dict]) -> dict:

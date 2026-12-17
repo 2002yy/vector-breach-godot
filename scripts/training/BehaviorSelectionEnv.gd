@@ -19,9 +19,12 @@ const ACTION_NAMES := [
 	"objective", "engage", "support", "reload", "retreat", "save", "investigate", "hold"
 ]
 const FEATURE_DIM := 40
+const HISTORY_DIM := 8
 const HIGH_LEVEL_FRAMES := 30
 const MAX_EPISODE_STEPS := 20
 const REACH_RADIUS := 2.0
+const SUPPORT_REACH_RADIUS := 2.0
+const INVESTIGATE_REACH_RADIUS := 2.0
 const ARENA_MAPS := ["arena_a", "arena_b", "arena_c", "arena_d"]
 const ARENA_COVERS := {
 	"arena_a": [],
@@ -95,6 +98,28 @@ var _timed_event_step := -1
 var _timed_event_position := Vector3.ZERO
 var _timed_event_done := true
 var _forward_dir := Vector3(0.0, 0.0, 1.0)
+# R63-C sequential task/history state (all derived from legal observations).
+var _task_mode := "objective"
+var _task_type := "objective"
+var _investigate_target := Vector3.ZERO
+var _task_target_known := true
+var _task_start_distance := 1.0
+var _prev_task_distance := 1.0
+var _task_reached := false
+var _task_success := false
+var _last_chosen_action := ""
+var _consecutive_chosen_steps := 0
+var _consecutive_hold_steps := 0
+var _hold_steps_total := 0
+var _total_chosen_steps := 0
+var _last_progress_step := 0
+var _last_intel_step := -999
+var _intel_seen := false
+var _enemy_damage := 4
+var _enemy_reaction := 0.65
+var _enemy_aim := 0.70
+var _enemy_weapon := "rifle"
+var _enemy_combat_enabled := true
 
 
 func _ready() -> void:
@@ -311,17 +336,17 @@ func _configure_enemy(
 			"name": "BehaviorEnemy",
 			"team": "CT",
 			"aiEnabled": true,
-			"aiCombatEnabled": true,
-			"weapon": "rifle",
+			"aiCombatEnabled": _enemy_combat_enabled,
+			"weapon": _enemy_weapon,
 			"health": 100,
 			"armor": 0,
 			"aiMoveSpeed": 4.0,
 			"aiViewDistance": 30.0,
 			"aiFovDegrees": 110.0,
-			"aiReactionTime": 0.65,
-			"aiAimAcquisitionTime": 0.70,
+			"aiReactionTime": _enemy_reaction,
+			"aiAimAcquisitionTime": _enemy_aim,
 			"aiAimTrackingTime": 0.25,
-			"aiDamage": 4,
+			"aiDamage": _enemy_damage,
 			"aiLocalAvoidance": "legacy",
 			"aiDecisionHz": 10.0,
 			"aiPerceptionHz": 20.0,
@@ -337,12 +362,15 @@ func _configure_enemy(
 
 
 func reset(
-	seed_value: int = 0, scenario: String = "", map_id: String = ""
+	seed_value: int = 0, scenario: String = "", map_id: String = "", task_mode: String = ""
 ) -> Dictionary:
 	if not _setup_ready:
 		await get_tree().process_frame
 	_seed = seed_value
 	_scenario = scenario.strip_edges().to_lower()
+	_task_mode = task_mode.strip_edges().to_lower()
+	if _task_mode != "scenario":
+		_task_mode = "objective"
 	var chosen_map := map_id.strip_edges().to_lower()
 	if chosen_map.is_empty():
 		if _scenario == "dynamic_mix":
@@ -512,7 +540,11 @@ func reset(
 				magazine = 30
 				reserve = 90
 				enemy_health = 45.0
-				enemy_start = bot_start - forward_dir * 9.0 + Vector3(2.0, 0.0, 0.0)
+				var intel_offset := 5.0 if _task_mode == "scenario" else 9.0
+				var intel_side := 1.0 if _task_mode == "scenario" else 2.0
+				enemy_start = (
+					bot_start - forward_dir * intel_offset + Vector3(intel_side, 0.0, 0.0)
+				)
 				timed_event_type = "report" if int(seed_value) % 2 == 0 else "damage"
 				timed_event_step = 1
 				timed_event_position = enemy_start
@@ -582,6 +614,35 @@ func reset(
 	_combat_events.call("begin_round")
 	_spawn_fresh_actors()
 	set_idle_frozen(false)
+	_enemy_damage = 4
+	_enemy_reaction = 0.65
+	_enemy_aim = 0.70
+	_enemy_weapon = "rifle"
+	_enemy_combat_enabled = true
+	if _task_mode == "scenario":
+		# Task-aware scenarios need attainable task outcomes: support/investigate
+		# need time to reach their target, and save_gun must allow survival
+		# decisions rather than guaranteed death in ~1 s. Keep the same enemy
+		# actor/brain, only use the slower pistol profile and longer reaction;
+		# intel_change uses a non-firing enemy so newly reported intel can be
+		# investigated without a lethal race in the tiny arena.
+		match _scenario:
+			"support_fight", "hidden_report":
+				_enemy_damage = 4
+				_enemy_reaction = 1.3
+				_enemy_aim = 1.3
+				_enemy_weapon = "pistol"
+			"intel_change":
+				_enemy_damage = 4
+				_enemy_reaction = 1.3
+				_enemy_aim = 1.3
+				_enemy_weapon = "pistol"
+				_enemy_combat_enabled = false
+			"save_gun":
+				_enemy_damage = 4
+				_enemy_reaction = 1.6
+				_enemy_aim = 1.6
+				_enemy_weapon = "pistol"
 	_configure_bot(bot_start, bot_yaw, initial_health, magazine, reserve, seed_value)
 	_configure_enemy(enemy_start, enemy_yaw, enemy_health, seed_value)
 	# Let the physics server register the new actor transforms/collision shapes
@@ -618,9 +679,11 @@ func reset(
 	_prev_enemy_health = float(_enemy.get("current_health"))
 	_enemy_initially_alive = not bool(_enemy.get("is_dead"))
 	_enemy_kill_seen = false
+	_reset_history_and_task(enemy_start, notify_damage, should_report)
 	# Put actors to sleep with zero velocity before the first request.
 	_bot.velocity = Vector3.ZERO
 	_enemy.velocity = Vector3.ZERO
+	_round_manager.set("time_remaining", 115.0)
 	var observation := _observation_bundle()
 	set_idle_frozen(true)
 	return {
@@ -634,6 +697,14 @@ func reset(
 			"timed_event_type": _timed_event_type,
 			"timed_event_step": _timed_event_step,
 			"feature_dim": FEATURE_DIM,
+			"history_dim": HISTORY_DIM,
+			"task_mode": _task_mode,
+			"task_type": _task_type,
+			"task_target": _array3(_investigate_target if _task_type == "investigate" else (
+				_support_target if _task_type == "support" else _objective_target
+			)),
+			"task_target_known": _task_target_known,
+			"task_start_distance": snappedf(_task_start_distance, 0.001),
 			"action_names": ACTION_NAMES,
 			"plan_site": _plan_site,
 			"plan_role": _plan_role,
@@ -647,6 +718,121 @@ func reset(
 			"objective_start_distance": snappedf(_objective_start_distance, 0.001),
 		},
 	}
+
+
+func _reset_history_and_task(
+	enemy_start: Vector3, notify_damage: bool, should_report: bool
+) -> void:
+	if _task_mode == "scenario":
+		match _scenario:
+			"support_fight":
+				_task_type = "support"
+			"save_gun":
+				_task_type = "save"
+			"hidden_report", "intel_change":
+				_task_type = "investigate"
+			_:
+				_task_type = "objective"
+	else:
+		_task_type = "objective"
+	_investigate_target = Vector3.ZERO
+	_task_target_known = true
+	if _task_type == "investigate":
+		if should_report or notify_damage:
+			# Report/damage gives a legal last-known position in controlled scenes.
+			if _scenario == "intel_change" and _timed_event_type != "":
+				_investigate_target = _timed_event_position
+			else:
+				_investigate_target = enemy_start
+			_task_target_known = true
+		else:
+			# intel_change starts without any legal report; target becomes known
+			# only after the timed legal intel event fires in step().
+			_task_target_known = false
+	_task_reached = false
+	_task_success = false
+	_last_chosen_action = ""
+	_consecutive_chosen_steps = 0
+	_consecutive_hold_steps = 0
+	_hold_steps_total = 0
+	_total_chosen_steps = 0
+	_last_progress_step = 0
+	_intel_seen = notify_damage or should_report
+	_last_intel_step = 0 if _intel_seen else -999
+	if _task_type == "save":
+		_task_start_distance = 1.0
+	else:
+		_task_start_distance = maxf(_task_distance(), 0.01)
+	_prev_task_distance = _task_distance()
+
+
+func _distance_to(point: Vector3) -> float:
+	if _bot == null or not is_instance_valid(_bot):
+		return 0.0
+	var offset := point - _bot.global_position
+	offset.y = 0.0
+	return offset.length()
+
+
+func _task_distance() -> float:
+	if _task_type == "save":
+		return 0.0
+	if _task_type == "support":
+		var support_target := (
+			_support_target if _support_target != Vector3.ZERO else _objective_target
+		)
+		return _distance_to(support_target)
+	if _task_type == "investigate":
+		if not _task_target_known or _investigate_target == Vector3.ZERO:
+			return _objective_distance()
+		return _distance_to(_investigate_target)
+	return _objective_distance()
+
+
+func _task_progress_ratio() -> float:
+	if _task_type == "save":
+		return clampf(float(_episode_step) / float(MAX_EPISODE_STEPS), 0.0, 1.0)
+	if _task_type == "investigate" and not _task_target_known:
+		return 0.0
+	return clampf(
+		(_task_start_distance - _task_distance()) / maxf(_task_start_distance, 0.01),
+		-1.0,
+		1.0,
+	)
+
+
+func _history_features() -> Array:
+	var task_distance := _task_distance()
+	var since_progress := 0.0
+	if _task_type != "save":
+		since_progress = clampf(
+			float(_episode_step - _last_progress_step) / float(MAX_EPISODE_STEPS),
+			0.0,
+			1.0,
+		)
+	var intel_freshness := 0.0
+	if _intel_seen:
+		intel_freshness = clampf(
+			1.0 - float(_episode_step - _last_intel_step) / 5.0, 0.0, 1.0
+		)
+	return [
+		snappedf(clampf(float(_episode_step) / float(MAX_EPISODE_STEPS), 0.0, 1.0), 0.001),
+		snappedf(clampf(task_distance / 30.0, 0.0, 1.0), 0.001),
+		snappedf(_task_progress_ratio(), 0.001),
+		snappedf(since_progress, 0.001),
+		snappedf(
+			clampf(float(_hold_steps_total) / float(MAX_EPISODE_STEPS), 0.0, 1.0), 0.001
+		),
+		snappedf(
+			clampf(float(_consecutive_chosen_steps) / float(MAX_EPISODE_STEPS), 0.0, 1.0),
+			0.001,
+		),
+		snappedf(intel_freshness, 0.001),
+		snappedf(
+			clampf(float(_consecutive_hold_steps) / float(MAX_EPISODE_STEPS), 0.0, 1.0),
+			0.001,
+		),
+	]
 
 
 func _allowed_and_candidates() -> Dictionary:
@@ -742,6 +928,10 @@ func _observation_bundle() -> Dictionary:
 	return {
 		"features": features,
 		"feature_dim": FEATURE_DIM,
+		"history_features": _history_features(),
+		"history_dim": HISTORY_DIM,
+		"task_mode": _task_mode,
+		"task_type": _task_type,
 		"map_id": _arena_map,
 		"allowed": allowed,
 		"candidates": data.get("candidates", []),
@@ -769,6 +959,9 @@ func step(action_index: int = -1) -> Dictionary:
 		return _episode_result(_observation_bundle(), 0.0, false, false, {})
 	# The env owns freeze/unfreeze so reset/first physics cannot drift.
 	set_idle_frozen(false)
+	# RoundManager ticks in _process while the server idles between requests;
+	# pin it to deterministic simulated time for replayable sequential states.
+	_round_manager.set("time_remaining", maxf(0.0, 115.0 - _sim_time))
 	var before := _allowed_and_candidates()
 	var allowed: Array = before.get("allowed", []) as Array
 	var rule_action := String(before.get("rule_action", "hold"))
@@ -788,11 +981,14 @@ func step(action_index: int = -1) -> Dictionary:
 	else:
 		_bot_brain.call("set_behavior_override", false)
 	var reward_before_objective := _prev_objective_distance
+	var task_before := _task_distance()
+	var task_known_before := _task_target_known
 	for _frame in range(HIGH_LEVEL_FRAMES):
 		await _await_physics_done()
 		_sim_time += 1.0 / 60.0
 	# Freeze before returning so the next request gap cannot tick physics.
 	set_idle_frozen(true)
+	_round_manager.set("time_remaining", maxf(0.0, 115.0 - _sim_time))
 	var bot_valid := _bot_brain != null and is_instance_valid(_bot_brain)
 	var bot_snapshot: Dictionary = (
 		_bot_brain.call("get_snapshot") as Dictionary if bot_valid else {}
@@ -800,7 +996,7 @@ func step(action_index: int = -1) -> Dictionary:
 	var executed_action := String(bot_snapshot.get("executed_action", ""))
 	var decision: Dictionary = bot_snapshot.get("decision", {}) as Dictionary
 	var objective_distance := _objective_distance()
-	var progress := reward_before_objective - objective_distance
+	var objective_progress := reward_before_objective - objective_distance
 	var bot_health := (
 		float(_bot.get("current_health")) if _bot != null and is_instance_valid(_bot) else 0.0
 	)
@@ -817,32 +1013,126 @@ func step(action_index: int = -1) -> Dictionary:
 	var enemy_killed_now := enemy_now_dead and not _enemy_kill_seen
 	if enemy_now_dead:
 		_enemy_kill_seen = true
-	var reward := progress - 0.02 + damage_dealt * 0.01 - damage_taken * 0.03
-	if illegal_action:
-		reward -= 0.5
-	if objective_reached:
-		reward += 5.0
-	if enemy_killed_now:
-		reward += 3.0
-	if bot_dead:
-		reward -= 4.0
 	_episode_step += 1
 	_apply_timed_event_if_due()
+	var task_distance_after := _task_distance()
+	var task_progress_delta := 0.0
+	if _task_type == "save":
+		task_progress_delta = 0.0
+	elif _task_type == "investigate" and not task_known_before:
+		task_progress_delta = 0.0
+	else:
+		task_progress_delta = task_before - task_distance_after
+	if damage_taken > 0.0:
+		_intel_seen = true
+		_last_intel_step = _episode_step
+	var task_reached := false
+	var task_success := false
+	var terminated := false
+	var truncated := false
+	var reward_components := {
+		"progress": 0.0,
+		"step_penalty": 0.0,
+		"damage_dealt": 0.0,
+		"damage_taken": 0.0,
+		"illegal": 0.0,
+		"task_bonus": 0.0,
+		"kill_bonus": 0.0,
+		"death_penalty": 0.0,
+		"survival": 0.0,
+	}
+	if _task_type == "save":
+		var save_survived_horizon := (not bot_dead) and _episode_step >= MAX_EPISODE_STEPS
+		task_reached = (not bot_dead) and (enemy_now_dead or save_survived_horizon)
+		task_success = task_reached
+		terminated = bot_dead or enemy_now_dead
+		truncated = (not terminated) and _episode_step >= MAX_EPISODE_STEPS
+		reward_components["survival"] = snappedf(0.08 if not bot_dead else 0.0, 0.001)
+		reward_components["step_penalty"] = -0.02
+		reward_components["damage_taken"] = snappedf(-damage_taken * 0.05, 0.0001)
+		reward_components["illegal"] = -0.5 if illegal_action else 0.0
+		reward_components["task_bonus"] = 5.0 if task_success else 0.0
+		reward_components["kill_bonus"] = 2.0 if enemy_killed_now else 0.0
+		reward_components["death_penalty"] = -4.0 if bot_dead else 0.0
+	else:
+		if _task_type == "support":
+			task_reached = (
+				_support_target != Vector3.ZERO
+				and _distance_to(_support_target) <= SUPPORT_REACH_RADIUS
+			)
+			task_success = task_reached and not bot_dead
+			terminated = bot_dead or task_reached
+		elif _task_type == "investigate":
+			task_reached = (
+				_task_target_known
+				and _investigate_target != Vector3.ZERO
+				and _distance_to(_investigate_target) <= INVESTIGATE_REACH_RADIUS
+			)
+			task_success = task_reached and not bot_dead
+			terminated = bot_dead or task_reached
+		else:
+			task_reached = objective_reached
+			task_success = objective_reached
+			terminated = bot_dead or objective_reached
+		truncated = (not terminated) and _episode_step >= MAX_EPISODE_STEPS
+		reward_components["progress"] = snappedf(task_progress_delta, 0.001)
+		reward_components["step_penalty"] = -0.02
+		reward_components["damage_dealt"] = snappedf(damage_dealt * 0.01, 0.0001)
+		reward_components["damage_taken"] = snappedf(-damage_taken * 0.03, 0.0001)
+		reward_components["illegal"] = -0.5 if illegal_action else 0.0
+		var success_for_bonus := (
+			objective_reached if _task_type == "objective" else task_success
+		)
+		reward_components["task_bonus"] = 5.0 if success_for_bonus else 0.0
+		reward_components["kill_bonus"] = 3.0 if enemy_killed_now else 0.0
+		reward_components["death_penalty"] = -4.0 if bot_dead else 0.0
+	var reward := 0.0
+	for component_key in reward_components:
+		reward += float(reward_components[component_key])
+	_done = terminated or truncated
+	if _last_chosen_action == chosen_name:
+		_consecutive_chosen_steps += 1
+	else:
+		_consecutive_chosen_steps = 1
+	_last_chosen_action = chosen_name
+	if chosen_name == "hold":
+		_consecutive_hold_steps += 1
+		_hold_steps_total += 1
+	else:
+		_consecutive_hold_steps = 0
+	_total_chosen_steps += 1
+	if _task_type == "save":
+		if not bot_dead:
+			_last_progress_step = _episode_step
+	elif task_progress_delta > 0.01 or task_reached:
+		_last_progress_step = _episode_step
 	_prev_objective_distance = objective_distance
+	_prev_task_distance = task_distance_after
 	_prev_bot_health = bot_health
 	_prev_enemy_health = enemy_health
-	if bot_dead or objective_reached:
-		_done = true
-	var terminated := bot_dead or objective_reached
-	var truncated := (not terminated) and _episode_step >= MAX_EPISODE_STEPS
-	if not terminated and _episode_step >= MAX_EPISODE_STEPS:
-		_done = true
+	_task_reached = task_reached
+	_task_success = task_success
 	_bot_brain.call("set_behavior_override", false)
 	var observation := _observation_bundle()
+	var history_after := _history_features()
 	var info := {
 		"seed": _seed,
 		"scenario": _scenario,
 		"map_id": _arena_map,
+		"task_mode": _task_mode,
+		"task_type": _task_type,
+		"task_reached": task_reached,
+		"task_success": task_success,
+		"terminated": terminated,
+		"truncated": truncated,
+		"task_target_known": _task_target_known,
+		"task_target_distance": snappedf(task_distance_after, 0.001),
+		"task_start_distance": snappedf(_task_start_distance, 0.001),
+		"task_progress": snappedf(_task_progress_ratio(), 0.001),
+		"task_progress_delta": snappedf(task_progress_delta, 0.001),
+		"objective_progress": snappedf(objective_progress, 0.001),
+		"intel_freshness": float(history_after[6]),
+		"history_features": history_after,
 		"episode_step": _episode_step,
 		"sim_time": snappedf(_sim_time, 0.001),
 		"action_index": chosen_index,
@@ -867,7 +1157,8 @@ func step(action_index: int = -1) -> Dictionary:
 		"bot_dead": bot_dead,
 		"damage_taken": snappedf(damage_taken, 0.01),
 		"damage_dealt": snappedf(damage_dealt, 0.01),
-		"reward_progress": snappedf(progress, 0.001),
+		"reward_progress": snappedf(task_progress_delta, 0.001),
+		"reward_components": reward_components,
 		"plan_site": _plan_site,
 		"plan_role": _plan_role,
 		"plan_source": "TeamBrain",
@@ -885,6 +1176,8 @@ func _apply_timed_event_if_due() -> void:
 	_timed_event_done = true
 	if _bot_brain == null or not is_instance_valid(_bot_brain):
 		return
+	_intel_seen = true
+	_last_intel_step = _episode_step
 	match _timed_event_type:
 		"report":
 			_bot_brain.call("notify_teammate_report", _timed_event_position, "CT")
@@ -893,6 +1186,12 @@ func _apply_timed_event_if_due() -> void:
 			_bot_brain.call(
 				"notify_damage", _timed_event_position, "CT", _timed_event_position
 			)
+	if _task_type == "investigate":
+		_investigate_target = _timed_event_position
+		_task_target_known = true
+		_task_start_distance = maxf(_task_distance(), 0.01)
+		_prev_task_distance = _task_distance()
+		_last_progress_step = _episode_step
 
 
 func _array3(value: Vector3) -> Array:
@@ -939,6 +1238,15 @@ func snapshot() -> Dictionary:
 		"bot_dead": (not bot_valid) or bool(_bot.get("is_dead")),
 		"enemy_dead": (not enemy_valid) or bool(_enemy.get("is_dead")),
 		"objective_distance": snappedf(_objective_distance(), 0.001),
+		"task_mode": _task_mode,
+		"task_type": _task_type,
+		"task_target_known": _task_target_known,
+		"task_target_distance": snappedf(_task_distance(), 0.001),
+		"task_progress": snappedf(_task_progress_ratio(), 0.001),
+		"task_reached": _task_reached,
+		"task_success": _task_success,
+		"history_features": _history_features(),
+		"intel_freshness": float(_history_features()[6]),
 		"plan_site": _plan_site,
 		"plan_role": _plan_role,
 		"plan_source": "TeamBrain",
