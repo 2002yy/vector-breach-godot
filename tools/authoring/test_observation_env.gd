@@ -2,9 +2,11 @@ extends SceneTree
 ## R64-A ObservationBehaviorEnv contract test: feature/observation schema,
 ## deterministic rule baseline, memory freshness gating, LOS/FOV detection,
 ## no-scan control sensitivity, optional manual yaw override and P1 natural
-## attention candidates (determinism, profile habits, bounded smooth turns).
+## attention candidates (determinism, profile habits, bounded smooth turns,
+## reset isolation and rate-bounded retargeting).
 
 const EnvScript = preload("res://scripts/training/ObservationBehaviorEnv.gd")
+const ControllerScript = preload("res://scripts/ai/ObservationAttentionController.gd")
 
 var _checks := 0
 var _failures: Array[String] = []
@@ -179,6 +181,69 @@ func _run() -> void:
 		if String((info_variant as Dictionary).get("attention_target", "")) == "memory":
 			stale_memory = true
 	_assert(not stale_memory, "expired memory does not create attention target")
+	# Reset isolation: repeated junction/open episodes must not depend on the
+	# previous scenario left in the reused environment/controller.
+	var junction_first: Array = await _trajectory_infos(
+		env, 64000, "junction_cross", "natural_balanced"
+	)
+	await _trajectory_infos(env, 64001, "open_flank", "natural_balanced")
+	var junction_again: Array = await _trajectory_infos(
+		env, 64000, "junction_cross", "natural_balanced"
+	)
+	_assert(
+		JSON.stringify(junction_first) == JSON.stringify(junction_again),
+		"repeated junction episode resets attention state"
+	)
+	var open_first: Array = await _trajectory_infos(
+		env, 64000, "open_flank", "natural_balanced"
+	)
+	await _trajectory_infos(env, 64000, "junction_cross", "natural_balanced")
+	var open_again: Array = await _trajectory_infos(
+		env, 64000, "open_flank", "natural_balanced"
+	)
+	_assert(
+		JSON.stringify(open_first) == JSON.stringify(open_again),
+		"open rear-check episode resets attention state"
+	)
+	# Moving-target retargeting during an active saccade must stay within the
+	# profile peak turn-rate bound (no endpoint jump on heading change).
+	for profile_name in ["calm", "balanced", "vigilant"]:
+		var cap := float(
+			(ControllerScript.PROFILES[profile_name] as Dictionary).get(
+				"max_turn_rate", 2.5
+			)
+		)
+		var controller: RefCounted = ControllerScript.new()
+		controller.configure(profile_name, 7)
+		controller.reset(0.0)
+		var previous_yaw := 0.0
+		var peak_rate := 0.0
+		for step_index in range(8):
+			var heading := 0.2 if step_index == 0 else 0.6
+			var controller_result: Dictionary = controller.update(
+				0.1,
+				{
+					"path_yaw": heading,
+					"space": {"space_class": "open", "junction": false},
+					"idle": false,
+					"memory_active": false,
+					"memory_age_ratio": 1.0,
+					"memory_point": Vector3.ZERO,
+					"memory_distance": 99.0,
+					"bot_position": Vector3.ZERO,
+					"detected_count": 0,
+				}
+			)
+			var next_yaw := float(controller_result.get("yaw", 0.0))
+			peak_rate = maxf(
+				peak_rate, absf(wrapf(next_yaw - previous_yaw, -PI, PI)) / 0.1
+			)
+			previous_yaw = next_yaw
+		_assert(
+			peak_rate <= cap + 0.0001,
+			"%s retargeting respects turn-rate cap (%.3f <= %.3f)"
+			% [profile_name, peak_rate, cap]
+		)
 	env.queue_free()
 	print("OBSERVATION_ENV_TEST_OK checks=", _checks, " failures=", _failures.size())
 	for failure in _failures:

@@ -391,24 +391,29 @@ R64-A P0 #198 合并后的 main `9693412`；R63 冻结、保留默认关闭实�
 `scripts/ai/ObservationAttentionController.gd` 三层控制器（注意目标：路径/左右
 侧翼/合法记忆/交汇点左右扫视/开阔地后向检查/新发现确认；注意调度：非固定停留、
 记忆新鲜度衰减与复检、侧翼交替与未检查侧压力、事件驱动切换、路径回正；视角执行：
-minimum-jerk 平滑扫视与限速停留），不读场景名/未检测威胁。环境新增
-`natural_calm` / `natural_balanced` / `natural_vigilant` 三档性格习惯参数对照；
-`observation_metrics.py` 增加 fixation 段数/平均/最长时长连续性指标。最终留出
-（配置冻结后未见过的 seeds 84000–84019，20 seeds×9 场景，180 回合/对照，共 720
-回合 / 15.95 s）：任务成功 `rule_default` 60.0% → calm 75.6% / balanced **88.3%**
-/ vigilant 87.2%；周期集中度 0.522 → 0.442/0.393/0.375（idle 0.893 →
-0.452/0.384/0.488）；平均 fixation 时长 0.158 s → 0.394/0.405/0.323 s；占用方位
-箱 3.39 → 5.24/5.66/6.26；熵 0.433 → 0.578/0.607/0.643；rear_flank 0% → 100%，
-cover_peek 0% → 75/75/95%，random_mix 40% → 65/80/85%，memory_stale 0% →
-25/55/45%。短板：vigilant 走廊 60%（更快更宽仍会错过短暂窗口）、calm 交汇点
-55%（慢扫视警戒暴露）、calm/balanced cover_peek 75%。真实 Foundry Reforged `mid`
-路线 6 s 视角短片（自然 balanced vs 固定正弦）取证于
+带停止距离制动的加速度/角速度限速平滑扫视与连续目标跟踪），不读场景名/未检测威胁。
+审查修复：`reset()` 清空 `_rear_side`/`_target_side`/`_idle_mode`/`_junction_pending`/
+`_prev_junction` 等全部回合状态；扫视中改目标保持连续状态并按 2.7/3.6/4.2 rad/s
+上限推进，不再瞬间跳变。环境新增 `natural_calm` / `natural_balanced` /
+`natural_vigilant` 三档性格习惯参数对照；`observation_metrics.py` 增加 fixation
+段数/平均/最长时长连续性指标。审查修复后**不调参**在最终留出（未查看 seeds
+84000–84019，20 seeds×9 场景，180 回合/对照，共 720 回合 / 14.26 s）复测：任务
+成功 `rule_default` 60.0% → calm **84.4%** / balanced **83.9%** / vigilant
+**86.7%**；周期集中度 0.522 → 0.413/0.374/0.362（idle 0.893 →
+0.405/0.461/0.487）；平均 fixation 时长 0.158 s → 0.370/0.371/0.328 s；占用方位
+箱 3.39 → 5.13/6.27/6.64；熵 0.433 → 0.580/0.628/0.651；rear_flank 0% → 100%，
+cover_peek 0% → 80/80/100%，random_mix 40% → 60/65/75%，memory_stale 0% →
+45/40/30%，junction_cross 全部 100%。短板：vigilant 走廊 75%、calm/balanced
+memory_fresh 80%/90%、calm/balanced random_mix 60%/65% 与 cover_peek 80%。
+真实 Foundry Reforged `mid` 路线 6 s 视角短片（修复后重录 natural_balanced，
+峰值角速度 3.60 rad/s vs 固定正弦）取证于
 `D:\AgentGamePipeline\evidence\r64a\p1\video\`。**仍不训练新神经网络、不改正式
 AI 默认配置、不导出试玩包**；下一步 R64-B 把自然观察作为正式游戏可选模式接入并
-验证实机表现/性能。测试：`test_observation_env.gd` 37 checks、
-`test_observation_env.py` 7 passed、回归选择集 39 passed、tooling gate 33 files/178
-cases、ruff/format/`git diff --check` clean。证据
-`D:\AgentGamePipeline\evidence\r64a\p1\holdout_natural_final.json`，见
+验证实机表现/性能。测试：`test_observation_env.gd` 42 checks（新增连续
+junction/open 顺序隔离与三档动态改向限速）、`test_observation_env.py` 7 passed、
+回归选择集 39 passed、tooling gate 33 files/178 cases、ruff/format/`git diff --check`
+clean。证据 `D:\AgentGamePipeline\evidence\r64a\p1\holdout_natural_fixed.json`
+（修复后最终；修复前 `holdout_natural_final.json` 保留），见
 `R64A_P1_NATURAL_ATTENTION_2026-12-19.md`。
 
 R62-G 训练可信度修复与学习方向调整（`r62g/credibility-behavior`，2026-12-17，（`r62g/credibility-behavior`，2026-12-17，

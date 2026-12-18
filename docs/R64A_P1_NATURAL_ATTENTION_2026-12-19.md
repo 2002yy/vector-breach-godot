@@ -2,7 +2,7 @@
 
 基线：R64-A P0 #198 合并后的 main `9693412`（R63 冻结、保留默认关闭实验模型）。
 本批只做规则侧自然观察控制器与评估，不训练/引入神经网络、不改正式 AI 默认配置、
-不重新导出试玩包。
+不重新导出试玩包。审查修复后未按留出结果继续调参，仅复测并更新证据。
 
 ## 0. 结论摘要
 
@@ -12,40 +12,49 @@
    - **注意调度**：按性格/目标类型非固定时长停留，事件驱动切换（新记忆、新发现、
      路径转弯、后向检查到期、记忆衰减后的复检），侧翼交替/未检查侧压力、目标
      承诺时间与路线回正。
-   - **视角执行**：最小加加速度（minimum-jerk）平滑扫视，按距离/性格限速和限时；
-     到达后稳定停留，不再叠加固定正弦摆动。
+   - **视角执行**：带停止距离制动的加速度/角速度限速平滑扫视，连续目标跟踪不
+     重置速度；到达后稳定停留，不再叠加固定正弦摆动。
 2. 在 `ObservationBehaviorEnv.gd` 增加 3 个规则自然观察对照：
    `natural_calm` / `natural_balanced` / `natural_vigilant`。性格差异包含停留时长、
-   前向偏置、扫视幅度/速度、记忆衰减与复检频率、交汇点扫视、后向检查间隔和静止
-   观察节奏，而不只是扫描速度。
+   前向偏置、扫视幅度/速度/加速度、记忆衰减与复检频率、交汇点扫视、后向检查间隔
+   和静止观察节奏，而不只是扫描速度。
 3. `observation_metrics.py` 增加观察连续性指标：fixation 段数、平均/最长 fixation
    时长（与既有角速度/加速度/加加速度、方向反转、周期集中度、覆盖/熵、记忆注意、
    检测/警戒暴露/任务成功一起评估），避免只压低周期性却变成无意义乱转。
-4. 最终留出评估（**在冻结规则后使用未查看过的 seeds 84000–84019**，20 seeds × 9
-   场景 = 180 回合/对照，共 720 回合 / 15.95 s，持跨窗口锁）：
-   - 任务成功：`rule_default` 60.0% → `natural_calm` 75.6%、`natural_balanced`
-     **88.3%**、`natural_vigilant` 87.2%；检测率 60.8% → 79.7% / 88.9% / 88.1%。
-   - 自然性：周期集中度 0.522 → 0.442 / 0.393 / 0.375（静止观察 0.893 →
-     0.452 / 0.384 / 0.488）；平均绝对角速度 0.63 → 0.98 / 1.13 / 1.41 rad/s；
-     平均 fixation 时长 0.158 s → 0.394 / 0.405 / 0.323 s；方向反转 0.133 →
-     0.103 / 0.114 / 0.133 /s；占用方位箱 3.39 → 5.24 / 5.66 / 6.26；熵 0.433 →
-     0.578 / 0.607 / 0.643。
-   - 缺口改善：`rear_flank` 0% → 100%（全部自然对照），`cover_peek` 0% → 75% /
-     75% / 95%，`random_mix` 40% → 65% / 80% / 85%，`memory_stale` 0% → 25% /
-     55% / 45%。短板：`natural_vigilant` 走廊侧翼 60%（更快更宽不保证命中短暂
-     窗口），`natural_calm` 交汇点 55%（慢扫视/停留导致警戒暴露超阈值），
-     `natural_balanced` / `calm` 的 `cover_peek` 仍 75%。
-   - 固定步长采样下 jerk 均值显著高于正弦基线（41 / 71 / 100 rad/s³），主要来自
-     短扫视加速阶段；它不直接等于画面观感，因此补了真实 Foundry Reforged 地图的
-     短片抽帧核对（见 §4），正式观感验收仍留给 R64-B 实机验证。
-5. 真实游戏短片验证：新增 `NaturalAttentionCapture` 视觉探针，在真实 Foundry
+4. 审查修复（#199 两项）：
+   - **重置完整性**：`reset()` 清空 `_rear_side`、`_target_side`、`_idle_mode`、
+     `_memory_active_now`、`_junction_pending`、`_prev_junction` 等全部回合相关状态；
+     同一环境连续运行 `junction_cross` / `open_flank` / `corridor_flank` 不再受上一
+     回合影响，新增顺序隔离回归。
+   - **转向限速**：改为连续状态（yaw + 角速度）推进的加速度/角速度限速扫视；目标在
+     扫视过程中变化时保留当前位置/速度状态并继续按限速走向新目标，不会因重设终点
+     瞬间跳变。Godot 契约对三档性格测试动态改向，峰值角速度严格不超过 2.7 / 3.6 /
+     4.2 rad/s。
+5. 最终留出评估（**配置冻结后使用未查看过的 seeds 84000–84019**，20 seeds × 9
+   场景 = 180 回合/对照，共 720 回合 / 14.26 s，持跨窗口锁；修复后仅复测，不调参）：
+   - 任务成功：`rule_default` 60.0% → `natural_calm` 84.4%、`natural_balanced`
+     **83.9%**、`natural_vigilant` **86.7%**；检测率 60.8% → 86.1% / 85.6% / 88.6%。
+   - 自然性：周期集中度 0.522 → 0.413 / 0.374 / 0.362（静止观察 0.893 →
+     0.405 / 0.461 / 0.487）；平均绝对角速度 0.63 → 1.17 / 1.41 / 1.70 rad/s；
+     平均 fixation 时长 0.158 s → 0.370 / 0.371 / 0.328 s；方向反转 0.133 →
+     0.097 / 0.050 / 0.117 /s；占用方位箱 3.39 → 5.13 / 6.27 / 6.64；熵 0.433 →
+     0.580 / 0.628 / 0.651。
+   - 缺口改善：`rear_flank` 0% → 100%（全部自然对照），`cover_peek` 0% → 80% /
+     80% / 100%，`random_mix` 40% → 60% / 65% / 75%，`memory_stale` 0% → 45% /
+     40% / 30%，`junction_cross` 100% → 100% / 100% / 100%。短板：`natural_calm`
+     记忆新鲜 80%、`natural_balanced` 记忆新鲜 90%、`natural_vigilant` 走廊 75%，
+     `calm/balanced` 随机组合 60%/65%，`cover_peek` 80%。
+   - 固定步长采样下 jerk 均值高于正弦基线（63 / 98 / 138 rad/s³），主要来自更短
+     的限速扫视加速阶段；它不直接等于画面观感，因此补了真实 Foundry Reforged
+     地图的短片抽帧核对（见 §4），正式观感验收仍留给 R64-B 实机验证。
+6. 真实游戏短片验证：新增 `NaturalAttentionCapture` 视觉探针，在真实 Foundry
    Reforged 地图 `mid` 路线用自然观察控制器驱动第一人称视角（6 s、24 fps，6 次
-   注意目标切换、峰值角速度 3.59 rad/s）并与 `rule_default` 固定正弦对照；证据
+   注意目标切换、峰值角速度 3.60 rad/s）并与 `rule_default` 固定正弦对照；证据
    视频 `D:\AgentGamePipeline\evidence\r64a\p1\video\natural_attention_foundry_mid.mp4`
    与 `rule_default_foundry_mid.mp4`（已裁掉开场加载/菜单）及接触表 PNG。该探针
    只覆盖真实地图下的视角转向与画面连续性，不含战斗/团队 AI，也不是正式游戏
    AI 集成（R64-B 范围）。
-6. 当前结论：**仍不训练新神经网络**。规则自然观察已经把整体任务成功、后向/掩体/
+7. 当前结论：**仍不训练新神经网络**。规则自然观察已经把整体任务成功、后向/掩体/
    随机组合覆盖和自然性同时做上去，且性格可控；先进入 R64-B 验证正式游戏可选
    模式、性能与实机表现，之后再决定学习能力该投入哪里。
 
@@ -64,7 +73,7 @@
 
 - **记忆衰减**：`freshness = (1 - age_ratio)^decay_power`（calm 0.45 / balanced
   0.50 / vigilant 0.60），权重随记忆年龄平滑降低；活跃期间按性格间隔复检
-  （calm 0.9–1.5 s / balanced 0.65–1.2 s / vigilant 0.45–0.9 s），低于
+  （calm 0.4–0.8 s / balanced 0.35–0.7 s / vigilant 0.25–0.55 s），低于
   `recheck_floor` 后不再复检；过期记忆完全无目标/无复检。
 - **事件驱动**：新记忆出现 → 反应延迟后强制注意记忆点；新检测 → 在当前观察方向
   短暂 confirm 停留；路径方向变化 >0.45 rad → 转向新路径；进入交汇点 → 按随机
@@ -83,22 +92,26 @@
 
 ### 1.3 视角执行
 
-`_apply_motion` 用 minimum-jerk（`smoothstep` 五次曲线）从当前 yaw 平滑扫到目标：
-扫视时长 = `clamp(max(1.875 * distance / max_turn_rate, saccade_base +
-distance / saccade_speed), saccade_min, saccade_max)`；到达后 yaw 稳定保持，不再有
-固定正弦偏移。三档峰值角速度上限：calm 2.7 / balanced 3.6 / vigilant 4.2 rad/s。
+`_apply_motion` 使用连续状态（yaw + 角速度）：
+- 最大角速度 `max_turn_rate`（calm 2.7 / balanced 3.6 / vigilant 4.2 rad/s）与最大
+  角加速度 `max_turn_accel`（12 / 18 / 26 rad/s²）；
+- 期望速度受停止距离制动 `sqrt(2 * accel * |error|)` 与近目标线性收敛限制，再经
+  `move_toward` 限加速度并夹在最大角速度内；
+- 目标在运动中变化时只更新目标并继续推进当前速度状态，不重置到零速度，也不会瞬间
+  跳到新终点；每步 yaw 变化严格 ≤ `max_turn_rate * dt`；
+- 到达死区（≤0.004 rad 且角速度 ≤0.03 rad/s）后稳定保持，不再有固定正弦偏移。
 
-### 1.4 性格参数（摘录）
+### 1.4 性格参数（与代码 `PROFILES` 一致）
 
-| 性格 | 走廊/开阔/房间侧翼角 | 路线停留 | 侧翼停留 | 记忆复检 | 后向首次/间隔 | idle 停留倍率 | 峰值角速度 |
-| --- | --- | --- | --- | --- | --- | ---: | ---: |
-| `natural_calm` | 0.86 / 0.82 / 0.82 | 0.25–0.50 s | 0.38–0.72 s | 0.9–1.5 s，衰减 0.45 | 1.2–2.0 s / 3.0–5.0 s | 0.65 | 2.7 rad/s |
-| `natural_balanced` | 0.86 / 0.88 / 0.84 | 0.22–0.45 s | 0.32–0.60 s | 0.65–1.2 s，衰减 0.50 | 0.9–1.6 s / 2.2–3.8 s | 0.60 | 3.6 rad/s |
-| `natural_vigilant` | 0.90 / 0.92 / 0.88 | 0.18–0.38 s | 0.26–0.52 s | 0.45–0.9 s，衰减 0.60 | 0.55–1.05 s / 1.5–2.6 s | 0.52 | 4.2 rad/s |
+| 性格 | 走廊/开阔/房间侧翼角 | 路线停留 | 侧翼停留 | 记忆复检 / 衰减 | 后向首次 / 间隔 | idle 倍率 | 峰值角速度 / 加速度 |
+| --- | --- | --- | --- | --- | --- | ---: | --- |
+| `natural_calm` | 0.86 / 0.82 / 0.86 | 0.25–0.50 s | 0.32–0.60 s | 0.4–0.8 s / 0.45 | 1.2–2.0 s / 3.0–5.0 s | 0.60 | 2.7 rad/s / 12 rad/s² |
+| `natural_balanced` | 0.86 / 0.88 / 0.84 | 0.18–0.38 s | 0.38–0.72 s | 0.35–0.7 s / 0.50 | 0.9–1.6 s / 2.2–3.8 s | 0.65 | 3.6 rad/s / 18 rad/s² |
+| `natural_vigilant` | 0.86 / 0.92 / 0.82 | 0.22–0.45 s | 0.26–0.52 s | 0.25–0.55 s / 0.60 | 0.55–1.05 s / 1.5–2.6 s | 0.52 | 4.2 rad/s / 26 rad/s² |
 
-（完整权重、停留、交汇点、确认、后向检查参数在控制器 `PROFILES` 中；`calm` 有
-更高前向权重与更长停留，`vigilant` 更高侧翼/交汇点/后向权重与更短停留，三者
-保留不同的记忆持续性与静止观察习惯。）
+（交汇点角度 calm 1.0 / balanced 1.08 / vigilant 1.05；完整权重、停留、确认与
+后向检查参数在控制器 `PROFILES` 中；calm 有更高前向权重与更长停留，vigilant 更高
+侧翼/交汇点/后向权重与更短停留，三者保留不同的记忆持续性与静止观察习惯。）
 
 ## 2. 评估设置
 
@@ -110,50 +123,53 @@ distance / saccade_speed), saccade_min, saccade_max)`；到达后 yaw 稳定保�
 - 调参 seeds：`64000–64004`（5 seeds/场景），仅用于开发期参数调整；在冻结配置前
   还跑过一次 `74000–74019` 对照以检查稳定性（不作为最终留出证据）。
 - **最终留出 seeds：`84000–84019`**（20 seeds/场景，配置冻结后才生成），未参与
-  调参。每对照 180 回合，4 对照共 720 回合约 15.95 s。诊断运行持有跨窗口锁，
-  无残留服务器。
+  调参。审查修复后仅在该留出集复测，不用其结果继续调参。每对照 180 回合，4 对照
+  共 720 回合。诊断运行持有跨窗口锁，无残留服务器。
+- 修复前留出证据 `holdout_natural_final.json`（任务成功 60.0% → 75.6/88.3/87.2%）
+  保留作对照；修复后最终证据 `holdout_natural_fixed.json`。
 
-## 3. 最终留出结果（seeds 84000–84019）
+## 3. 最终留出结果（seeds 84000–84019，审查修复后复测）
 
 整体（180 回合/对照）：
 
 | 对照 | 任务成功 | 检测率 | 检测延迟 | 警戒暴露 | 平均角速度 | 峰值角速度 | 周期集中度 | 平均固定时长 | 反转/秒 | 占用箱/熵 |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- |
 | `rule_default` | 60.0% | 60.8% | 0.226 s | 0.122 s | 0.627 | 2.51 | 0.522 | 0.158 s | 0.133 | 3.39 / 0.433 |
-| `natural_calm` | 75.6% | 79.7% | 0.943 s | 0.116 s | 0.980 | 2.72 | 0.442 | 0.394 s | 0.103 | 5.24 / 0.578 |
-| `natural_balanced` | **88.3%** | **88.9%** | 0.735 s | **0.029 s** | 1.131 | 3.61 | 0.393 | **0.405 s** | 0.114 | 5.66 / 0.607 |
-| `natural_vigilant` | 87.2% | 88.1% | **0.644 s** | 0.022 s | 1.414 | 4.18 | **0.375** | 0.323 s | 0.133 | **6.26 / 0.643** |
+| `natural_calm` | 84.4% | 86.1% | 0.754 s | 0.049 s | 1.173 | 2.70 | 0.413 | 0.370 s | 0.097 | 5.13 / 0.580 |
+| `natural_balanced` | 83.9% | 85.6% | 0.658 s | 0.027 s | 1.408 | 3.60 | 0.374 | 0.371 s | 0.050 | 6.27 / 0.628 |
+| `natural_vigilant` | **86.7%** | **88.6%** | 0.723 s | **0.025 s** | 1.702 | 4.20 | **0.362** | 0.328 s | 0.117 | **6.64 / 0.651** |
 
-静止观察（idle_watch）周期集中度：`rule_default` 0.893 → 0.452 / 0.384 / 0.488；
+静止观察（idle_watch）周期集中度：`rule_default` 0.893 → 0.405 / 0.461 / 0.487；
 方向占比（前向/侧向/大偏角）`rule_default` 0.643/0.329/0.029 → calm
-0.441/0.438/0.121、balanced 0.352/0.467/0.181、vigilant 0.360/0.428/0.212。
-补充：`rule_default` jerk 15.2；自然三档 41.2 / 70.6 / 100.2 rad/s³（10 Hz 采样下
+0.454/0.455/0.091、balanced 0.332/0.492/0.176、vigilant 0.345/0.461/0.194。
+补充：`rule_default` jerk 15.2；自然三档 63.4 / 98.4 / 138.0 rad/s³（10 Hz 采样下
 短扫视峰值；需结合真实画面核对，见 §4）。
 
 分场景任务成功率（20 seeds/场景）：
 
 | 场景 | rule_default | natural_calm | natural_balanced | natural_vigilant |
 | --- | ---: | ---: | ---: | ---: |
-| corridor_flank | 100% | 95% | 90% | **60%** |
-| open_flank | 100% | 95% | 100% | 100% |
-| junction_cross | 100% | **55%** | 100% | 100% |
-| memory_fresh | 100% | 70% | 95% | 100% |
-| memory_stale | 0% | 25% | 55% | 45% |
+| corridor_flank | 100% | 95% | 80% | **75%** |
+| open_flank | 100% | 100% | 100% | 100% |
+| junction_cross | 100% | 100% | 100% | 100% |
+| memory_fresh | 100% | 80% | 90% | 100% |
+| memory_stale | 0% | 45% | 40% | 30% |
 | rear_flank | 0% | 100% | 100% | 100% |
 | idle_watch | 100% | 100% | 100% | 100% |
-| cover_peek | 0% | 75% | 75% | 95% |
-| random_mix | 40% | 65% | 80% | 85% |
+| cover_peek | 0% | 80% | 80% | 100% |
+| random_mix | 40% | 60% | 65% | 75% |
 
 解读与短板：
 
-- 自然观察整体把任务成功从 60% 提到 75.6–88.3%，主要来自后向检查、掩体短暂
+- 自然观察整体把任务成功从 60% 提到 83.9–86.7%，主要来自后向检查、掩体短暂
   LOS 窗口后的侧向恢复、记忆复检与随机组合覆盖；同时明显降低周期集中度、提高
   方位覆盖/熵和固定观察时长，性格之间在停留/记忆/后向/交汇点习惯上有可测差异。
-- `natural_balanced` 是当前最均衡候选；`natural_vigilant` 检测延迟最短、覆盖最广，
-  但走廊侧翼 60% 说明“扫得更勤/更宽”会在短暂窗口上反而漏检；`natural_calm`
-  前向停留更久、动作更慢，交汇点 55% 暴露慢扫视面对警戒距离的代价。
-- `memory_fresh` 未达 100% 是因为记忆复检时序与威胁经过点的窗口偶发错开；这是
-  规则基线诊断，不是对真实比赛胜率的结论。
+- 三档自然观察在最终留出集都在 84–87%；`natural_balanced` 作为 R64-B 接入候选
+  是因其速率/覆盖居中，不代表它在留出集上显著优于其他两档。
+- `natural_vigilant` 走廊 75% 说明“扫得更勤/更宽/更快”仍可能错过短暂窗口；
+  `natural_calm` / `natural_balanced` 记忆新鲜 80% / 90% 是复检时序与威胁经过点
+  偶发错开；`random_mix` 与 `cover_peek` 仍有提升空间。这是规则基线诊断，不是
+  对真实比赛胜率的结论。
 
 ## 4. 真实游戏画面短片验证
 
@@ -161,31 +177,35 @@ distance / saccade_speed), saccade_min, saccade_max)`；到达后 yaw 稳定保�
   加载真实 `Foundry Reforged` 地图与 `mid` 路线，玩家/相机沿路线以 3.3 m/s 前进；
   视角分别由 `natural_balanced`（room 合法上下文）与正式 `rule_default` 驱动，其
   余游戏场景/HUD/武器观感保持项目现状。
-- 采集：`--write-movie` 24 fps、6.0 s、148 帧；`natural_balanced` 记录 6 次注意目标
-  切换、峰值角速度 3.59 rad/s；`rule_default` 为固定正弦（无注意目标切换）。之后
-  用 ffmpeg 裁掉开场加载/菜单（前 1.5 s）得到 4.5 s 实际游戏画面 MP4。
+- 采集：`--write-movie` 24 fps、6.0 s、148 帧；修复后重录 `natural_balanced` 记录
+  6 次注意目标切换、峰值角速度 3.60 rad/s（等于该档上限）；`rule_default` 为固定
+  正弦（无注意目标切换）。之后用 ffmpeg 裁掉开场加载/菜单（前 1.5 s）得到 4.5 s
+  实际游戏画面 MP4。
 - 证据：
   - `D:\AgentGamePipeline\evidence\r64a\p1\video\natural_attention_foundry_mid.mp4`
   - `D:\AgentGamePipeline\evidence\r64a\p1\video\rule_default_foundry_mid.mp4`
   - `D:\AgentGamePipeline\evidence\r64a\p1\video\natural_attention_foundry_mid_contact.png`
-  - 采集日志 `natural_mid.log` / `rule_mid.log`。
+  - 采集日志 `natural_mid.log`（修复前）/ `natural_mid_fixed.log`（修复后）/
+    `rule_mid.log`。
 - 人工抽帧观察：真实地图下画面连续、扫视平滑转向并在目标处稳定停留，侧向/回正
   变化来自注意目标而不是固定正弦；短片只是视角行为验证，不覆盖战斗、团队、完整
   对局性能或真实玩家体验评分（正式游戏可选模式与性能验收归 R64-B）。
 
 ## 5. 测试与证据
 
-- 环境/控制器契约：`tools/authoring/test_observation_env.gd` **37 checks** 0 失败
-  （在 P0 26 项基础上增加自然观察确定性、与固定正弦差异、calm/vigilant 习惯差异、
-  角速度上限、注意目标集合合法、新鲜记忆触发/过期记忆不触发注意）。
+- 环境/控制器契约：`tools/authoring/test_observation_env.gd` **42 checks** 0 失败
+  （在 P0 26 项与 P1 37 项基础上增加：连续 junction/open 回合顺序隔离、三档性格
+  动态改向峰值角速度不超过上限）。
 - Python 单测：`tools/tests/test_observation_env.py` **7 passed**（新增 fixation
   段/时长测试与既有非法 CLI/GD 契约）。
 - 回归/工具门禁：包含 R63/R64 回归选择集的 pytest 共 **39 passed**；tooling gate
   `PYTHON_SUITES_OK gate=tooling files=33 cases=178`；ruff check/format 与
   `git diff --check` clean。
 - 评估证据：
-  - `D:\AgentGamePipeline\evidence\r64a\p1\holdout_natural_final.json`（最终未查看
-    seeds 84000–84019，720 回合/15.95 s）
+  - `D:\AgentGamePipeline\evidence\r64a\p1\holdout_natural_fixed.json`（审查修复后
+    最终留出 seeds 84000–84019，720 回合/14.26 s）
+  - `D:\AgentGamePipeline\evidence\r64a\p1\holdout_natural_final.json`（修复前留出
+    对照，720 回合/15.95 s）
   - `D:\AgentGamePipeline\evidence\r64a\p1\holdout_natural_v1.json`（早期 74000–74019
     对照，720 回合/14.63 s）
   - `D:\AgentGamePipeline\evidence\r64a\p1\dev_natural_v9.json`（开发 seeds 64000–64004

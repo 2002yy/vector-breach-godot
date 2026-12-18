@@ -54,10 +54,7 @@ const PROFILES := {
 		"rear_interval_min": 3.0,
 		"rear_interval_max": 5.0,
 		"max_turn_rate": 2.7,
-		"saccade_base": 0.18,
-		"saccade_speed": 2.2,
-		"saccade_min": 0.28,
-		"saccade_max": 2.8,
+		"max_turn_accel": 12.0,
 	},
 	"balanced": {
 		"flank_angle_corridor": 0.86,
@@ -98,10 +95,7 @@ const PROFILES := {
 		"rear_interval_min": 2.2,
 		"rear_interval_max": 3.8,
 		"max_turn_rate": 3.6,
-		"saccade_base": 0.14,
-		"saccade_speed": 3.0,
-		"saccade_min": 0.22,
-		"saccade_max": 2.0,
+		"max_turn_accel": 18.0,
 	},
 	"vigilant": {
 		"flank_angle_corridor": 0.86,
@@ -142,10 +136,7 @@ const PROFILES := {
 		"rear_interval_min": 1.5,
 		"rear_interval_max": 2.6,
 		"max_turn_rate": 4.2,
-		"saccade_base": 0.11,
-		"saccade_speed": 3.4,
-		"saccade_min": 0.2,
-		"saccade_max": 1.7,
+		"max_turn_accel": 26.0,
 	},
 }
 
@@ -180,10 +171,6 @@ var _pending_intel := false
 var _pending_intel_timer := 0.0
 var _memory_recheck_due := 0.0
 var _saccade_active := false
-var _saccade_from := 0.0
-var _saccade_to := 0.0
-var _saccade_time := 0.0
-var _saccade_duration := 0.0
 
 
 func configure(next_profile: String, seed_value: int, salt: int = 0) -> void:
@@ -199,10 +186,6 @@ func reset(initial_yaw: float = 0.0) -> void:
 	yaw = initial_yaw
 	yaw_velocity = 0.0
 	_saccade_active = false
-	_saccade_from = initial_yaw
-	_saccade_to = initial_yaw
-	_saccade_time = 0.0
-	_saccade_duration = 0.0
 	target_yaw = initial_yaw
 	target_kind = "route"
 	switch_count = 0
@@ -210,10 +193,15 @@ func reset(initial_yaw: float = 0.0) -> void:
 	_time_since_switch = 0.0
 	_rear_due = _rand_range("rear_initial_min", "rear_initial_max")
 	_rear_overdue = 0.0
+	_rear_side = 1.0
+	_target_side = 0.0
 	_last_glance_side = 0.0
 	_side_elapsed_left = 0.0
 	_side_elapsed_right = 0.0
 	_idle_mode = false
+	_memory_active_now = false
+	_junction_pending.clear()
+	_prev_junction = false
 	_prev_memory_active = false
 	_prev_detected_count = 0
 	_prev_path_yaw = initial_yaw
@@ -523,17 +511,9 @@ func _set_target(kind: String, next_yaw: float, dwell: float, side: float) -> vo
 	target_kind = kind
 	if kind == "confirm":
 		_saccade_active = false
-		_saccade_from = yaw
-		_saccade_to = yaw
-		_saccade_time = 0.0
-		_saccade_duration = 0.0
+		yaw_velocity = 0.0
 		target_yaw = yaw
 	else:
-		if _saccade_active:
-			_saccade_active = false
-			_saccade_from = yaw
-			_saccade_to = yaw
-			target_yaw = yaw
 		_set_gaze_target(next_yaw)
 	_dwell_remaining = maxf(dwell, 0.05)
 	_time_since_switch = 0.0
@@ -595,51 +575,39 @@ func _arrived() -> bool:
 
 func _set_gaze_target(next_yaw: float) -> void:
 	var delta := wrapf(next_yaw - target_yaw, -PI, PI)
+	if absf(delta) <= 0.0001:
+		return
 	target_yaw = next_yaw
-	if _saccade_active:
-		_saccade_to = next_yaw
-		return
-	if absf(wrapf(next_yaw - yaw, -PI, PI)) > 0.008:
-		_start_saccade(next_yaw)
-
-
-func _start_saccade(next_yaw: float) -> void:
-	var distance := absf(wrapf(next_yaw - yaw, -PI, PI))
-	if distance < 0.006:
-		yaw = wrapf(next_yaw, -PI, PI)
-		_saccade_active = false
-		return
-	var max_rate := float(_profile.get("max_turn_rate", 2.5))
-	var base_duration := float(_profile.get("saccade_base", 0.16))
-	var speed := float(_profile.get("saccade_speed", 2.4))
-	var minimum := float(_profile.get("saccade_min", 0.22))
-	var maximum := float(_profile.get("saccade_max", 2.0))
-	var speed_bound := 1.875 * distance / maxf(max_rate, 0.1)
-	var profile_bound := base_duration + distance / maxf(speed, 0.1)
-	_saccade_from = yaw
-	_saccade_to = next_yaw
-	_saccade_time = 0.0
-	_saccade_duration = clampf(
-		maxf(speed_bound, profile_bound), minimum, maximum
-	)
-	_saccade_active = true
+	if absf(wrapf(next_yaw - yaw, -PI, PI)) > 0.008 or absf(yaw_velocity) > 0.03:
+		_saccade_active = true
 
 
 func _apply_motion(dt: float) -> void:
 	var previous_yaw := yaw
-	if _saccade_active:
-		_saccade_time = minf(_saccade_time + dt, _saccade_duration)
-		var u := _saccade_time / maxf(_saccade_duration, 0.01)
-		var eased := u * u * u * (u * (u * 6.0 - 15.0) + 10.0)
-		var travel := wrapf(_saccade_to - _saccade_from, -PI, PI)
-		yaw = wrapf(_saccade_from + travel * eased, -PI, PI)
-		if u >= 1.0:
-			yaw = wrapf(_saccade_to, -PI, PI)
-			_saccade_active = false
-		yaw_velocity = wrapf(yaw - previous_yaw, -PI, PI) / maxf(dt, 0.001)
+	var error := wrapf(target_yaw - yaw, -PI, PI)
+	var max_rate := float(_profile.get("max_turn_rate", 2.5))
+	var max_accel := float(_profile.get("max_turn_accel", 18.0))
+	if absf(error) <= 0.004 and absf(yaw_velocity) <= 0.03:
+		yaw = wrapf(target_yaw, -PI, PI)
+		yaw_velocity = 0.0
+		_saccade_active = false
 		return
-	if absf(wrapf(target_yaw - yaw, -PI, PI)) > 0.008:
-		_start_saccade(target_yaw)
-		yaw_velocity = wrapf(yaw - previous_yaw, -PI, PI) / maxf(dt, 0.001)
-		return
+	var direction := 0.0
+	if absf(error) > 0.0001:
+		direction = signf(error)
+	var stopping: float = sqrt(2.0 * max_accel * absf(error))
+	var linear := absf(error) * 9.0
+	var desired_speed := direction * minf(max_rate, minf(stopping, linear))
+	yaw_velocity = move_toward(yaw_velocity, desired_speed, max_accel * dt)
+	yaw_velocity = clampf(yaw_velocity, -max_rate, max_rate)
+	var step := yaw_velocity * dt
+	if direction != 0.0 and signf(step) == direction and absf(step) >= absf(error):
+		yaw = wrapf(target_yaw, -PI, PI)
+		yaw_velocity = 0.0
+	else:
+		yaw = wrapf(yaw + step, -PI, PI)
+	_saccade_active = (
+		absf(wrapf(target_yaw - yaw, -PI, PI)) > 0.004
+		or absf(yaw_velocity) > 0.03
+	)
 	yaw_velocity = wrapf(yaw - previous_yaw, -PI, PI) / maxf(dt, 0.001)
