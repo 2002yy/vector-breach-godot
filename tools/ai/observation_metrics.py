@@ -51,6 +51,9 @@ def view_smoothness(rows: list[dict], dt: float = 0.1) -> dict:
             "mean_abs_turn_jerk": 0.0,
             "direction_reversals_per_second": 0.0,
             "fixation_fraction": 0.0,
+            "fixation_segments": 0,
+            "mean_fixation_seconds": 0.0,
+            "longest_fixation_seconds": 0.0,
             "periodicity": 0.0,
             "dominant_frequency_hz": 0.0,
         }
@@ -77,6 +80,18 @@ def view_smoothness(rows: list[dict], dt: float = 0.1) -> dict:
             freqs = np.fft.rfftfreq(len(centered), d=dt)
             dominant_hz = float(freqs[peak_index + 1])
     rate_stats = _stats([float(value) for value in abs_rates])
+    fixation_segments = 0
+    current_segment = 0
+    segment_lengths: list[int] = []
+    for is_fixation in abs_rates < FIXATION_RATE_THRESHOLD:
+        if bool(is_fixation):
+            current_segment += 1
+        elif current_segment > 0:
+            segment_lengths.append(current_segment)
+            current_segment = 0
+    if current_segment > 0:
+        segment_lengths.append(current_segment)
+    fixation_segments = len(segment_lengths)
     return {
         "duration": round(duration, 3),
         "mean_abs_turn_rate": rate_stats["mean"],
@@ -92,6 +107,13 @@ def view_smoothness(rows: list[dict], dt: float = 0.1) -> dict:
         "fixation_fraction": round(
             float(np.mean(abs_rates < FIXATION_RATE_THRESHOLD)), 4
         ),
+        "fixation_segments": fixation_segments,
+        "mean_fixation_seconds": round(float(np.mean(segment_lengths)) * dt, 4)
+        if segment_lengths
+        else 0.0,
+        "longest_fixation_seconds": round(float(max(segment_lengths)) * dt, 4)
+        if segment_lengths
+        else 0.0,
         "periodicity": round(periodicity, 4),
         "dominant_frequency_hz": round(dominant_hz, 4),
     }
@@ -291,6 +313,7 @@ def summarize_metrics(episodes: list[dict]) -> dict:
         "mean_alert_exposure": mean_key("detection", "alert_exposure_total"),
         "mean_abs_turn_rate": mean_key("smoothness", "mean_abs_turn_rate"),
         "p90_abs_turn_rate": mean_key("smoothness", "p90_abs_turn_rate"),
+        "max_abs_turn_rate": mean_key("smoothness", "max_abs_turn_rate"),
         "view_periodicity": mean_key("smoothness", "periodicity"),
         "mean_abs_turn_accel": mean_key("smoothness", "mean_abs_turn_accel"),
         "mean_abs_turn_jerk": mean_key("smoothness", "mean_abs_turn_jerk"),
@@ -298,6 +321,9 @@ def summarize_metrics(episodes: list[dict]) -> dict:
             "smoothness", "direction_reversals_per_second"
         ),
         "fixation_fraction": mean_key("smoothness", "fixation_fraction"),
+        "fixation_segments": mean_key("smoothness", "fixation_segments"),
+        "mean_fixation_seconds": mean_key("smoothness", "mean_fixation_seconds"),
+        "longest_fixation_seconds": mean_key("smoothness", "longest_fixation_seconds"),
         "occupied_bins": mean_key("coverage", "occupied_bins"),
         "gaze_entropy": mean_key("coverage", "normalized_entropy"),
         "ahead_fraction": mean_key("coverage", "ahead_fraction"),
