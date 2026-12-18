@@ -359,6 +359,31 @@ task_interrupt（修正规则同样 100%）。冻结 R63：保留默认关闭实
 `D:\AgentGamePipeline\evidence\r63c\`（p0/p1/p2），见
 `R63C_SEQUENTIAL_VALUE_2026-12-18.md`。
 
+R64-A P0 注意力与观察行为评估环境（`r64a/attention-observation`，2026-12-18，
+基线 R63-C #197 合并后的 main `794d855`；R63 冻结、保留默认关闭实验模型）：新增轻量确定性
+`scripts/training/ObservationBehaviorEnv.gd`，复用正式 `BotViewControl` 规则基线
+（`rule_default`）与 `rule_no_scan` 负对照；实现 110° FOV / 34 m 视距、AABB 掩体
+LOS、威胁激活/移动/警戒暴露、合法记忆事件 TTL、24 维合法观测（不含未检测威胁）
+及 9 场景（corridor_flank / open_flank / junction_cross / memory_fresh /
+memory_stale / rear_flank / idle_watch / cover_peek / random_mix）；新增
+`observation_env_server.gd` / `observation_env_client.py`、`observation_metrics.py`、
+`diagnose_observation_behavior.py`。规则基线诊断（4 对照×45 回合 = 180 回合 /
+4.33 s）：默认规则任务成功 60.0% / 检测率 61.1% / 检测延迟 0.23 s / 警戒暴露
+0.15 s；平均 |yaw_rate| 0.63 rad/s、|accel| 1.79、|jerk| 16.65，**周期集中度
+0.516**（idle 0.893 机械重复）、占用 3.44/12 方位箱、熵 0.441、前向/侧向/大偏角
+63.9%/32.5%/3.6%；观察习惯/性格参数对照 rule_calm(0.45/0.95) 66.7%/周期 0.781、
+rule_alert(0.95/2.15) 40.0%/周期 0.787，无扫描对照 51.1%/周期 0.131/占用 1.53
+且走廊/开阔侧向检测 0%（默认 100%）；基线缺口：rear_flank 0%（无后向检查）、
+cover_peek 默认 0% vs 无扫描 100%（机械扫描在短暂 LOS 窗口转向别处）、
+memory_fresh 注意获得 100% 延迟 0.1 s 而 memory_stale 0%（走廊内丢失侧向威胁）、
+idle 扫描不受 scan_enabled/习惯参数影响。
+**P0 只建规则基线和评估环境，不训练/引入神经网络、不改正式 AI、不导出。** 测试：
+`test_observation_env.gd` 22 checks、`test_observation_env.py` 5 passed、回归
+pytest 37 passed、tooling gate 33 files/176 cases、ruff clean。证据
+`D:\AgentGamePipeline\evidence\r64a\p0\observation_baseline.json`，见
+`R64A_ATTENTION_OBSERVATION_2026-12-18.md`。下一步 R64-A P1 在规则侧实现事件/
+记忆时效驱动、停留/扫视与后向检查等自然观察候选，再决定是否值得引入 NN。
+
 R62-G 训练可信度修复与学习方向调整（`r62g/credibility-behavior`，2026-12-17，（`r62g/credibility-behavior`，2026-12-17，
 基线 `1ff40c1`，PR #192 已合并）：R62-C/D/E 文档加服务器时序缺陷历史标注
 （原始证据保留）。P0 `verify_timing_contract.py` 在 movement/real_map 真实
