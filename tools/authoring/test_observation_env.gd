@@ -1,0 +1,125 @@
+extends SceneTree
+## R64-A P0 ObservationBehaviorEnv contract test: feature/observation schema,
+## deterministic rule baseline, memory freshness gating, LOS/FOV detection,
+## no-scan control sensitivity and optional manual yaw override.
+
+const EnvScript = preload("res://scripts/training/ObservationBehaviorEnv.gd")
+
+var _checks := 0
+var _failures: Array[String] = []
+
+
+func _assert(condition: bool, message: String) -> void:
+	_checks += 1
+	if not condition:
+		_failures.append(message)
+
+
+func _initialize() -> void:
+	_run.call_deferred()
+
+
+func _run() -> void:
+	var env: Node3D = EnvScript.new()
+	root.add_child(env)
+	await process_frame
+	var first: Dictionary = env.call("reset", 64000, "corridor_flank", "rule_default")
+	var second: Dictionary = env.call("reset", 64000, "corridor_flank", "rule_default")
+	var obs: Dictionary = first.get("observation", {}) as Dictionary
+	var info: Dictionary = first.get("info", {}) as Dictionary
+	var features: Array = obs.get("features", []) as Array
+	_assert(int(obs.get("feature_dim", 0)) == 24, "feature dim is 24")
+	_assert(features.size() == 24, "feature vector has 24 values")
+	_assert(not obs.has("threats"), "observation does not expose hidden threat list")
+	_assert(obs.has("memory_active"), "observation exposes memory activity")
+	_assert(not obs.has("scenario"), "observation does not expose scenario label")
+	_assert(not obs.has("control"), "observation does not expose control label")
+	_assert(String(info.get("scenario", "")) == "corridor_flank", "scenario in info")
+	_assert(String(info.get("control", "")) == "rule_default", "control in info")
+	var bad_scenario: Dictionary = env.call("reset", 64000, "not_a_scenario", "rule_default")
+	_assert(
+		String(bad_scenario.get("error", "")) == "unsupported_scenario",
+		"invalid scenario is rejected"
+	)
+	var bad_control: Dictionary = env.call("reset", 64000, "corridor_flank", "not_a_control")
+	_assert(
+		String(bad_control.get("error", "")) == "unsupported_control",
+		"invalid control is rejected"
+	)
+	_assert(
+		JSON.stringify(first.get("observation", {})) == JSON.stringify(second.get("observation", {})),
+		"same seed reset is deterministic"
+	)
+	_assert(int(info.get("active_threat_count", -1)) == 0, "threat inactive before active_time")
+	var yaws_a: Array = await _trajectory_yaws(env, 64000, "corridor_flank", "rule_default")
+	var yaws_b: Array = await _trajectory_yaws(env, 64000, "corridor_flank", "rule_default")
+	_assert(yaws_a.size() > 10, "rule baseline produces a yaw trajectory")
+	var max_yaw_diff := 0.0
+	for index in range(mini(yaws_a.size(), yaws_b.size())):
+		max_yaw_diff = maxf(max_yaw_diff, absf(float(yaws_a[index]) - float(yaws_b[index])))
+	_assert(max_yaw_diff < 0.0001, "same seed trajectory deterministic (diff=%.5f)" % max_yaw_diff)
+	var no_scan_yaws: Array = await _trajectory_yaws(env, 64000, "open_flank", "rule_no_scan")
+	var scan_yaws: Array = await _trajectory_yaws(env, 64000, "open_flank", "rule_default")
+	_assert(no_scan_yaws.size() > 10 and scan_yaws.size() > 10, "scan control trajectories exist")
+	var scan_diff := 0.0
+	for index in range(mini(no_scan_yaws.size(), scan_yaws.size())):
+		scan_diff = maxf(scan_diff, absf(float(no_scan_yaws[index]) - float(scan_yaws[index])))
+	_assert(scan_diff > 0.01, "no-scan control changes view trajectory")
+	var fresh_reset: Dictionary = env.call("reset", 64000, "memory_fresh", "rule_default")
+	_assert(
+		not bool((fresh_reset.get("info", {}) as Dictionary).get("memory_active", true)),
+		"memory_fresh event not active before its time"
+	)
+	var fresh_info: Dictionary = {}
+	for _step_index in range(4):
+		var fresh_step: Dictionary = env.call("step")
+		fresh_info = fresh_step.get("info", {}) as Dictionary
+	_assert(bool(fresh_info.get("memory_active", false)), "memory_fresh exposes active memory after event time")
+	var stale_reset: Dictionary = env.call("reset", 64000, "memory_stale", "rule_default")
+	var stale_step: Dictionary = env.call("step")
+	var stale_info: Dictionary = stale_step.get("info", {}) as Dictionary
+	_assert(not bool(stale_info.get("memory_active", true)), "memory_stale memory already expired")
+	var idle_reset: Dictionary = env.call("reset", 64000, "idle_watch", "rule_default")
+	_assert(bool((idle_reset.get("info", {}) as Dictionary).get("idle", false)), "idle_watch holds position")
+	var override_step: Dictionary = env.call("step", 1.2)
+	var override_info: Dictionary = override_step.get("info", {}) as Dictionary
+	_assert(absf(float(override_info.get("yaw", 0.0)) - 1.2) < 0.0002, "manual yaw override applies")
+	_assert(is_finite(float(override_info.get("yaw_rate", NAN))), "yaw rate finite under override")
+	# Corridor run should terminate at the configured duration and report threats.
+	await env.call("reset", 64000, "corridor_flank", "rule_default")
+	var final_info: Dictionary = {}
+	var terminated := false
+	for _step_index in range(80):
+		var result: Dictionary = env.call("step")
+		final_info = result.get("info", {}) as Dictionary
+		if bool(result.get("terminated", false)):
+			terminated = true
+			break
+	_assert(terminated, "episode terminates at configured duration")
+	_assert(
+		absf(float(final_info.get("sim_time", 0.0)) - 6.0) < 0.05,
+		"episode duration is 6.0 s"
+	)
+	var final_threats: Array = final_info.get("threats", []) as Array
+	_assert(final_threats.size() == 1, "threat list exposed in env info")
+	_assert(
+		final_threats.size() == 1 and bool((final_threats[0] as Dictionary).get("active", false)),
+		"threat is active by episode end"
+	)
+	env.queue_free()
+	print("OBSERVATION_ENV_TEST_OK checks=", _checks, " failures=", _failures.size())
+	for failure in _failures:
+		print("  FAIL ", failure)
+	quit(0 if _failures.is_empty() else 1)
+
+
+func _trajectory_yaws(env: Node3D, seed_value: int, scenario: String, control: String) -> Array:
+	await env.call("reset", seed_value, scenario, control)
+	var yaws: Array = []
+	for _step_index in range(60):
+		var result: Dictionary = env.call("step")
+		var info: Dictionary = result.get("info", {}) as Dictionary
+		yaws.append(float(info.get("yaw", 0.0)))
+		if bool(result.get("terminated", false)):
+			break
+	return yaws
