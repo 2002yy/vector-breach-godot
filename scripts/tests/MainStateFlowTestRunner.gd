@@ -957,12 +957,14 @@ func _test_bot_configuration_settings() -> void:
 		"bot_difficulty": GameState.bot_difficulty,
 		"bot_personality_mode": GameState.bot_personality_mode,
 		"bot_personality": GameState.bot_personality,
+		"bot_observation_mode": GameState.bot_observation_mode,
 	}
 	UserSettings.apply_snapshot({
 		"ai_mode": "classic",
 		"bot_difficulty": "normal",
 		"bot_personality_mode": "off",
 		"bot_personality": "assault",
+		"bot_observation_mode": "off",
 	}, false)
 	UserSettings.apply_bot_settings_to_game_state()
 	var main := _instantiate_main()
@@ -972,13 +974,19 @@ func _test_bot_configuration_settings() -> void:
 	var ai_mode: OptionButton = start_menu.find_child("AiMode", true, false) as OptionButton
 	var difficulty: OptionButton = start_menu.find_child("BotDifficulty", true, false) as OptionButton
 	var personality: OptionButton = start_menu.find_child("BotPersonality", true, false) as OptionButton
-	_assert_true(ai_mode != null and difficulty != null and personality != null, "AI configuration controls must exist in settings")
-	if ai_mode != null and difficulty != null and personality != null:
+	var observation: OptionButton = start_menu.find_child("BotObservation", true, false) as OptionButton
+	_assert_true(
+		ai_mode != null and difficulty != null and personality != null and observation != null,
+		"AI configuration controls must exist in settings"
+	)
+	if ai_mode != null and difficulty != null and personality != null and observation != null:
 		_assert_equal(ai_mode.get_item_count(), 4, "AI mode exposes classic and three new-AI combinations")
 		_assert_equal(difficulty.get_item_count(), 3, "difficulty exposes easy/normal/hard")
 		_assert_equal(personality.get_item_count(), 5, "personality exposes off/three archetypes/mixed lineup")
+		_assert_equal(observation.get_item_count(), 5, "observation exposes off/auto/calm/balanced/vigilant")
 		_assert_equal(ai_mode.selected, 0, "classic AI stays the default selection")
 		_assert_equal(difficulty.selected, 1, "normal difficulty stays the default selection")
+		_assert_equal(observation.selected, 0, "classic fixed scan stays the default observation style")
 		_assert_true(not GameState.team_brain_enabled and not GameState.bot_decision_enabled, "classic selection keeps both experiment switches off")
 		ai_mode.select(3)
 		ai_mode.item_selected.emit(3)
@@ -986,15 +994,19 @@ func _test_bot_configuration_settings() -> void:
 		difficulty.item_selected.emit(2)
 		personality.select(4)
 		personality.item_selected.emit(4)
+		observation.select(3)
+		observation.item_selected.emit(3)
 		_assert_true(GameState.team_brain_enabled, "full new-AI mode enables TeamBrain")
 		_assert_true(GameState.team_brain_for("T") and GameState.team_brain_for("CT"), "TeamBrain applies to both sides")
 		_assert_true(GameState.bot_decision_enabled, "full new-AI mode enables BotDecision")
 		_assert_equal(GameState.bot_difficulty, "hard", "difficulty control applies to GameState")
 		_assert_equal(GameState.bot_personality_mode, "mixed", "mixed lineup control applies to GameState")
+		_assert_equal(GameState.bot_observation_mode, "balanced", "observation style applies to GameState")
 		var snapshot: Dictionary = UserSettings.get_snapshot()
 		_assert_equal(String(snapshot.get("ai_mode", "")), "full", "AI mode persists into user settings")
 		_assert_equal(String(snapshot.get("bot_difficulty", "")), "hard", "difficulty persists into user settings")
 		_assert_equal(String(snapshot.get("bot_personality_mode", "")), "mixed", "mixed lineup persists into user settings")
+		_assert_equal(String(snapshot.get("bot_observation_mode", "")), "balanced", "observation style persists into user settings")
 		personality.select(2)
 		personality.item_selected.emit(2)
 		_assert_equal(GameState.bot_personality_mode, "fixed", "fixed personality selection uses fixed mode")
@@ -1013,11 +1025,13 @@ func _test_bot_configuration_settings() -> void:
 		"bot_difficulty": "nightmare",
 		"bot_personality_mode": "weird",
 		"bot_personality": "hero",
+		"bot_observation_mode": "psychic",
 	}, false)
 	_assert_equal(UserSettings.ai_mode, "classic", "invalid AI mode falls back to classic")
 	_assert_equal(UserSettings.bot_difficulty, "normal", "invalid difficulty falls back to normal")
 	_assert_equal(UserSettings.bot_personality_mode, "off", "invalid personality mode falls back to off")
 	_assert_equal(UserSettings.bot_personality, "assault", "invalid personality falls back to assault")
+	_assert_equal(UserSettings.bot_observation_mode, "off", "invalid observation mode falls back to off")
 	start_menu.call("_toggle_settings", false)
 	await _cleanup_main(main)
 	UserSettings.apply_snapshot(original_settings, true)
@@ -1028,6 +1042,7 @@ func _test_bot_configuration_settings() -> void:
 	GameState.bot_difficulty = String(original_ai["bot_difficulty"])
 	GameState.bot_personality_mode = String(original_ai["bot_personality_mode"])
 	GameState.bot_personality = String(original_ai["bot_personality"])
+	GameState.bot_observation_mode = String(original_ai["bot_observation_mode"])
 
 func _test_player_uses_crouch_hull_without_double_jump() -> void:
 	var main: Node3D = _instantiate_main()
