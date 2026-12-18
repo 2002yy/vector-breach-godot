@@ -48,6 +48,12 @@ def _obs(visible=False, ammo=1.0, health=1.0, report=False, target_distance=0.5)
     }
 
 
+def _obs_with_history(history):
+    obs = _obs(visible=False)
+    obs["history_features"] = list(history)
+    return obs
+
+
 class BehaviorValueHelperTests(unittest.TestCase):
     def test_rule_scores_only_include_legal_candidates(self):
         obs = _obs()
@@ -145,6 +151,54 @@ class BehaviorValueHelperTests(unittest.TestCase):
             policy, behavior_value.value_inputs(obs, 0)
         )
         self.assertAlmostEqual(float(value[0]), 1.0, places=5)
+
+    def test_sequential_history_input_layout_and_model_dim_detection(self):
+        history = [0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8]
+        obs = _obs_with_history(history)
+        base = behavior_value.value_inputs(obs, 0)
+        sequential = behavior_value.value_inputs(obs, 0, 56)
+        self.assertEqual(base.shape, (48,))
+        self.assertEqual(sequential.shape, (56,))
+        for actual, expected in zip(
+            sequential[:40].tolist(), [float(v) for v in obs["features"]], strict=True
+        ):
+            self.assertAlmostEqual(actual, expected, places=5)
+        for actual, expected in zip(sequential[40:48].tolist(), history, strict=True):
+            self.assertAlmostEqual(actual, expected, places=5)
+        self.assertEqual(float(sequential[48 + 1]), 0.0)
+        self.assertAlmostEqual(float(behavior_value.value_inputs(obs, 1, 56)[49]), 1.0)
+        # Sequential policy (56 -> 2 -> 1) that outputs action-agnostic history[4].
+        layers = [
+            {"weight": [[0.0] * 56, [0.0] * 56], "bias": [0.0, 0.0]},
+            {"weight": [[1.0, 0.0]], "bias": [0.0]},
+        ]
+        layers[0]["weight"][0][40 + 4] = 1.0
+        policy = {"layers": layers, "input_dim": 56}
+        self.assertEqual(behavior_value.policy_input_dim(policy), 56)
+        advantages = behavior_value.predict_advantages(policy, obs)
+        self.assertAlmostEqual(float(advantages[0]), 0.5, places=5)
+        self.assertLess(float(advantages[2]), -1e8)
+        obs2 = dict(obs)
+        obs2["allowed"] = [True, True, True, True, True, True, True, True]
+        obs2["candidates"] = [
+            {
+                "action": name,
+                "allowed": True,
+                "score": 62.0 if name == "objective" else 55.0,
+            }
+            for name in behavior_value.ACTION_NAMES
+        ]
+        obs2["rule_action"] = "objective"
+        obs2["rule_action_index"] = 0
+        self.assertEqual(
+            behavior_value.choose_for_selector(obs2, policy, "network_value", 5.0), 0
+        )
+        self.assertEqual(
+            behavior_value.choose_for_selector(obs2, policy, "rule_plus_learning", 5.0),
+            0,
+        )
+        with self.assertRaises(ValueError):
+            behavior_value.choose_for_selector(obs2, policy, "unknown", 5.0)
 
 
 if __name__ == "__main__":

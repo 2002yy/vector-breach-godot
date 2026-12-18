@@ -323,7 +323,43 @@ intel_change 20→0%（最差场景 -40pp）；自然随机 default 持平 20%/�
 `D:\AgentGamePipeline\evidence\r63b\`，见
 `R63B_BEHAVIOR_GENERALIZATION_2026-12-17.md`。
 
-R62-G 训练可信度修复与学习方向调整（`r62g/credibility-behavior`，2026-12-17，
+R63-C 序贯行为价值学习（`r63c/sequential-value`，2026-12-18，基线 main
+`a47ac6e`，即 #196 合并提交；#196 精确 Head CI 全绿后合并，main merge CI Tests
+`50107186565` 通过）：P0 `diagnose_sequential_gap.py` 对比单次/连续/每 2、3 步
+介入：复现 r63b_s2 纯学习 hold 塌缩（连续 5.4%/hold 52.3%/最长 6.47 步，单次
+45.5%，periodic_3 **49.1%**），连续 s0 rule+learning 41.8% 低于单次 47.3%/
+periodic_3 45.5%，并复现 hidden_report/intel_change 0%、dynamic_mix 退化；
+环境新增 `task_mode="scenario"` 任务级成功/奖励（objective/support/investigate/
+save，受控任务场景对敌方压力做可达成调整，默认 objective 保持 R63-B 兼容）、
+8 维合法历史特征（时间/任务进度/停滞/重复动作/hold/情报时效）与 RoundManager
+时间钉定（中途回放特征差 0.0）；`test_behavior_env.gd` 42→**66 checks**。P1
+DAgger 式中间状态采集（规则+学习轨迹、自然随机 55%/50%/50%、测试未见 arena_d
+与 intel_change）：训练/验证/测试 **240/60/120 状态、890/196/390 候选记录**，
+同时记录 rule-cont 与 policy-cont 反事实，回放历史差 0.0、掩码不一致 0。P2
+保持 64→32 小模型、3 种子：单步基线 48→64→32→1（5,249 参数，rule-cont 目标），
+序贯模型 56→64→32→1（5,761 参数，+8 历史特征，policy-cont 目标）；验证集
+（arena_c）单步命中仅 18–30%、序贯 52–53%；验证集校准 margin 后最终留出测试
+（arena_d 未见、seeds 60000–60004、55 回合/模式/模型）：规则 41.8%/回报 2.73/
+死亡 38.2%；修正规则 49.1%/4.16；单步组 40.0–41.8%/2.48–2.80 无实质增益；纯学习
+连续仍 hold 塌缩（单步 15.8%/hold 76.6%，序贯 18.8%/hold 66.0%）；**序贯
+periodic_2/key_event/key_event_fallback/fallback 均 49.1%/回报 4.50–4.58/死亡
+30.3–30.9%，3 种子一致，最差场景 Δ成功 0pp**；key_event_fallback 实际改选步
+仅 1.4%，key_event 触发 4.23 步/回合（连续 9.48 步/回合）。增益集中在受控
+task_interrupt（规则 20%→序贯 100%，序贯第 1 步学出提前 engage +6.24~+6.38
+优势）；自然随机 dynamic_mix 成功持平/回报 -0.8~-1.9、default 成功持平/回报
++0.06~+0.12，未见 intel_change 与 hidden_report 仍 0%，periodic_3 save_gun
+退化 -20pp。**判定（2026-12-18 用户更正）：序贯学习解决了纯网络连续决策不稳定，
+但未证明神经网络相对规则/修正规则有不可替代价值——序贯低频与修正规则成功率
+同为 49.1%（回报 4.50–4.58 vs 4.16），自然随机场景无稳定优势，增益集中在受控
+task_interrupt（修正规则同样 100%）。冻结 R63：保留默认关闭实验模型，暂停
+个人行为网络的数据/参数/训练扩展；不集成正式 AI、不改默认、不导出、不做大
+规模 PPO。转入 R64-A 注意力与观察行为（先建规则基线与观察行为评估环境，再决定
+是否引入神经网络）。** 测试：pytest 选择集 **32 passed**、tooling gate
+**32 files/171 cases**、16 Godot 场景全 PASS、ruff clean。证据
+`D:\AgentGamePipeline\evidence\r63c\`（p0/p1/p2），见
+`R63C_SEQUENTIAL_VALUE_2026-12-18.md`。
+
+R62-G 训练可信度修复与学习方向调整（`r62g/credibility-behavior`，2026-12-17，（`r62g/credibility-behavior`，2026-12-17，
 基线 `1ff40c1`，PR #192 已合并）：R62-C/D/E 文档加服务器时序缺陷历史标注
 （原始证据保留）。P0 `verify_timing_contract.py` 在 movement/real_map 真实
 TCP 服务器验证 8 帧核算（12 步 1.6 s）、0/5/50/500/2000 ms 间隔、2 s 空闲、

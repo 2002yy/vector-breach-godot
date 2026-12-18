@@ -89,6 +89,7 @@ func _run() -> void:
 					int(dict.get("seed", 0)),
 					String(dict.get("scenario", "")),
 					String(dict.get("map_id", "")),
+					String(dict.get("task_mode", "")),
 				)
 				result["ok"] = true
 				_send(result)

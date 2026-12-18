@@ -23,6 +23,8 @@ ACTION_NAMES = [
     "hold",
 ]
 FEATURE_DIM = 40
+HISTORY_DIM = 8
+TASK_MODES = ["objective", "scenario"]
 
 
 class BehaviorEnvClient:
@@ -48,7 +50,11 @@ class BehaviorEnvClient:
         return response
 
     def reset(
-        self, seed: int = 0, scenario: str = "", map_id: str = ""
+        self,
+        seed: int = 0,
+        scenario: str = "",
+        map_id: str = "",
+        task_mode: str = "",
     ) -> tuple[dict[str, Any], dict[str, Any]]:
         response = self.request(
             {
@@ -56,6 +62,7 @@ class BehaviorEnvClient:
                 "seed": int(seed),
                 "scenario": str(scenario),
                 "map_id": str(map_id),
+                "task_mode": str(task_mode),
             }
         )
         return response["observation"], dict(response.get("info", {}))
