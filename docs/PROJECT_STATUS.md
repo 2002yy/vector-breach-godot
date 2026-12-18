@@ -348,11 +348,13 @@ periodic_2/key_event/key_event_fallback/fallback 均 49.1%/回报 4.50–4.58/�
 task_interrupt（规则 20%→序贯 100%，序贯第 1 步学出提前 engage +6.24~+6.38
 优势）；自然随机 dynamic_mix 成功持平/回报 -0.8~-1.9、default 成功持平/回报
 +0.06~+0.12，未见 intel_change 与 hidden_report 仍 0%，periodic_3 save_gun
-退化 -20pp。**判定：按“低频介入稳定超过规则”门槛保留默认关闭的序贯小型模型与
-低频方案（优先 periodic_2/key_event_fallback）作候选；未达自然随机/未见场景
-稳定收益与正式运行时门槛，不集成正式 AI、不改默认、不导出、不做大规模 PPO、
-不扩量；下一轮先做自然随机/未见场景错误分析，仍无跨场景收益则暂停个人行为
-网络转注意力/团队策略。** 测试：pytest 选择集 **32 passed**、tooling gate
+退化 -20pp。**判定（2026-12-18 用户更正）：序贯学习解决了纯网络连续决策不稳定，
+但未证明神经网络相对规则/修正规则有不可替代价值——序贯低频与修正规则成功率
+同为 49.1%（回报 4.50–4.58 vs 4.16），自然随机场景无稳定优势，增益集中在受控
+task_interrupt（修正规则同样 100%）。冻结 R63：保留默认关闭实验模型，暂停
+个人行为网络的数据/参数/训练扩展；不集成正式 AI、不改默认、不导出、不做大
+规模 PPO。转入 R64-A 注意力与观察行为（先建规则基线与观察行为评估环境，再决定
+是否引入神经网络）。** 测试：pytest 选择集 **32 passed**、tooling gate
 **32 files/171 cases**、16 Godot 场景全 PASS、ruff clean。证据
 `D:\AgentGamePipeline\evidence\r63c\`（p0/p1/p2），见
 `R63C_SEQUENTIAL_VALUE_2026-12-18.md`。
