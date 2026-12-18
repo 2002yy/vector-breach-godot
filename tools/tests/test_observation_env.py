@@ -62,6 +62,14 @@ class ObservationMetricTests(unittest.TestCase):
         )
         self.assertGreater(regular_metrics["max_abs_turn_rate"], 0.5)
 
+    def test_fixation_segments_and_duration(self):
+        rates = [0.0, 0.0, 0.0, 0.0, 1.2, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, -0.8]
+        metrics = observation_metrics.view_smoothness(_synthetic_rows(rates))
+        self.assertEqual(metrics["fixation_segments"], 2)
+        self.assertAlmostEqual(metrics["longest_fixation_seconds"], 0.5, places=3)
+        self.assertAlmostEqual(metrics["mean_fixation_seconds"], 0.4, places=3)
+        self.assertGreater(metrics["fixation_fraction"], 0.0)
+
     def test_gaze_coverage_and_entropy(self):
         offsets = [0.0, 0.0, 0.2, -0.2, math.pi / 2.0, math.pi]
         coverage = observation_metrics.gaze_coverage(

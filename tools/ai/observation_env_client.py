@@ -24,6 +24,9 @@ OBSERVATION_CONTROLS = [
     "rule_no_scan",
     "rule_calm",
     "rule_alert",
+    "natural_calm",
+    "natural_balanced",
+    "natural_vigilant",
 ]
 
 

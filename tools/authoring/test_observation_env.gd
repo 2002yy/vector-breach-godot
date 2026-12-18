@@ -1,7 +1,8 @@
 extends SceneTree
-## R64-A P0 ObservationBehaviorEnv contract test: feature/observation schema,
+## R64-A ObservationBehaviorEnv contract test: feature/observation schema,
 ## deterministic rule baseline, memory freshness gating, LOS/FOV detection,
-## no-scan control sensitivity and optional manual yaw override.
+## no-scan control sensitivity, optional manual yaw override and P1 natural
+## attention candidates (determinism, profile habits, bounded smooth turns).
 
 const EnvScript = preload("res://scripts/training/ObservationBehaviorEnv.gd")
 
@@ -106,11 +107,108 @@ func _run() -> void:
 		final_threats.size() == 1 and bool((final_threats[0] as Dictionary).get("active", false)),
 		"threat is active by episode end"
 	)
+	# R64-A P1 natural attention candidates.
+	var natural_reset: Dictionary = env.call("reset", 64000, "corridor_flank", "natural_balanced")
+	var natural_obs: Dictionary = natural_reset.get("observation", {}) as Dictionary
+	var natural_info: Dictionary = natural_reset.get("info", {}) as Dictionary
+	_assert(not natural_obs.has("scenario"), "natural observation hides scenario label")
+	_assert(not natural_obs.has("control"), "natural observation hides control label")
+	_assert(
+		String(natural_info.get("attention_target", "")) == "route",
+		"natural starts on route attention"
+	)
+	var natural_a: Array = await _trajectory_yaws(env, 64000, "corridor_flank", "natural_balanced")
+	var natural_b: Array = await _trajectory_yaws(env, 64000, "corridor_flank", "natural_balanced")
+	var natural_diff := 0.0
+	for index in range(mini(natural_a.size(), natural_b.size())):
+		natural_diff = maxf(
+			natural_diff, absf(float(natural_a[index]) - float(natural_b[index]))
+		)
+	_assert(
+		natural_a.size() > 10 and natural_diff < 0.0001,
+		"natural trajectory deterministic (diff=%.5f)" % natural_diff
+	)
+	var natural_vs_rule := 0.0
+	for index in range(mini(natural_a.size(), yaws_a.size())):
+		natural_vs_rule = maxf(
+			natural_vs_rule, absf(float(natural_a[index]) - float(yaws_a[index]))
+		)
+	_assert(natural_vs_rule > 0.05, "natural attention differs from fixed sine baseline")
+	var calm_run: Dictionary = await _trajectory_details(
+		env, 64000, "corridor_flank", "natural_calm"
+	)
+	var vigilant_run: Dictionary = await _trajectory_details(
+		env, 64000, "corridor_flank", "natural_vigilant"
+	)
+	var calm_yaws: Array = calm_run.get("yaws", []) as Array
+	var vigilant_yaws: Array = vigilant_run.get("yaws", []) as Array
+	var profile_diff := 0.0
+	for index in range(mini(calm_yaws.size(), vigilant_yaws.size())):
+		profile_diff = maxf(
+			profile_diff, absf(float(calm_yaws[index]) - float(vigilant_yaws[index]))
+		)
+	_assert(profile_diff > 0.05, "calm and vigilant habits differ")
+	_assert(
+		float(calm_run.get("max_abs_rate", 99.0)) <= 2.8,
+		"calm turn rate stays bounded"
+	)
+	_assert(
+		float(vigilant_run.get("max_abs_rate", 99.0)) <= 4.3,
+		"vigilant turn rate stays bounded"
+	)
+	var memory_infos: Array = await _trajectory_infos(
+		env, 64000, "memory_fresh", "natural_balanced"
+	)
+	var saw_memory_attention := false
+	var legal_targets := ["route", "flank_left", "flank_right", "memory", "rear", "confirm"]
+	var targets_legal := true
+	for info_variant in memory_infos:
+		var row := info_variant as Dictionary
+		var target := String(row.get("attention_target", ""))
+		if not legal_targets.has(target):
+			targets_legal = false
+		if target == "memory":
+			saw_memory_attention = true
+	_assert(targets_legal, "attention targets use legal set")
+	_assert(saw_memory_attention, "fresh memory drives an attention target")
+	var stale_infos: Array = await _trajectory_infos(
+		env, 64000, "memory_stale", "natural_balanced"
+	)
+	var stale_memory := false
+	for info_variant in stale_infos:
+		if String((info_variant as Dictionary).get("attention_target", "")) == "memory":
+			stale_memory = true
+	_assert(not stale_memory, "expired memory does not create attention target")
 	env.queue_free()
 	print("OBSERVATION_ENV_TEST_OK checks=", _checks, " failures=", _failures.size())
 	for failure in _failures:
 		print("  FAIL ", failure)
 	quit(0 if _failures.is_empty() else 1)
+
+
+func _trajectory_details(env: Node3D, seed_value: int, scenario: String, control: String) -> Dictionary:
+	await env.call("reset", seed_value, scenario, control)
+	var yaws: Array = []
+	var max_abs_rate := 0.0
+	for _step_index in range(60):
+		var result: Dictionary = env.call("step")
+		var info: Dictionary = result.get("info", {}) as Dictionary
+		yaws.append(float(info.get("yaw", 0.0)))
+		max_abs_rate = maxf(max_abs_rate, absf(float(info.get("yaw_rate", 0.0))))
+		if bool(result.get("terminated", false)):
+			break
+	return {"yaws": yaws, "max_abs_rate": max_abs_rate}
+
+
+func _trajectory_infos(env: Node3D, seed_value: int, scenario: String, control: String) -> Array:
+	await env.call("reset", seed_value, scenario, control)
+	var infos: Array = []
+	for _step_index in range(60):
+		var result: Dictionary = env.call("step")
+		infos.append(result.get("info", {}) as Dictionary)
+		if bool(result.get("terminated", false)):
+			break
+	return infos
 
 
 func _trajectory_yaws(env: Node3D, seed_value: int, scenario: String, control: String) -> Array:

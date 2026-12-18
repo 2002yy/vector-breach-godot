@@ -386,6 +386,31 @@ pytest 38 passed、tooling gate 33 files/177 cases、ruff clean。证据
 `R64A_ATTENTION_OBSERVATION_2026-12-18.md`。下一步 R64-A P1 在规则侧实现事件/
 记忆时效驱动、停留/扫视与后向检查等自然观察候选，再决定是否值得引入 NN。
 
+R64-A P1 规则型自然观察与注意力（`r64a/p1-natural-attention`，2026-12-19，基线
+R64-A P0 #198 合并后的 main `9693412`；R63 冻结、保留默认关闭实验模型）：新增
+`scripts/ai/ObservationAttentionController.gd` 三层控制器（注意目标：路径/左右
+侧翼/合法记忆/交汇点左右扫视/开阔地后向检查/新发现确认；注意调度：非固定停留、
+记忆新鲜度衰减与复检、侧翼交替与未检查侧压力、事件驱动切换、路径回正；视角执行：
+minimum-jerk 平滑扫视与限速停留），不读场景名/未检测威胁。环境新增
+`natural_calm` / `natural_balanced` / `natural_vigilant` 三档性格习惯参数对照；
+`observation_metrics.py` 增加 fixation 段数/平均/最长时长连续性指标。最终留出
+（配置冻结后未见过的 seeds 84000–84019，20 seeds×9 场景，180 回合/对照，共 720
+回合 / 15.95 s）：任务成功 `rule_default` 60.0% → calm 75.6% / balanced **88.3%**
+/ vigilant 87.2%；周期集中度 0.522 → 0.442/0.393/0.375（idle 0.893 →
+0.452/0.384/0.488）；平均 fixation 时长 0.158 s → 0.394/0.405/0.323 s；占用方位
+箱 3.39 → 5.24/5.66/6.26；熵 0.433 → 0.578/0.607/0.643；rear_flank 0% → 100%，
+cover_peek 0% → 75/75/95%，random_mix 40% → 65/80/85%，memory_stale 0% →
+25/55/45%。短板：vigilant 走廊 60%（更快更宽仍会错过短暂窗口）、calm 交汇点
+55%（慢扫视警戒暴露）、calm/balanced cover_peek 75%。真实 Foundry Reforged `mid`
+路线 6 s 视角短片（自然 balanced vs 固定正弦）取证于
+`D:\AgentGamePipeline\evidence\r64a\p1\video\`。**仍不训练新神经网络、不改正式
+AI 默认配置、不导出试玩包**；下一步 R64-B 把自然观察作为正式游戏可选模式接入并
+验证实机表现/性能。测试：`test_observation_env.gd` 37 checks、
+`test_observation_env.py` 7 passed、回归选择集 39 passed、tooling gate 33 files/178
+cases、ruff/format/`git diff --check` clean。证据
+`D:\AgentGamePipeline\evidence\r64a\p1\holdout_natural_final.json`，见
+`R64A_P1_NATURAL_ATTENTION_2026-12-19.md`。
+
 R62-G 训练可信度修复与学习方向调整（`r62g/credibility-behavior`，2026-12-17，（`r62g/credibility-behavior`，2026-12-17，
 基线 `1ff40c1`，PR #192 已合并）：R62-C/D/E 文档加服务器时序缺陷历史标注
 （原始证据保留）。P0 `verify_timing_contract.py` 在 movement/real_map 真实

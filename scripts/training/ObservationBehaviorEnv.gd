@@ -1,4 +1,4 @@
-extends Node3D
+﻿extends Node3D
 ## R64-A P0 observation-behavior evaluation environment.
 ##
 ## Lightweight deterministic 2D/3D arena driven by the formal production
@@ -8,6 +8,7 @@ extends Node3D
 ## not train or integrate a neural network yet.
 
 const BotViewControlScript = preload("res://scripts/ai/BotViewControl.gd")
+const AttentionControllerScript = preload("res://scripts/ai/ObservationAttentionController.gd")
 
 const STEP_SECONDS := 0.1
 const DEFAULT_DURATION := 6.0
@@ -17,7 +18,13 @@ const FOV_DEGREES := 110.0
 const FOV_HALF_RADIANS := 0.959931
 const FEATURE_DIM := 24
 const OBSERVATION_CONTROLS := [
-	"rule_default", "rule_no_scan", "rule_calm", "rule_alert"
+	"rule_default",
+	"rule_no_scan",
+	"rule_calm",
+	"rule_alert",
+	"natural_calm",
+	"natural_balanced",
+	"natural_vigilant",
 ]
 const OBSERVATION_SCENARIOS := [
 	"corridor_flank",
@@ -32,6 +39,9 @@ const OBSERVATION_SCENARIOS := [
 ]
 
 var _view: RefCounted = BotViewControlScript.new()
+var _attention: RefCounted
+var _natural_control := false
+var _last_attention_target := ""
 var _bot: CharacterBody3D
 var _ready_done := false
 var _seed := 0
@@ -309,6 +319,8 @@ func reset(seed_value: int = 0, scenario: String = "", control: String = "rule_d
 		_ensure_bot()
 		_ready_done = true
 	_seed = int(seed_value)
+	_last_attention_target = ""
+	_natural_control = false
 	_scenario = scenario.strip_edges().to_lower()
 	if _scenario.is_empty():
 		_scenario = "corridor_flank"
@@ -346,9 +358,19 @@ func reset(seed_value: int = 0, scenario: String = "", control: String = "rule_d
 		_:
 			pass
 	_view.reset(_base_yaw)
+	if _control.begins_with("natural_"):
+		_natural_control = true
+		if _attention == null:
+			_attention = AttentionControllerScript.new()
+		_attention.configure(_control.trim_prefix("natural_"), _seed)
+		_attention.reset(_base_yaw)
+		_view.yaw = float(_attention.yaw)
+		_view.mode = "natural_route"
+		_last_attention_target = "route"
 	_bot.global_position = _waypoints[0]
-	_bot.rotation.y = _base_yaw
-	_view.yaw = _base_yaw
+	_bot.rotation.y = _view.yaw if _natural_control else _base_yaw
+	if not _natural_control:
+		_view.yaw = _base_yaw
 	return {
 		"observation": _observation(),
 		"info": _info(0.0),
@@ -375,12 +397,18 @@ func step(override_yaw: float = NAN) -> Dictionary:
 		_view.yaw = override_yaw
 		_bot.rotation.y = _view.yaw
 	elif _idle:
-		_view.idle(_base_yaw, dt)
+		if _natural_control:
+			_update_natural_view(dt)
+		else:
+			_view.idle(_base_yaw, dt)
 	else:
 		var move_direction := _update_bot_movement(dt)
 		if move_direction.length_squared() < 0.0001:
 			move_direction = _path_heading
-		_view.travel(move_direction, dt, _view_context())
+		if _natural_control:
+			_update_natural_view(dt)
+		else:
+			_view.travel(move_direction, dt, _view_context())
 	_bot.rotation.y = _view.yaw
 	_last_yaw_rate = wrapf(_view.yaw - yaw_before, -PI, PI) / dt
 	_sim_time = step_time
@@ -441,6 +469,34 @@ func _active_memory() -> Dictionary:
 				"ttl": float(event.get("ttl", 0.0)),
 			}
 	return best
+
+
+func _update_natural_view(dt: float) -> void:
+	var memory := _active_memory()
+	var memory_active := not memory.is_empty()
+	var age_ratio := 1.0
+	var memory_point := Vector3.ZERO
+	var memory_distance := 99.0
+	if memory_active:
+		memory_point = memory.get("position", Vector3.ZERO) as Vector3
+		var ttl := maxf(float(memory.get("ttl", 1.0)), 0.1)
+		age_ratio = clampf(float(memory.get("age", 0.0)) / ttl, 0.0, 1.0)
+		memory_distance = _bot.global_position.distance_to(memory_point)
+	var context := {
+		"path_yaw": _base_yaw if _idle else _path_yaw,
+		"space": {"space_class": _space_class, "junction": _junction},
+		"idle": _idle,
+		"memory_active": memory_active,
+		"memory_age_ratio": age_ratio,
+		"memory_point": memory_point,
+		"memory_distance": memory_distance,
+		"bot_position": _bot.global_position,
+		"detected_count": _detected_count(),
+	}
+	var result: Dictionary = _attention.update(dt, context)
+	_view.yaw = float(result.get("yaw", _view.yaw))
+	_last_attention_target = String(result.get("target_kind", "route"))
+	_view.mode = "natural_" + _last_attention_target
 
 
 func _view_context() -> Dictionary:
@@ -746,6 +802,7 @@ func _info(yaw_rate: float, newly_detected: Array = []) -> Dictionary:
 		"waypoint_index": _waypoint_index,
 		"idle": _idle,
 		"view_mode": String(_view.mode),
+		"attention_target": _last_attention_target,
 		"scan_enabled": bool(_view.scan_enabled),
 		"memory_active": not memory.is_empty(),
 		"memory": memory_info,
