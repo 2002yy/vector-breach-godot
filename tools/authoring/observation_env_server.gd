@@ -87,8 +87,12 @@ func _run() -> void:
 					String(dict.get("scenario", "")),
 					String(dict.get("control", "rule_default")),
 				)
-				result["ok"] = true
-				_send(result)
+				if result.has("error"):
+					result["ok"] = false
+					_send(result)
+				else:
+					result["ok"] = true
+					_send(result)
 			elif command == "step":
 				var result_step: Dictionary
 				if dict.has("yaw") and dict.get("yaw") != null:

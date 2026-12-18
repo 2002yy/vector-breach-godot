@@ -32,8 +32,20 @@ func _run() -> void:
 	_assert(features.size() == 24, "feature vector has 24 values")
 	_assert(not obs.has("threats"), "observation does not expose hidden threat list")
 	_assert(obs.has("memory_active"), "observation exposes memory activity")
-	_assert(String(obs.get("scenario", "")) == "corridor_flank", "scenario reported")
-	_assert(String(info.get("control", "")) == "rule_default", "control reported")
+	_assert(not obs.has("scenario"), "observation does not expose scenario label")
+	_assert(not obs.has("control"), "observation does not expose control label")
+	_assert(String(info.get("scenario", "")) == "corridor_flank", "scenario in info")
+	_assert(String(info.get("control", "")) == "rule_default", "control in info")
+	var bad_scenario: Dictionary = env.call("reset", 64000, "not_a_scenario", "rule_default")
+	_assert(
+		String(bad_scenario.get("error", "")) == "unsupported_scenario",
+		"invalid scenario is rejected"
+	)
+	var bad_control: Dictionary = env.call("reset", 64000, "corridor_flank", "not_a_control")
+	_assert(
+		String(bad_control.get("error", "")) == "unsupported_control",
+		"invalid control is rejected"
+	)
 	_assert(
 		JSON.stringify(first.get("observation", {})) == JSON.stringify(second.get("observation", {})),
 		"same seed reset is deterministic"

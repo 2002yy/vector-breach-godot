@@ -377,9 +377,11 @@ rule_alert(0.95/2.15) 40.0%/周期 0.787，无扫描对照 51.1%/周期 0.131/�
 cover_peek 默认 0% vs 无扫描 100%（机械扫描在短暂 LOS 窗口转向别处）、
 memory_fresh 注意获得 100% 延迟 0.1 s 而 memory_stale 0%（走廊内丢失侧向威胁）、
 idle 扫描不受 scan_enabled/习惯参数影响。
-**P0 只建规则基线和评估环境，不训练/引入神经网络、不改正式 AI、不导出。** 测试：
-`test_observation_env.gd` 22 checks、`test_observation_env.py` 5 passed、回归
-pytest 37 passed、tooling gate 33 files/176 cases、ruff clean。证据
+**P0 只建规则基线和评估环境，不训练/引入神经网络、不改正式 AI、不导出。**
+审查修正：观测移除 scenario/control 标签（仅 info 保留）、复核 24 维特征无隐藏
+威胁泄漏；非法场景/对照在环境与诊断脚本均被拒绝且按环境返回标签校验统计。测试：
+`test_observation_env.gd` 26 checks、`test_observation_env.py` 6 passed、回归
+pytest 38 passed、tooling gate 33 files/177 cases、ruff clean。证据
 `D:\AgentGamePipeline\evidence\r64a\p0\observation_baseline.json`，见
 `R64A_ATTENTION_OBSERVATION_2026-12-18.md`。下一步 R64-A P1 在规则侧实现事件/
 记忆时效驱动、停留/扫视与后向检查等自然观察候选，再决定是否值得引入 NN。

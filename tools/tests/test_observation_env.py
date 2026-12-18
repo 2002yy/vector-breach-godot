@@ -137,6 +137,41 @@ class ObservationMetricTests(unittest.TestCase):
         self.assertAlmostEqual(summary["task_success_rate"], 1.0 / 3.0, places=3)
 
 
+class ObservationDiagnosticCliTests(unittest.TestCase):
+    def test_rejects_unsupported_scenario_and_control(self):
+        import tempfile
+
+        script = ROOT / "tools" / "ai" / "diagnose_observation_behavior.py"
+        with tempfile.TemporaryDirectory() as tmp:
+            for flag, value in (
+                ("--scenarios", "corridor_flank,not_a_scenario"),
+                ("--controls", "rule_default,not_a_control"),
+            ):
+                with self.subTest(flag=flag):
+                    out = Path(tmp) / f"invalid-{flag.strip('-')}.json"
+                    result = subprocess.run(
+                        [
+                            sys.executable,
+                            "-X",
+                            "utf8",
+                            str(script),
+                            flag,
+                            value,
+                            "--out",
+                            str(out),
+                        ],
+                        capture_output=True,
+                        encoding="utf-8",
+                        errors="replace",
+                        timeout=60,
+                    )
+                    self.assertNotEqual(
+                        result.returncode, 0, result.stdout + result.stderr
+                    )
+                    self.assertIn("unsupported", result.stderr.lower())
+                    self.assertFalse(out.exists(), "invalid args must not run")
+
+
 class ObservationEnvGodotTests(unittest.TestCase):
     def test_observation_env_contract(self):
         candidates = [

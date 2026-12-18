@@ -46,6 +46,8 @@ def validate_observation(obs: dict) -> None:
             raise ValueError(f"non-numeric feature: {value!r}")
     if "threats" in obs:
         raise ValueError("observation must not expose hidden threats")
+    if "scenario" in obs or "control" in obs:
+        raise ValueError("observation must not expose experiment labels")
     if bool(obs.get("memory_active", False)) and not isinstance(
         obs.get("memory"), dict
     ):
@@ -57,6 +59,14 @@ def run_episode(
 ) -> dict:
     obs, info = client.reset(seed, scenario, control)
     validate_observation(obs)
+    actual_scenario = str(info.get("scenario", ""))
+    actual_control = str(info.get("control", ""))
+    if actual_scenario != scenario or actual_control != control:
+        raise ValueError(
+            "env returned different labels: "
+            f"requested=({scenario!r}, {control!r}) "
+            f"actual=({actual_scenario!r}, {actual_control!r})"
+        )
     rows = [info]
     steps = 0
     done = False
@@ -67,11 +77,23 @@ def run_episode(
         steps += 1
         done = bool(terminated or truncated)
     metrics = episode_metrics(rows)
-    metrics["scenario"] = scenario
-    metrics["control"] = control
+    metrics["scenario"] = actual_scenario
+    metrics["control"] = actual_control
     metrics["seed"] = seed
     metrics["steps"] = steps
     return metrics
+
+
+def _parse_label_list(raw: str, supported: list[str], flag: str) -> list[str]:
+    values = [item.strip() for item in raw.split(",") if item.strip()]
+    if not values:
+        raise ValueError(f"{flag} must name at least one value")
+    unknown = sorted(set(values) - set(supported))
+    if unknown:
+        raise ValueError(
+            f"{flag} has unsupported values {unknown}; supported={supported}"
+        )
+    return values
 
 
 def main() -> int:
@@ -82,9 +104,16 @@ def main() -> int:
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--tag", default="r64a-observation-baseline")
     args = parser.parse_args()
-    scenarios = [item.strip() for item in args.scenarios.split(",") if item.strip()]
-    seeds = [int(item.strip()) for item in args.seeds.split(",") if item.strip()]
-    controls = [item.strip() for item in args.controls.split(",") if item.strip()]
+    try:
+        scenarios = _parse_label_list(
+            args.scenarios, OBSERVATION_SCENARIOS, "--scenarios"
+        )
+        controls = _parse_label_list(args.controls, OBSERVATION_CONTROLS, "--controls")
+        seeds = [int(item.strip()) for item in args.seeds.split(",") if item.strip()]
+        if not seeds:
+            raise ValueError("--seeds must name at least one seed")
+    except ValueError as exc:
+        parser.error(str(exc))
     out = args.out.resolve()
     out.parent.mkdir(parents=True, exist_ok=True)
     port = free_port()

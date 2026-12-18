@@ -134,13 +134,19 @@
 
 ## 3. 测试与证据
 
-- 环境契约：`tools/authoring/test_observation_env.gd` **22 checks** 0 失败
-  （特征 schema、无隐藏威胁、确定性、无扫描对照轨迹差异、记忆新鲜/过期门控、
-  idle 保持、手动 yaw、终止时间、威胁信息）。
-- Python 单测：`tools/tests/test_observation_env.py` 5 passed（平滑度/周期性、
-  覆盖/熵、记忆延迟/过期、检测/警戒暴露/任务成功、Godot 契约）；包含 R63-C
-  回归选择集的 pytest 共 **37 passed**；tooling gate
-  `PYTHON_SUITES_OK gate=tooling files=33 cases=176`；ruff clean。
+- 审查修正（#198）：`_observation()` 移除 `scenario`/`control` 实验标签（仅在
+  `info` 中返回）；复核 24 维特征只来自当前视角/路径、空间类别、合法记忆与已检测
+  计数，不泄露未检测威胁。环境 `reset` 对非法场景/对照返回
+  `unsupported_scenario`/`unsupported_control`，服务器回 `ok=false`；诊断脚本在
+  启动服务器前拒绝 `--scenarios`/`--controls` 中不支持的值，并用环境 `info`
+  返回的实际标签校验与统计，避免静默回退误标。
+- 环境契约：`tools/authoring/test_observation_env.gd` **26 checks** 0 失败
+  （特征 schema、无隐藏威胁、无场景/对照标签、非法标签拒绝、确定性、无扫描
+  对照轨迹差异、记忆新鲜/过期门控、idle 保持、手动 yaw、终止时间、威胁信息）。
+- Python 单测：`tools/tests/test_observation_env.py` 6 passed（平滑度/周期性、
+  覆盖/熵、记忆延迟/过期、检测/警戒暴露/任务成功、非法 CLI 拒绝、Godot 契约）；
+  包含 R63-C 回归选择集的 pytest 共 **38 passed**；tooling gate
+  `PYTHON_SUITES_OK gate=tooling files=33 cases=177`；ruff clean。
 - 诊断运行：`py -X utf8 tools/ai/diagnose_observation_behavior.py`（持跨窗口锁）
   180 回合/4.33 s，无残留服务器；证据
   `D:\AgentGamePipeline\evidence\r64a\p0\observation_baseline.json`、

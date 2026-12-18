@@ -310,11 +310,15 @@ func reset(seed_value: int = 0, scenario: String = "", control: String = "rule_d
 		_ready_done = true
 	_seed = int(seed_value)
 	_scenario = scenario.strip_edges().to_lower()
-	if not OBSERVATION_SCENARIOS.has(_scenario):
+	if _scenario.is_empty():
 		_scenario = "corridor_flank"
+	if not OBSERVATION_SCENARIOS.has(_scenario):
+		return {"error": "unsupported_scenario", "scenario": _scenario}
 	_control = control.strip_edges().to_lower()
-	if not OBSERVATION_CONTROLS.has(_control):
+	if _control.is_empty():
 		_control = "rule_default"
+	if not OBSERVATION_CONTROLS.has(_control):
+		return {"error": "unsupported_control", "control": _control}
 	var rng := RandomNumberGenerator.new()
 	rng.seed = _seed * 2654435761 + 73
 	_configure_scenario(rng)
@@ -574,13 +578,14 @@ func _threat_info(threat: Dictionary) -> Dictionary:
 
 
 func _observation() -> Dictionary:
+	# Policy observations contain only legal bot-visible state. Experiment
+	# metadata (scenario/control labels) stays in info so a learned policy cannot
+	# infer hidden threat layouts from the evaluation case name.
 	var memory := _active_memory()
 	var features := _features()
 	return {
 		"features": features,
 		"feature_dim": FEATURE_DIM,
-		"scenario": _scenario,
-		"control": _control,
 		"space": {"space_class": _space_class, "junction": _junction},
 		"bot_position": [
 			snappedf(_bot.global_position.x, 0.001),
