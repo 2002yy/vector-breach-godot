@@ -14,7 +14,7 @@ extends SceneTree
 ## Usage:
 ##   godot --headless --fixed-fps 60 --path <repo> \
 ##     --script tools/authoring/probe_ai_perf.gd -- \
-##     <out.json> <level-id> <t_on|t_off> <ct_on|ct_off> <seed> <rounds> [decision_on]
+##     <out.json> <level-id> <t_on|t_off> <ct_on|ct_off> <seed> <rounds> [decision_on] [difficulty] [personality_mode] [personality] [weapon_preference] [local_avoidance_mode] [observation_mode]
 
 const AiProfile = preload("res://scripts/ai/AiProfile.gd")
 const MAX_WALL_SECONDS := 1100
@@ -28,6 +28,9 @@ var _current: Dictionary = {}
 var _last_frame_usec := 0
 var _frame_usecs: Array[int] = []
 var _started := 0
+var _view_sample_counter := 0
+var _view_trackers: Dictionary = {}
+var _view_totals: Dictionary = {}
 
 
 func _initialize() -> void:
@@ -54,6 +57,7 @@ func _run() -> void:
 	if args.size() > 10 and not String(args[10]).is_empty():
 		weapon_preference = Array(String(args[10]).split(",", false))
 	var local_avoidance_mode: String = args[11] if args.size() > 11 else "improved"
+	var observation_mode: String = args[12] if args.size() > 12 else "off"
 	Engine.physics_ticks_per_second = 60
 	_started = Time.get_ticks_msec()
 	_game = root.get_node("GameState")
@@ -67,6 +71,7 @@ func _run() -> void:
 	_game.set("bot_personality", personality)
 	_game.set("bot_weapon_preference", weapon_preference)
 	_game.set("local_avoidance_mode", local_avoidance_mode)
+	_game.set("bot_observation_mode", observation_mode)
 	AiProfile.enabled = true
 	AiProfile.reset()
 
@@ -110,6 +115,7 @@ func _run() -> void:
 			if not _current.is_empty():
 				_frame_usecs.append(delta_usec)
 		_last_frame_usec = now
+		_sample_view_tracking(1.0 / 60.0)
 		if Time.get_ticks_msec() - _started > MAX_WALL_SECONDS * 1000:
 			_current["stopped_by_wall_limit"] = true
 			break
@@ -133,6 +139,7 @@ func _run() -> void:
 		"personality": personality,
 		"weapon_preference": weapon_preference,
 		"local_avoidance_mode": local_avoidance_mode,
+		"observation_mode": observation_mode,
 		"rounds_requested": max_rounds,
 		"rounds": _rounds,
 	}
@@ -156,6 +163,18 @@ func _begin_round_record() -> void:
 	AiProfile.reset()
 	_frame_usecs.clear()
 	_last_frame_usec = 0
+	_view_sample_counter = 0
+	_view_trackers.clear()
+	_view_totals = {
+		"samples": 0,
+		"abs_rate_sum": 0.0,
+		"max_abs_rate": 0.0,
+		"fixation_samples": 0,
+		"reversals": 0,
+		"mode_counts": {},
+		"target_counts": {},
+		"style_samples": {},
+	}
 	_current = {
 		"serial": int(_round_manager.get("round_serial")),
 		"frame_count": 0,
@@ -165,6 +184,123 @@ func _begin_round_record() -> void:
 			"by_team": {"T": {}, "CT": {}},
 			"by_shooter": {},
 		},
+	}
+
+
+func _sample_view_tracking(_physics_delta: float) -> void:
+	if _current.is_empty():
+		return
+	_view_sample_counter += 1
+	if _view_sample_counter % 6 != 0:
+		return
+	var sample_dt := 0.1
+	for node in get_nodes_in_group("combat_actors"):
+		var brain := node.get_node_or_null("TacticalBotBrain")
+		if brain == null or not bool(brain.get("enabled")) or bool(node.get("is_dead")):
+			continue
+		var view: Variant = brain.get("_view")
+		if view == null:
+			continue
+		var actor_id := node.get_instance_id()
+		var yaw := float(view.yaw)
+		var mode := String(view.mode)
+		var target := String(view.attention_target)
+		var style := String(view.observation_style)
+		if style.is_empty():
+			style = "classic"
+		if not _view_trackers.has(actor_id):
+			_view_trackers[actor_id] = {
+				"prev_yaw": yaw,
+				"last_sign": 0,
+				"fixation_streak": 0,
+				"samples": 0,
+			}
+			continue
+		var mode_counts: Dictionary = _view_totals["mode_counts"] as Dictionary
+		mode_counts[mode] = int(mode_counts.get(mode, 0)) + 1
+		var target_counts: Dictionary = _view_totals["target_counts"] as Dictionary
+		var target_key := target if not target.is_empty() else mode
+		target_counts[target_key] = int(target_counts.get(target_key, 0)) + 1
+		var style_samples: Dictionary = _view_totals["style_samples"] as Dictionary
+		style_samples[style] = int(style_samples.get(style, 0)) + 1
+		var tracker: Dictionary = _view_trackers[actor_id] as Dictionary
+		var previous_yaw := float(tracker.get("prev_yaw", yaw))
+		var change := wrapf(yaw - previous_yaw, -PI, PI)
+		var abs_rate := absf(change) / sample_dt
+		tracker["prev_yaw"] = yaw
+		tracker["samples"] = int(tracker.get("samples", 0)) + 1
+		_view_totals["samples"] = int(_view_totals.get("samples", 0)) + 1
+		_view_totals["abs_rate_sum"] = float(_view_totals.get("abs_rate_sum", 0.0)) + abs_rate
+		_view_totals["max_abs_rate"] = maxf(
+			float(_view_totals.get("max_abs_rate", 0.0)), abs_rate
+		)
+		var sign_value := 0
+		if abs_rate > 0.05:
+			sign_value = 1 if change > 0.0 else -1
+		if sign_value != 0:
+			var last_sign := int(tracker.get("last_sign", 0))
+			if last_sign != 0 and sign_value != last_sign:
+				_view_totals["reversals"] = int(_view_totals.get("reversals", 0)) + 1
+			tracker["last_sign"] = sign_value
+		if abs_rate < 0.08:
+			_view_totals["fixation_samples"] = int(_view_totals.get("fixation_samples", 0)) + 1
+			tracker["fixation_streak"] = int(tracker.get("fixation_streak", 0)) + 1
+		elif int(tracker.get("fixation_streak", 0)) > 0:
+			_close_fixation_segment(tracker)
+	# Open fixation segments are closed when the round summary is built.
+
+
+func _close_fixation_segment(tracker: Dictionary) -> void:
+	var streak := int(tracker.get("fixation_streak", 0))
+	if streak <= 0:
+		return
+	tracker["fixation_streak"] = 0
+	var segments: Array = _view_totals.get("fixation_segment_seconds", []) as Array
+	segments.append(float(streak) * 0.1)
+	_view_totals["fixation_segment_seconds"] = segments
+
+
+func _view_continuity_summary() -> Dictionary:
+	for tracker_variant in _view_trackers.values():
+		_close_fixation_segment(tracker_variant as Dictionary)
+	var segments: Array = _view_totals.get("fixation_segment_seconds", []) as Array
+	var segment_total := 0.0
+	var longest := 0.0
+	for value in segments:
+		segment_total += float(value)
+		longest = maxf(longest, float(value))
+	var samples := int(_view_totals.get("samples", 0))
+	var duration := float(samples) * 0.1
+	var mode_fraction := {}
+	var mode_counts: Dictionary = _view_totals.get("mode_counts", {}) as Dictionary
+	for key in mode_counts:
+		mode_fraction[key] = snappedf(float(mode_counts[key]) / maxf(1.0, float(samples)), 0.001)
+	var target_fraction := {}
+	var target_counts: Dictionary = _view_totals.get("target_counts", {}) as Dictionary
+	for key in target_counts:
+		target_fraction[key] = snappedf(float(target_counts[key]) / maxf(1.0, float(samples)), 0.001)
+	return {
+		"bots": _view_trackers.size(),
+		"samples": samples,
+		"sample_hz": 10.0,
+		"mean_abs_turn_rate": snappedf(
+			float(_view_totals.get("abs_rate_sum", 0.0)) / maxf(1.0, float(samples)), 0.001
+		),
+		"max_abs_turn_rate": snappedf(float(_view_totals.get("max_abs_rate", 0.0)), 0.001),
+		"fixation_fraction": snappedf(
+			float(_view_totals.get("fixation_samples", 0)) / maxf(1.0, float(samples)), 0.001
+		),
+		"fixation_segments": segments.size(),
+		"mean_fixation_seconds": snappedf(
+			segment_total / maxf(1.0, float(segments.size())), 0.001
+		),
+		"longest_fixation_seconds": snappedf(longest, 0.001),
+		"direction_reversals_per_second": snappedf(
+			float(_view_totals.get("reversals", 0)) / maxf(0.1, duration), 0.001
+		),
+		"mode_fraction": mode_fraction,
+		"target_fraction": target_fraction,
+		"style_samples": (_view_totals.get("style_samples", {}) as Dictionary).duplicate(true),
 	}
 
 
@@ -258,6 +394,7 @@ func _on_round_ended(winner: String, reason: String) -> void:
 	_current["bomb_site"] = String(_round_manager.get("bomb_site"))
 	_current["time_left"] = snappedf(float(_round_manager.get("time_remaining")), 0.1)
 	_current["frame_stats"] = _frame_stats()
+	_current["view_continuity"] = _view_continuity_summary()
 	_current["ai_counters"] = ai_profile.get("counters", {})
 	_current["ai_timers_ms"] = timers_ms
 	_current["ai_samples"] = ai_profile.get("samples", {})
@@ -286,6 +423,9 @@ func _on_round_ended(winner: String, reason: String) -> void:
 			"actual_aim_acquisition_time": float(brain.get("aim_acquisition_time")),
 			"actual_aim_tracking_time": float(brain.get("aim_tracking_time")),
 			"actual_recoil_compensation": float(brain.get("recoil_compensation")),
+			"observation_style": String(snap.get("observation_style", "")),
+			"attention_target": String(snap.get("attention_target", "")),
+			"view_mode": String(snap.get("view_mode", "")),
 			"plan_stale_count": int(snap.get("plan_stale_count", 0)),
 			"blocked_point_marks": int(snap.get("blocked_point_marks", 0)),
 			"blocked_point_expiries": int(snap.get("blocked_point_expiries", 0)),

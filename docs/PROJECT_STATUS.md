@@ -416,6 +416,31 @@ clean。证据 `D:\AgentGamePipeline\evidence\r64a\p1\holdout_natural_fixed.json
 （修复后最终；修复前 `holdout_natural_final.json` 保留），见
 `R64A_P1_NATURAL_ATTENTION_2026-12-19.md`。
 
+R64-B 自然观察接入正式游戏可选模式（`r64b/formal-observation-mode`，2026-12-19，
+基线 R64-A P1 #199 合并后的 main `d892f16`；R63 冻结；默认经典 AI 不变）：新增
+`bot_observation_mode`（默认 `off`）贯通 `GameState` / `UserSettings [ai]
+observation_mode` / `StartMenu`（关闭、跟随性格、自然·平静/均衡/警觉）；
+`BotProfile` 新增观察模式与风格解析，`auto` 复用现有性格映射（谨慎→平静、突击→
+警觉、协作/中性→均衡），避免重复配置。`BotViewControl` 保持单 owner：自然模式
+接管 travel/idle，`look_at` 战斗瞄准最高优先并在结束后 `sync_yaw` 连续接回；
+`TacticalBotBrain._view_context` 提供合法空间与记忆时效；自然模式静止存活时兜底
+idle 观察，战斗目标优先标志阻止 RETREAT 等路径覆盖瞄准。测试：`TacticalBotTests`
+58 PASS（含观察风格映射、自动性格、移动/任务、合法侧翼感知、静止观察、战斗瞄准
+优先）、`MainStateFlowTests` 53 PASS（UI/持久化/非法回退）、MatchLifecycle 13、
+Gatehouse 6、TacticalBomb 29、R64-A 环境契约 42 checks、Python 选择集 39 passed、
+tooling gate 33 files/178 cases、ruff/format/`git diff --check` clean。三图同配置
+A/B（经典 t_off/ct_off/decision_off、normal、无性格、seed1、每格 1 回合，off vs
+balanced，共 6 回合）：planted 均 1/3，balanced T/CT 1/2 vs off 2/1，真实执行
+失败均 0；帧均值/P95/P99 3.417/6.633/9.911 vs 4.102/7.899/11.927 ms（小样本，
+不作性能优化结论，仅确认无回退）；视角平均/最大角速度 1.024/5.866 vs
+1.460/15.585 rad/s、fixation 占比 .434→.485、自然目标占比 route .78 / 侧翼合计
+.107 / rear .041 / memory .039。真实 Dustline Depths 5v5 第一人称观战录像
+（off/balanced 同配置 seed1，8 s 实际对局，裁掉加载）取证于
+`D:\AgentGamePipeline\evidence\r64b\video\`。**不改默认 AI、不训练神经网络、不导出
+试玩包**；下一步 R65 团队决策与协作，R66 难度/性格/体验校准。证据
+`D:\AgentGamePipeline\evidence\r64b\`，见
+`R64B_FORMAL_OBSERVATION_2026-12-19.md`。
+
 R62-G 训练可信度修复与学习方向调整（`r62g/credibility-behavior`，2026-12-17，（`r62g/credibility-behavior`，2026-12-17，
 基线 `1ff40c1`，PR #192 已合并）：R62-C/D/E 文档加服务器时序缺陷历史标注
 （原始证据保留）。P0 `verify_timing_contract.py` 在 movement/real_map 真实

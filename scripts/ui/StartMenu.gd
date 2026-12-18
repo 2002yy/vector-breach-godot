@@ -25,6 +25,7 @@ var _friendly_rule_note: Label
 var _ai_mode_select: OptionButton
 var _bot_difficulty_select: OptionButton
 var _bot_personality_select: OptionButton
+var _bot_observation_select: OptionButton
 var _loading_active := false
 
 const AI_MODE_OPTIONS := [
@@ -40,6 +41,13 @@ const BOT_PERSONALITY_OPTIONS := [
 	["fixed:cautious", "固定 · 谨慎"],
 	["fixed:cooperative", "固定 · 协作"],
 	["mixed", "混合阵容（每名 AI 按种子确定性分配）"],
+]
+const BOT_OBSERVATION_OPTIONS := [
+	["off", "关闭（经典固定扫描）"],
+	["auto", "跟随性格（自动）"],
+	["calm", "自然 · 平静"],
+	["balanced", "自然 · 均衡"],
+	["vigilant", "自然 · 警觉"],
 ]
 
 @onready var title_label: Label = $MenuPanel/Margin/VBox/Title
@@ -209,7 +217,13 @@ func _create_settings_panel() -> void:
 	_bot_personality_select = _add_ai_option_row(
 		margin.get_child(0), "AI 性格", "BotPersonality", BOT_PERSONALITY_OPTIONS
 	)
-	for control in [_ai_mode_select, _bot_difficulty_select, _bot_personality_select]:
+	_bot_observation_select = _add_ai_option_row(
+		margin.get_child(0), "AI 观察风格", "BotObservation", BOT_OBSERVATION_OPTIONS
+	)
+	for control in [
+		_ai_mode_select, _bot_difficulty_select, _bot_personality_select,
+		_bot_observation_select,
+	]:
 		control.item_selected.connect(func(_index: int) -> void: _emit_settings())
 	var ai_hint := Label.new()
 	ai_hint.name = "AiSettingsHint"
@@ -218,7 +232,8 @@ func _create_settings_panel() -> void:
 	ai_hint.text = (
 		"经典 AI 保留原有固定分工；新 AI 可选团队脑、效用决策或两者同开。\n"
 		+ "难度与性格对双方 AI 生效；混合阵容让每名 AI 按对局种子确定性分配性格，\n"
-		+ "难度、性格与武器分工相互独立；不改变血量、伤害、移动物理与视野规则。"
+		+ "观察风格默认关闭经典扫描；跟随性格按谨慎/突击/协作映射平静/警觉/均衡，\n"
+		+ "也可单独指定；难度、性格、观察风格与武器分工相互独立；不改变血量、伤害、移动物理与视野规则。"
 	)
 	margin.get_child(0).add_child(ai_hint)
 	var close_button := Button.new()
@@ -472,6 +487,12 @@ func _load_settings_controls(snapshot: Dictionary) -> void:
 	_select_option_by_id(
 		_bot_personality_select, BOT_PERSONALITY_OPTIONS, personality_id, 0
 	)
+	_select_option_by_id(
+		_bot_observation_select,
+		BOT_OBSERVATION_OPTIONS,
+		String(snapshot.get("bot_observation_mode", "off")),
+		0
+	)
 	_update_setting_labels()
 
 
@@ -515,6 +536,9 @@ func _emit_settings() -> void:
 		),
 		"bot_personality_mode": personality_mode,
 		"bot_personality": personality,
+		"bot_observation_mode": String(
+			BOT_OBSERVATION_OPTIONS[_bot_observation_select.selected][0]
+		),
 	}
 	_update_setting_labels()
 	settings_changed.emit(snapshot)

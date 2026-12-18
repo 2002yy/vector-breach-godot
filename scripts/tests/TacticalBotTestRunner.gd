@@ -30,6 +30,7 @@ func _ready() -> void:
 	await _run_test("map_semantics_extracts_space", _test_map_semantics_space)
 	await _run_test("map_semantics_floor_and_static_cache", _test_map_semantics_cache)
 	await _run_test("view_attention_uses_space_and_intel", _test_view_attention_uses_space)
+	await _run_test("natural_observation_mode_bridge_and_priority", _test_natural_observation_mode)
 	await _run_test("temporary_recovery_blockers_do_not_become_unreachable", _test_temporary_recovery_blockers)
 	await _run_test("multirate_schedule_staggers_perception_and_decision", _test_multirate_schedule)
 	await _run_test("schedule_emergency_events_and_real_time_timers", _test_schedule_emergency_and_timers)
@@ -409,6 +410,228 @@ func _test_view_attention_uses_space() -> void:
 	attended /= 180.0
 	_assert_true(absf(attended) > 0.6, "legal intel biases the travel view toward the known point")
 	await _cleanup_fixture(fixture)
+
+
+func _test_natural_observation_mode() -> void:
+	_assert_equal(
+		String(BotProfile.build().get("observation_style", "")), "classic",
+		"default profile keeps classic view observation"
+	)
+	_assert_equal(
+		String(BotProfile.build("normal", "fixed", "cautious", 1, "a").get("observation_style", "")),
+		"classic", "off observation mode keeps classic even with personality"
+	)
+	_assert_equal(
+		String(BotProfile.build("normal", "fixed", "cautious", 1, "a", [], "auto").get("observation_style", "")),
+		"calm", "auto maps cautious personality to calm observation"
+	)
+	_assert_equal(
+		String(BotProfile.build("normal", "fixed", "assault", 1, "a", [], "auto").get("observation_style", "")),
+		"vigilant", "auto maps assault personality to vigilant observation"
+	)
+	_assert_equal(
+		String(BotProfile.build("normal", "fixed", "cooperative", 1, "a", [], "auto").get("observation_style", "")),
+		"balanced", "auto maps cooperative personality to balanced observation"
+	)
+	_assert_equal(
+		String(BotProfile.build("normal", "off", "assault", 1, "a", [], "auto").get("observation_style", "")),
+		"balanced", "auto neutral personality maps to balanced observation"
+	)
+	_assert_equal(
+		String(BotProfile.build("normal", "fixed", "cautious", 1, "a", [], "vigilant").get("observation_style", "")),
+		"vigilant", "explicit observation style overrides personality mapping"
+	)
+	_assert_equal(
+		String(BotProfile.build("normal", "off", "assault", 1, "a", [], "invalid").get("observation_style", "")),
+		"classic", "invalid observation mode falls back to classic"
+	)
+	var fixture := await _make_fixture()
+	var actor := fixture.actor as CharacterBody3D
+	actor.call("configure_from_record", {
+		"name": "自然观察测试", "team": "T", "aiEnabled": true, "aiCombatEnabled": false,
+		"aiObservationMode": "balanced",
+	})
+	var brain: Node = actor.get_node("TacticalBotBrain")
+	var snapshot: Dictionary = brain.call("get_snapshot") as Dictionary
+	_assert_equal(String(snapshot.get("observation_style", "")), "balanced", "brain applies natural observation style")
+	_assert_equal(
+		String((brain.get("bot_profile") as Dictionary).get("observation_style", "")),
+		"balanced", "profile exposes applied observation style"
+	)
+	var view = brain.get("_view")
+	view.reset(0.0)
+	var previous_yaw := float(view.yaw)
+	var peak_rate := 0.0
+	for _i in range(120):
+		view.travel(Vector3(1, 0, 0), 1.0 / 60.0, {
+			"space": {"space_class": "room", "junction": false},
+			"bot_position": actor.global_position,
+			"memory_active": false,
+		})
+		var current_yaw := float(view.yaw)
+		peak_rate = maxf(peak_rate, absf(wrapf(current_yaw - previous_yaw, -PI, PI)) * 60.0)
+		previous_yaw = current_yaw
+	_assert_true(peak_rate <= 3.6 + 0.01, "natural balanced travel respects max turn rate (%.3f)" % peak_rate)
+	_assert_equal(String(view.mode), "travel", "natural travel keeps travel mode")
+	var target := actor.global_position + Vector3(0, 0, 10)
+	for _i in range(30):
+		view.look_at(target, 1.0 / 60.0, 0.1)
+	_assert_equal(String(view.mode), "combat", "combat aim owns view while active")
+	var aim_yaw := float(view.yaw)
+	previous_yaw = aim_yaw
+	peak_rate = 0.0
+	for _i in range(30):
+		view.travel(Vector3(1, 0, 0), 1.0 / 60.0, {
+			"space": {"space_class": "room", "junction": false},
+			"bot_position": actor.global_position,
+			"memory_active": false,
+		})
+		var current_yaw := float(view.yaw)
+		peak_rate = maxf(peak_rate, absf(wrapf(current_yaw - previous_yaw, -PI, PI)) * 60.0)
+		previous_yaw = current_yaw
+	_assert_true(peak_rate <= 3.6 + 0.01, "travel resumes smoothly after combat aim (%.3f)" % peak_rate)
+	_assert_true(
+		absf(wrapf(previous_yaw - aim_yaw, -PI, PI)) > 0.01,
+		"natural observation resumes after combat aim"
+	)
+	await _cleanup_fixture(fixture)
+	# Default profile remains classic with no observation controller.
+	var classic_fixture := await _make_fixture()
+	var classic_actor := classic_fixture.actor as CharacterBody3D
+	classic_actor.call("configure_from_record", {
+		"name": "经典观察测试", "team": "T", "aiEnabled": true, "aiCombatEnabled": false,
+	})
+	var classic_snap: Dictionary = classic_actor.get_node("TacticalBotBrain").call("get_snapshot") as Dictionary
+	_assert_equal(String(classic_snap.get("observation_style", "")), "", "default brain keeps classic view style")
+	await _cleanup_fixture(classic_fixture)
+	# Natural observation keeps scanning while stationary; classic stays still.
+	var idle_fixture := await _make_fixture()
+	var idle_actor := idle_fixture.actor as CharacterBody3D
+	idle_actor.call("configure_from_record", {
+		"name": "自然待机测试", "team": "T", "aiEnabled": true, "aiCombatEnabled": false,
+		"aiObservationMode": "balanced",
+	})
+	RoundManager.set_live()
+	var idle_brain: Node = idle_actor.get_node("TacticalBotBrain")
+	var start_yaw := float(idle_actor.rotation.y)
+	var max_idle_rate := 0.0
+	var previous_idle_yaw := start_yaw
+	for _i in range(120):
+		await get_tree().physics_frame
+		var current_idle_yaw := float(idle_actor.rotation.y)
+		max_idle_rate = maxf(
+			max_idle_rate, absf(wrapf(current_idle_yaw - previous_idle_yaw, -PI, PI)) * 60.0
+		)
+		previous_idle_yaw = current_idle_yaw
+	_assert_true(
+		absf(wrapf(previous_idle_yaw - start_yaw, -PI, PI)) > 0.05,
+		"natural observation keeps scanning while stationary"
+	)
+	_assert_true(max_idle_rate <= 3.6 + 0.01, "stationary natural observation respects turn-rate cap")
+	_assert_equal(
+		String((idle_brain.call("get_snapshot") as Dictionary).get("view_mode", "")),
+		"idle", "stationary natural observation reports idle mode"
+	)
+	await _cleanup_fixture(idle_fixture)
+	# Movement and task execution remain independent from the observation style.
+	var move_fixture := await _make_fixture()
+	var move_actor := move_fixture.actor as CharacterBody3D
+	move_actor.global_position = Vector3(0.0, 1.15, 6.0)
+	move_actor.call("configure_from_record", {
+		"name": "自然移动任务测试", "team": "T", "aiEnabled": true, "aiCombatEnabled": false,
+		"aiObservationMode": "balanced",
+		"navigationGraph": {
+			"points": [[0, 1.15, 6], [0, 1.15, 3], [0, 1.15, 0], [0, 1.15, -3]],
+			"links": [[0, 1], [1, 2], [2, 3]],
+		},
+	})
+	RoundManager.set_live()
+	var move_brain: Node = move_actor.get_node("TacticalBotBrain")
+	move_brain.call("configure_objective", "support", Vector3(0, 1.15, -3))
+	var move_start := move_actor.global_position
+	for _i in range(120):
+		await get_tree().physics_frame
+	var move_snap: Dictionary = move_brain.call("get_snapshot") as Dictionary
+	_assert_true(
+		move_actor.global_position.distance_to(move_start) > 0.8,
+		"natural observation does not block task movement"
+	)
+	_assert_true(
+		String(move_snap.get("view_mode", "")) in ["travel", "idle"],
+		"natural observation keeps non-combat view mode during task movement"
+	)
+	_assert_true(
+		String(move_snap.get("attention_target", "")) in [
+			"route", "flank_left", "flank_right", "memory", "rear", "confirm"
+		],
+		"natural observation exposes a legal attention target during movement"
+	)
+	_assert_true(
+		(move_snap.get("execution_failures", {}) as Dictionary).is_empty(),
+		"natural observation does not create task execution failures"
+	)
+	await _cleanup_fixture(move_fixture)
+	# Auto observation style integrates with the existing personality system.
+	var auto_fixture := await _make_fixture()
+	var auto_actor := auto_fixture.actor as CharacterBody3D
+	auto_actor.call("configure_from_record", {
+		"name": "自动观察性格", "team": "T", "aiEnabled": true, "aiCombatEnabled": false,
+		"aiPersonalityMode": "fixed", "aiPersonality": "cautious",
+		"aiObservationMode": "auto",
+	})
+	var auto_snap: Dictionary = auto_actor.get_node("TacticalBotBrain").call("get_snapshot") as Dictionary
+	_assert_equal(
+		String(auto_snap.get("observation_style", "")), "calm",
+		"auto observation maps cautious personality to calm"
+	)
+	await _cleanup_fixture(auto_fixture)
+	# Natural observation integrates with legal perception: flank check sees an enemy.
+	var sight_fixture := await _make_fixture()
+	var sight_actor := sight_fixture.actor as CharacterBody3D
+	var sight_player := sight_fixture.player as CharacterBody3D
+	GameState.player_team = "CT"
+	sight_actor.call("configure_from_record", {
+		"name": "自然感知测试", "team": "T", "aiEnabled": true, "aiCombatEnabled": true,
+		"aiObservationMode": "balanced",
+	})
+	RoundManager.set_live()
+	sight_actor.rotation.y = -PI * 0.5
+	var sight_brain: Node = sight_actor.get_node("TacticalBotBrain")
+	sight_brain.set("move_speed", 1.5)
+	sight_brain.call("configure_objective", "support", Vector3(20.0, 1.15, 6.0), "A")
+	sight_player.global_position = Vector3(5.0, 1.05, 16.0)
+	var sight_seen := false
+	for _i in range(260):
+		await get_tree().physics_frame
+		if bool((sight_brain.get("_perception") as Object).get("visible")):
+			sight_seen = true
+			break
+	_assert_true(sight_seen, "natural flank observation finds a side enemy through legal perception")
+	await _cleanup_fixture(sight_fixture)
+	# Combat aim priority in the real brain tick: visible enemy keeps combat aim.
+	var combat_fixture := await _make_fixture()
+	var combat_actor := combat_fixture.actor as CharacterBody3D
+	var combat_player := combat_fixture.player as CharacterBody3D
+	GameState.player_team = "CT"
+	combat_player.global_position = Vector3(0.0, 1.05, 0.0)
+	combat_actor.global_position = Vector3(0.0, 1.15, 8.0)
+	combat_actor.call("configure_from_record", {
+		"name": "自然战斗测试", "team": "T", "aiEnabled": true, "aiCombatEnabled": true,
+		"aiObservationMode": "balanced", "aiReactionTime": 0.05, "aiAimAcquisitionTime": 0.05,
+	})
+	RoundManager.set_live()
+	var combat_brain: Node = combat_actor.get_node("TacticalBotBrain")
+	for _i in range(25):
+		await get_tree().physics_frame
+	var combat_snap: Dictionary = combat_brain.call("get_snapshot") as Dictionary
+	_assert_equal(String(combat_snap.get("observation_style", "")), "balanced", "combat keeps natural style")
+	_assert_true(
+		String(combat_snap.get("state", "")) in ["ACQUIRE", "ENGAGE"],
+		"visible enemy triggers combat state"
+	)
+	_assert_equal(String(combat_snap.get("view_mode", "")), "combat", "combat aim owns view during acquire/engage")
+	_assert_equal(String(combat_snap.get("attention_target", "")), "", "combat aim clears observation target")
+	await _cleanup_fixture(combat_fixture)
 
 
 func _test_temporary_recovery_blockers() -> void:
