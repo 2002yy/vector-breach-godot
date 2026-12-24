@@ -354,6 +354,19 @@ func _new_team_plan_diag() -> Dictionary:
 	}
 
 
+func _team_profile_summary(brain: Node) -> Dictionary:
+	var profile: Dictionary = brain.get("bot_profile") as Dictionary
+	return {
+		"difficulty": String(profile.get("difficulty", "")),
+		"personality": String(profile.get("personality", "neutral")),
+		"personality_mode": String(profile.get("personality_mode", "off")),
+		"aggression": float(profile.get("aggression", 0.5)),
+		"patience": float(profile.get("patience", 0.5)),
+		"teamwork": float(profile.get("teamwork", 0.5)),
+		"observation_style": String(profile.get("observation_style", "")),
+	}
+
+
 func _compact_orders(orders: Dictionary) -> Dictionary:
 	var out := {}
 	for id in orders:
@@ -475,15 +488,13 @@ func _sample_team_diagnostics() -> void:
 					transition["ct_retake_count"] = retake_count
 					transition["ct_save_count"] = save_count
 		if team == "T":
-			var has_living_plant_order := false
-			for id in orders:
-				if (
-					(alive_by_team["T"] as Dictionary).has(int(id))
-					and String((orders[id] as Dictionary).get("role", "")) == "plant"
-				):
-					has_living_plant_order = true
+			var carrier_missing_plant_order := false
+			for carrier_id in alive_carriers["T"] as Array:
+				var carrier_order: Dictionary = orders.get(int(carrier_id), {}) as Dictionary
+				if String(carrier_order.get("role", "")) != "plant":
+					carrier_missing_plant_order = true
 					break
-			if not (alive_carriers["T"] as Array).is_empty() and not has_living_plant_order:
+			if carrier_missing_plant_order:
 				_team_diag["carrier_without_plant_order_samples"] = (
 					int(_team_diag.get("carrier_without_plant_order_samples", 0)) + 1
 				)
@@ -500,6 +511,7 @@ func _sample_team_diagnostics() -> void:
 			stats = {
 				"team": team,
 				"name": String(node.get("display_name")),
+				"profile": _team_profile_summary(brain),
 				"samples": 0,
 				"order_active_samples": 0,
 				"order_inactive_samples": 0,
@@ -677,6 +689,7 @@ func _on_round_ended(winner: String, reason: String) -> void:
 	_current["team_diagnostics"] = _team_diag.duplicate(true)
 	var combat_by_shooter: Dictionary = (_current.get("combat", {}) as Dictionary).get("by_shooter", {}) as Dictionary
 	var bots: Array = []
+	var emitted_stat_ids := {}
 	for node in get_nodes_in_group("combat_actors"):
 		var brain := node.get_node_or_null("TacticalBotBrain")
 		if brain == null or not bool(brain.get("enabled")):
@@ -685,7 +698,10 @@ func _on_round_ended(winner: String, reason: String) -> void:
 		var bot_name := String(node.get("display_name"))
 		var bot_team := String(node.get("team"))
 		var bot_combat: Dictionary = combat_by_shooter.get("%s|%s" % [bot_name, bot_team], {}) as Dictionary
-		var team_stats: Dictionary = _team_bot_stats.get(node.get_instance_id(), {}) as Dictionary
+		var actor_id := node.get_instance_id()
+		var team_stats: Dictionary = _team_bot_stats.get(actor_id, {}) as Dictionary
+		if not team_stats.is_empty():
+			emitted_stat_ids[actor_id] = true
 		bots.append({
 			"name": bot_name,
 			"team": bot_team,
@@ -729,6 +745,42 @@ func _on_round_ended(winner: String, reason: String) -> void:
 			"order_conflict_samples": int(team_stats.get("order_conflict_samples", 0)),
 			"carrier_conflict_samples": int(team_stats.get("carrier_conflict_samples", 0)),
 			"team_order_roles_seen": (team_stats.get("roles_seen", {}) as Dictionary).duplicate(true),
+		})
+	# Dead bots are released 0.8 s after death and leave the combat_actors
+	# group; keep their accumulated order diagnostics instead of dropping
+	# about a third of the samples from per-personality/team aggregation.
+	for actor_id in _team_bot_stats:
+		if emitted_stat_ids.has(int(actor_id)):
+			continue
+		var dead_stats: Dictionary = _team_bot_stats[actor_id] as Dictionary
+		var dead_profile: Dictionary = dead_stats.get("profile", {}) as Dictionary
+		bots.append({
+			"name": String(dead_stats.get("name", "")),
+			"team": String(dead_stats.get("team", "")),
+			"alive": false,
+			"state": "DEAD",
+			"decision_switches": 0,
+			"behavior_switches": 0,
+			"decision_actions": "",
+			"execution_failures": {},
+			"execution_successes": 0,
+			"profile": dead_profile.duplicate(true),
+			"observation_style": String(dead_profile.get("observation_style", "")),
+			"team_order_role": "",
+			"team_order_site": "",
+			"team_order_version": 0,
+			"objective_role": "",
+			"plant_site_label": "",
+			"team_order_samples": int(dead_stats.get("samples", 0)),
+			"team_order_active_samples": int(dead_stats.get("order_active_samples", 0)),
+			"team_order_inactive_samples": int(dead_stats.get("order_inactive_samples", 0)),
+			"team_order_unsynced_samples": int(dead_stats.get("order_unsynced_samples", 0)),
+			"order_role_mismatch_samples": int(dead_stats.get("order_role_mismatch_samples", 0)),
+			"order_site_mismatch_samples": int(dead_stats.get("order_site_mismatch_samples", 0)),
+			"order_target_mismatch_samples": int(dead_stats.get("order_target_mismatch_samples", 0)),
+			"order_conflict_samples": int(dead_stats.get("order_conflict_samples", 0)),
+			"carrier_conflict_samples": int(dead_stats.get("carrier_conflict_samples", 0)),
+			"team_order_roles_seen": (dead_stats.get("roles_seen", {}) as Dictionary).duplicate(true),
 		})
 	_current["bots"] = bots
 	_rounds.append(_current.duplicate(true))

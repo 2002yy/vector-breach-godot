@@ -126,17 +126,18 @@ func register_initial(members: Array) -> Dictionary:
 	_site_switch_used = false
 	_pending_switch_site = ""
 	attack_site = ""
-	for member in members:
-		if String(member.get("role", "")) == "plant":
-			attack_site = String(member.get("site", ""))
-			break
-	if attack_site not in ["A", "B"]:
-		attack_site = ""
+	if team == "T":
 		for member in members:
-			var site := String(member.get("site", ""))
-			if site in ["A", "B"]:
-				attack_site = site
+			if String(member.get("role", "")) == "plant":
+				attack_site = String(member.get("site", ""))
 				break
+		if attack_site not in ["A", "B"]:
+			attack_site = ""
+			for member in members:
+				var site := String(member.get("site", ""))
+				if site in ["A", "B"]:
+					attack_site = site
+					break
 	return orders
 
 
@@ -200,10 +201,21 @@ func snapshot() -> Dictionary:
 func _update_tactical(now: float, ctx: Dictionary) -> String:
 	if not _tactical.is_empty():
 		var living_ids := {}
+		var carrier_ids := {}
 		for member in ctx.get("members", []) as Array:
-			living_ids[int(member.get("id", 0))] = true
+			var member_id := int(member.get("id", 0))
+			living_ids[member_id] = true
+			if bool(member.get("carrier", false)):
+				carrier_ids[member_id] = true
 		for tactical_id in _tactical:
-			if not living_ids.has(int(tactical_id)):
+			var tid := int(tactical_id)
+			var base: Dictionary = _base_orders.get(tid, {}) as Dictionary
+			var stale := (
+				not living_ids.has(tid)
+				or bool(carrier_ids.get(tid, false))
+				or String(base.get("role", "")) == "plant"
+			)
+			if stale:
 				_tactical.clear()
 				_tactical_expires_at = -1.0
 				_support_cooldown_until = now + SUPPORT_COOLDOWN_S
@@ -299,7 +311,7 @@ func _desired_carrier_reconcile(ctx: Dictionary) -> Dictionary:
 	var planned := attack_site if attack_site in ["A", "B"] else String(ctx.get("attack_site", ""))
 	if planned not in ["A", "B"]:
 		planned = ""
-	var carrier_order: Dictionary = _base_orders.get(carrier_id, {}) as Dictionary
+	var carrier_order: Dictionary = (_base_orders.get(carrier_id, {}) as Dictionary).duplicate(true)
 	var needs_change := (
 		carrier_order.is_empty()
 		or String(carrier_order.get("role", "")) != "plant"
@@ -337,6 +349,12 @@ func _desired_carrier_reconcile(ctx: Dictionary) -> Dictionary:
 			carrier_order["site"] = planned
 		carrier_order["reason"] = "carrier_reassigned"
 	desired[carrier_id] = carrier_order
+	if _tactical.has(carrier_id):
+		# A temporary support task must never outrank the new carrier's plant
+		# order in `_merged_orders()`.
+		_tactical.erase(carrier_id)
+		if _tactical.is_empty():
+			_tactical_expires_at = -1.0
 	ctx["reason"] = "carrier_reassigned"
 	return desired
 

@@ -469,8 +469,18 @@ carrier 冲突 residual 12/0/2/0 仅为拾起 C4 到下一次 0.5 s 计划 tick 
 `TacticalBomb` 29、R64-A 环境契约 42 checks、Python 选择集 10 passed、tooling
 gate 35 files/181 cases、ruff/format/diff clean。**不改默认 AI、不训练神经
 网络、不导出试玩包**；下一步 R66 难度/性格/玩家体验校准。证据
-`D:\AgentGamePipeline\evidence\r65a\`（`baseline/`、`after_final/`），见
-`R65A_TEAM_COLLABORATION_2026-12-24.md`。
+`D:\AgentGamePipeline\evidence\r65a\`（`baseline/`、`after_final/`、`after_review/`、
+`classic_control/`），见 `R65A_TEAM_COLLABORATION_2026-12-24.md`。盲审
+`cd27e17..31a8f12` 发现并修复：携弹者接替时 `support_fight` 临时任务覆盖新
+`plant` 订单（最长 8 s）；探针漏掉阵亡释放 bot 导致 by_team/by_personality 不完整；
+`carrier_without_plant_order_samples` 未按携弹者本人订单判定；`_base_orders`
+字典引用原地改写；文档回防时间/分组口径。修复后同矩阵 `after_review/`：四组订单
+冲突仍为 0，per-bot active 之和与 round-level 完全一致，carrier 残留 6/3/0/0，
+安放后 T 变化仅 `support_cancelled`，planted 率 5/6、5/6、5/6、4/6（不作胜率结论）；
+经典默认 AI 6 回合对照 6/6 exit 0 且无 SCRIPT ERROR。`TacticalBotTests` 59 PASS、
+MainStateFlow 53、MatchLifecycle 13、Gatehouse 6、TacticalBomb 29、R64-A 环境
+42 checks、Python 选择集 12 passed、tooling gate `files=35 cases=183`、ruff/
+format/`git diff --check` clean。
 
 R62-G 训练可信度修复与学习方向调整（`r62g/credibility-behavior`，2026-12-17，（`r62g/credibility-behavior`，2026-12-17，
 基线 `1ff40c1`，PR #192 已合并）：R62-C/D/E 文档加服务器时序缺陷历史标注
