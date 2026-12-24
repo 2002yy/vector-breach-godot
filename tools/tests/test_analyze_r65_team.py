@@ -139,6 +139,25 @@ class AnalyzeR65TeamTests(unittest.TestCase):
         self.assertFalse(row["t_on"])
         self.assertEqual(row["difficulty"], "hard")
 
+    def test_dead_bot_order_stats_are_aggregated(self):
+        data = _round()
+        data["bots"].append(
+            {
+                "name": "T2",
+                "team": "T",
+                "alive": False,
+                "profile": {"personality": "assault", "teamwork": 0.4},
+                "team_order_active_samples": 6,
+                "order_conflict_samples": 0,
+                "execution_failures": {},
+            }
+        )
+        row = MODULE._round_metrics(_report(), data)
+        self.assertEqual(len(row["bot_orders"]), 3)
+        summary = MODULE._aggregate([row])
+        self.assertEqual(summary["by_personality"]["assault"]["active_samples"], 16)
+        self.assertEqual(summary["by_personality"]["assault"]["conflict_samples"], 2)
+
 
 if __name__ == "__main__":
     unittest.main()

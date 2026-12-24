@@ -1506,13 +1506,50 @@ func _test_team_plan_post_plant_carrier_and_shared_orders() -> void:
 	_assert_equal(String(reassigned["orders"][23].get("site", "")), "B", "new carrier keeps the plan-owned attack site")
 	_assert_true(not reassigned["orders"].has(21), "dead carrier order is pruned")
 	var no_carrier_change_ctx := {
-		"phase": "live", "seconds_left": 79.0, "attack_site": "A",
+		"phase": "live", "seconds_left": 79.0, "attack_site": "B",
 		"members": [
-			{"id": 22, "site": "B", "carrier": false, "travel": {"A": 10.0, "B": 5.0}},
+			{"id": 23, "site": "B", "carrier": true, "travel": {"A": 14.0, "B": 4.0}},
 		],
 	}
 	var member_death := carrier_plan.update(2.0, no_carrier_change_ctx)
 	_assert_true(not bool(member_death["changed"]), "a non-carrier death does not bump the T plan")
+
+	var carrier_support_plan = TeamPlan.new()
+	carrier_support_plan.configure("T")
+	carrier_support_plan.register_initial([
+		{"id": 41, "site": "B", "role": "plant"},
+		{"id": 42, "site": "B", "role": "support"},
+		{"id": 43, "site": "A", "role": "diversion"},
+		{"id": 44, "site": "A", "role": "diversion"},
+	])
+	var cs_members := [
+		{"id": 41, "site": "B", "carrier": true, "exclude": true, "in_fight": false, "travel": {"A": 12.0, "B": 4.0}},
+		{"id": 42, "site": "B", "carrier": false, "in_fight": true, "fight_travel": 0.0, "travel": {"A": 10.0, "B": 5.0}},
+		{"id": 43, "site": "A", "carrier": false, "in_fight": false, "fight_travel": 4.0, "travel": {"A": 4.0, "B": 14.0}},
+		{"id": 44, "site": "A", "carrier": false, "in_fight": false, "fight_travel": 6.0, "travel": {"A": 5.0, "B": 15.0}},
+	]
+	var cs_started := carrier_support_plan.update(10.0, {
+		"phase": "live", "seconds_left": 90.0, "attack_site": "B",
+		"fight_position": Vector3(1.0, 0.0, 1.0), "members": cs_members,
+	})
+	_assert_equal(String(cs_started["orders"][43].get("role", "")), "support_fight", "carrier-to-be starts on support_fight")
+	var cs_after_ctx := {
+		"phase": "live", "seconds_left": 89.0, "attack_site": "B",
+		"fight_position": Vector3(1.0, 0.0, 1.0),
+		"members": [
+			{"id": 42, "site": "B", "carrier": false, "in_fight": true, "fight_travel": 0.0, "travel": {"A": 10.0, "B": 5.0}},
+			{"id": 43, "site": "A", "carrier": true, "in_fight": false, "travel": {"A": 4.0, "B": 14.0}},
+			{"id": 44, "site": "A", "carrier": false, "in_fight": false, "fight_travel": 6.0, "travel": {"A": 5.0, "B": 15.0}},
+		],
+	}
+	var cs_reassigned := carrier_support_plan.update(11.0, cs_after_ctx)
+	_assert_equal(String(cs_reassigned["reason"]), "carrier_reassigned", "support carrier reassignment keeps its reason")
+	_assert_equal(
+		String(cs_reassigned["orders"][43].get("role", "")),
+		"plant",
+		"support_fight does not outrank the new carrier's plant order"
+	)
+	_assert_equal(String(cs_reassigned["orders"][43].get("site", "")), "B", "new carrier gets the plan site immediately")
 
 	var support_plan = TeamPlan.new()
 	support_plan.configure("CT")

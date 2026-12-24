@@ -64,17 +64,19 @@ def _round_metrics(report: dict, round_data: dict) -> dict:
     retake_at = float(transition.get("ct_first_retake_at", -1.0))
     ct_changes = _plan_summary(plans.get("CT", {}))
     t_changes = _plan_summary(plans.get("T", {}))
+    config = _config_key(report)
     return {
         "level": str(report.get("level", "")),
         "seed": int(report.get("seed", 0) or 0),
-        "t_on": bool(report.get("t_on")),
-        "ct_on": bool(report.get("ct_on")),
-        "decision_on": bool(report.get("decision_on")),
-        "difficulty": str(report.get("difficulty", "normal")),
-        "personality_mode": str(report.get("personality_mode", "off")),
-        "personality": str(report.get("personality", "")),
-        "observation_mode": str(report.get("observation_mode", "off")),
-        "local_avoidance_mode": str(report.get("local_avoidance_mode", "improved")),
+        "t_on": config[0],
+        "ct_on": config[1],
+        "decision_on": config[2],
+        "difficulty": config[3],
+        "personality_mode": config[4],
+        "personality": config[5],
+        "observation_mode": config[6],
+        "local_avoidance_mode": config[7],
+        "team_diagnostics_available": bool(diag.get("samples", 0)),
         "winner": str(round_data.get("winner", "")),
         "reason": str(round_data.get("reason", "")),
         "planted": bool(round_data.get("planted", False))
@@ -200,6 +202,9 @@ def _aggregate(rows: list[dict]) -> dict:
     ]
     return {
         "rounds": len(rows),
+        "team_diagnostics_rounds": sum(
+            1 for r in rows if r.get("team_diagnostics_available", False)
+        ),
         "planted_rate": _rate(sum(1 for r in rows if r["planted"]), len(rows)),
         "winners": {
             team: sum(1 for r in rows if r["winner"] == team) for team in ("T", "CT")

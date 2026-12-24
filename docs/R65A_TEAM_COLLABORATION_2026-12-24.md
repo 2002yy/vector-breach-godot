@@ -20,9 +20,9 @@ AI，不引入多智能体强化学习，不新建训练环境；默认经典 AI
   - `full_p0`：TeamBrain + BotDecision 开、无性格；
   - `team_mixed`：TeamBrain 开、BotDecision 关、混合性格；
   - `full_mixed`：TeamBrain + BotDecision 开、混合性格。
-- 证据：`D:\AgentGamePipeline\evidence\r65a\baseline\`（修改前）与
-  `D:\AgentGamePipeline\evidence\r65a\after_final\`（修改后）；两组均 24/24 exit 0、
-  无 SCRIPT ERROR。
+- 证据：`D:\AgentGamePipeline\evidence\r65a\baseline\`（修改前）、
+  `after_final/`（首轮修正后）与 `after_review/`（盲审修复后最终复测）；三组均
+  24/24 exit 0、无 SCRIPT ERROR。`classic_control/` 另跑经典默认 AI 对照。
 
 ## 2. 修改前暴露的问题
 
@@ -92,46 +92,71 @@ AI，不引入多智能体强化学习，不新建训练环境；默认经典 AI
 
 ## 4. 修改后完整比赛复测
 
-同一 24 回合矩阵、同 seeds/地图/开关，重新跑完整对局（`after_final/`，24/24 exit 0、
-无 SCRIPT ERROR）：
+同一 24 回合矩阵、同 seeds/地图/开关，最终复测（盲审修复后 `after_review/`，
+24/24 exit 0、无 SCRIPT ERROR）：
 
-| 组 | 回合 | 安放率 | 胜者 T/CT | 计划变更/回合 T/CT | 变化后置 T | 订单冲突率 | carrier 冲突样本/支援样本 | 最小间隔 T/CT |
+| 组 | 回合 | 安放率 | 胜者 T/CT | 计划变更/回合 T/CT | 安放后 T 变化 | 订单冲突率 | carrier 冲突/支援样本 | 最小间隔 T/CT |
 | --- | ---: | ---: | --- | --- | ---: | ---: | --- | --- |
-| team_p0 | 6 | 1.000 | 6 / 0 | 2.33 / 3.67 | 0 | 0.000 | 12 / 760 | 0.5 / 1.4 |
-| team_mixed | 6 | 0.833 | 5 / 1 | 2.50 / 4.17 | 0 | 0.000 | 0 / 848 | 1.6 / 0.8 |
-| full_p0 | 6 | 0.833 | 5 / 1 | 3.00 / 4.50 | 2 | 0.000 | 2 / 1025 | 0.2 / 1.5 |
-| full_mixed | 6 | 0.833 | 5 / 1 | 2.83 / 3.83 | 1 | 0.000 | 0 / 913 | 0.2 / 4.0 |
+| team_p0 | 6 | 0.833 | 5 / 1 | 3.00 / 4.33 | 1 | 0.000 | 6 / 995 | 0.5 / 1.1 |
+| team_mixed | 6 | 0.833 | 5 / 1 | 2.50 / 3.83 | 0 | 0.000 | 3 / 836 | 2.1 / 0.9 |
+| full_p0 | 6 | 0.833 | 5 / 1 | 3.33 / 4.50 | 3 | 0.000 | 0 / 1079 | 0.2 / 3.5 |
+| full_mixed | 6 | 0.667 | 4 / 2 | 3.00 / 4.00 | 0 | 0.000 | 0 / 1201 | 4.4 / 4.2 |
 
 - 订单冲突：四组 `order_conflict_samples` 全部为 0（修改前 11325/9489/636/418），
-  role/site/target mismatch 全部为 0；按性格分组 assault/cautious/cooperative 的
-  冲突率全部为 0。
-- 计划权威：T 安放后计划变更只剩安放瞬间的一次 `support_cancelled`（full 组
-  1–2 次；team 组 0 次），不再有安放后 support_fight/scouted_switch；CT 安放后
-  回防/保枪划分保持及时（各安放回合首次回防计划均在 ≤0.03 s 内发布）。
-- 携弹者接替：`carrier_conflict_samples` 由 833/309/60 降到 12/0/2/0；残留仅
-  发生在拾起 C4 到下一次 0.5 s 计划 tick 之间的短暂窗口（例如 mirage team_p0
-  s1/s2 各 3/9 个采样），订单冲突仍为 0。
+  role/site/target mismatch 全部为 0；修复探针纳入阵亡 bot 后，round-level
+  `order_active_samples` 与 per-bot 汇总完全相等（75787/77904/79440/78324），
+  by_personality 的 assault/cautious/cooperative/neutral 冲突率均为 0。
+- 计划权威：T 安放后变化只剩安放瞬间的 `support_cancelled` 清理（team_p0 1、
+  team_mixed 0、full_p0 3、full_mixed 0），不再有安放后 support_fight/scouted_switch；
+  CT 安放后首次回防计划在 10 Hz 采样下为 0.0–0.1 s（21 个安放回合中 20 个为
+  0.0 s、1 个为 0.1 s；组均值 0.00–0.02 s，采样粒度 0.1 s）。
+- 携弹者接替：`carrier_conflict_samples` 由 833/309/60 降到 6/3/0/0（team_p0 /
+  team_mixed / full_p0 / full_mixed）；残留仅发生在拾起 C4 到下一次 0.5 s 计划
+  tick 的短暂窗口，订单冲突仍为 0。盲审指出的“新携弹者仍被 support_fight 覆盖
+  直到到期”已修正并补回归；`mirage team_p0 s2` 复测在 106.3 s 的
+  carrier_reassigned 订单即为 plant@A，不再出现 105.3 s 接替仍为 support_fight。
 - 变更频率：战略改点/增援继续受 4 s 冷却；支援启动也进入共享冷却，不再出现
   support_fight 0.2 s 后紧跟 scouted_switch，或 reinforce 后紧接 support_fight
   的叠加。残留的短间隔仅来自自动支援到期/取消（含支援者死亡、安放取消）和
   携弹者死亡后的紧急 carrier_reassigned，属清理/紧急重指派而非来回改点。
-- 任务完成（有限样本，仅作方向参考，不作胜率结论）：team_p0 6/6 安放、team_mixed
-  5/6、full_p0 5/6、full_mixed 5/6（修改前 full_mixed 3/6）；full 臂仍有个别
-  `blocked` 执行失败（after_final full_p0 5、full_mixed 5 回合累计；baseline 4/2），
-  属于个人导航/路线受阻，不把它们归因于团队计划或宣称已消除。
+- 任务完成（有限样本，仅作方向参考，不作胜率结论）：team_p0 5/6、team_mixed
+  5/6、full_p0 5/6、full_mixed 4/6（baseline 分别 6/6、5/6、5/6、3/6）；full 臂
+  仍有 `blocked` 执行失败（after_review full_p0 4、full_mixed 2 次；baseline
+  full_p0 4、full_mixed 2 次），属于个人导航/路线受阻，不归因于团队计划。
+
+### 盲审复核修复（r65a/blind-review-fixes）
+
+子代理盲审 `cd27e17..31a8f12` 发现并已修正：
+
+1. **High**：`_desired_carrier_reconcile()` 提升新携弹者时未清掉其 `_tactical`
+   临时任务，`_merged_orders()` 仍用 `support_fight` 覆盖 `plant`（最长 8 s）。
+   现在接替时删除该成员临时任务；`_update_tactical()` 同时兜底取消携弹者/基础
+   订单为 plant 的临时任务；新增“支援任务中发生携弹者接替”和“非携弹者死亡
+   （携弹者存活）不 bump 计划”回归断言。
+2. **Medium**：探针回合结束只遍历仍在 `combat_actors` 的 bot，阵亡后释放的 bot
+   丢失 per-bot 采样，导致 by_team/by_personality 不完整。现在首次采样即保存
+   name/team/profile，回合结束补齐全部 `_team_bot_stats` 条目（`alive=false`）；
+   复测 per-bot active 之和与 round-level 完全一致。
+3. **Medium/Low**：`carrier_without_plant_order_samples` 改为按每个存活携弹者
+   本人订单检查 plant；`_desired_carrier_reconcile` 取 `_base_orders` 时
+   `duplicate(true)`，避免原地改写未发布计划；CT 不再初始化无用的 `attack_site`。
+4. **Low（文档）**：不再宣称单回合回防 ≤0.03 s，改为 10 Hz 采样下 0.0–0.1 s；
+   移除未包含阵亡 bot 的旧分组结论；carrier 残留口径已按盲审后的复测更新。
 
 ## 5. 局部验证与限制
 
-- `TacticalBotTestRunner.tscn`：**59 tests PASS**（新增 1 个综合回归用例，覆盖
-  安放后冻结、携弹者重指派、非携弹者死亡不 bump 计划、支援者死亡取消、计划广播
-  不重置未变订单的受阻计时）；`MainStateFlow` 53、`MatchLifecycle` 13、
-  `GatehouseMatchIntegration` 6、`TacticalBomb` 29 PASS；R64-A 环境契约 42 checks
-  0 失败；Python 选择集 10 passed；tooling gate `files=35 cases=181`；ruff
-  check/format 与 `git diff --check` clean。
+- `TacticalBotTestRunner.tscn`：**59 tests PASS**（新增综合回归覆盖安放后冻结、
+  携弹者重指派、支援携弹者 override 取消、非携弹者死亡不 bump 计划、支援者死亡
+  取消、计划广播不重置未变订单的受阻计时）；`MainStateFlow` 53、`MatchLifecycle`
+  13、`GatehouseMatchIntegration` 6、`TacticalBomb` 29 PASS；R64-A 环境契约
+  42 checks 0 失败；Python 选择集 12 passed；tooling gate `files=35 cases=183`；
+  ruff check/format 与 `git diff --check` clean。
 - 完整对局样本为每格 1 回合、seeds 1–2，共 24 回合/阶段；只用于暴露规则冲突和
   验证本轮修正方向，**不作胜率、平衡或性能结论**。
 - 新携弹者从拾起 C4 到下一次 0.5 s 计划 tick 之间仍有短暂旧订单窗口；残留
   `carrier_conflict_samples` 仅来自该窗口，未改变 plan authority。
 - 剩余快速计划间隔主要是支援任务到期/取消（自动清理）和携弹者死亡后的紧急重指派，
   战略改点/增援仍受 4 s 冷却；未引入新训练环境或学习模型。
+- 经典默认 AI（`team_brain_enabled=false`）另跑 6 回合对照（`classic_control/`，
+  3 图×seeds1,2）验证未受团队改动影响、6/6 exit 0、`classic_script_errors=0`。
 - 下一步：R66 难度/性格/玩家体验校准；默认 AI 不变，不重新导出试玩包。
