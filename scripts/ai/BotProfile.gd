@@ -11,6 +11,8 @@ const Catalog = preload("res://scripts/combat/WeaponCatalog.gd")
 
 const DIFFICULTY_ORDER := ["easy", "normal", "hard"]
 const PERSONALITIES := ["assault", "cautious", "cooperative"]
+const OBSERVATION_MODES := ["off", "auto", "calm", "balanced", "vigilant"]
+const OBSERVATION_STYLES := ["calm", "balanced", "vigilant"]
 const NEUTRAL := 0.5
 
 ## Normal equals the pre-R61 base values. Easy/hard only touch reaction,
@@ -82,6 +84,33 @@ static func normalize_personality(value: Variant) -> String:
 	return text if text in PERSONALITIES else ""
 
 
+static func normalize_observation_mode(value: Variant) -> String:
+	var text := String(value).strip_edges().to_lower()
+	if text == "classic" or text.is_empty():
+		return "off"
+	return text if text in OBSERVATION_MODES else "off"
+
+
+## Observation style is derived from the existing personality when the mode is
+## "auto" (cautious -> calm, assault -> vigilant, cooperative/neutral ->
+## balanced), so users do not need to duplicate personality configuration.
+static func resolve_observation_style(
+	personality: String, observation_mode: Variant
+) -> String:
+	var mode := normalize_observation_mode(observation_mode)
+	if mode == "off":
+		return "classic"
+	if mode in OBSERVATION_STYLES:
+		return mode
+	match personality:
+		"cautious":
+			return "calm"
+		"assault":
+			return "vigilant"
+		_:
+			return "balanced"
+
+
 static func normalize_weapon_preference(value: Variant) -> Array[String]:
 	var out: Array[String] = []
 	var items: Array = []
@@ -102,7 +131,8 @@ static func build(
 	fixed_personality: Variant = "assault",
 	seed_value: int = 0,
 	actor_key: String = "",
-	weapon_preference: Variant = []
+	weapon_preference: Variant = [],
+	observation_mode: Variant = "off"
 ) -> Dictionary:
 	var resolved_difficulty := normalize_difficulty(difficulty)
 	var mode := String(personality_mode).to_lower()
@@ -136,6 +166,7 @@ static func build(
 		teamwork = snappedf(rng.randf_range(
 			float(bands["teamwork"][0]), float(bands["teamwork"][1])
 		), 0.01)
+	var resolved_observation_mode := normalize_observation_mode(observation_mode)
 	var base: Dictionary = DIFFICULTY_PARAMS[resolved_difficulty] as Dictionary
 	var params := {
 		"reaction_time": float(base["reaction_time"]),
@@ -170,6 +201,10 @@ static func build(
 		"patience": patience,
 		"teamwork": teamwork,
 		"weapon_preference": normalize_weapon_preference(weapon_preference),
+		"observation_mode": resolved_observation_mode,
+		"observation_style": resolve_observation_style(
+			resolved_personality, resolved_observation_mode
+		),
 		"params": params,
 		"seed": seed_value,
 		"actor_key": actor_key,

@@ -212,6 +212,18 @@ func reset(initial_yaw: float = 0.0) -> void:
 	_dwell_remaining = _sample_dwell("route")
 
 
+## Sync kinematics after another view intent (combat aim) took ownership.
+## Keeps attention scheduling state, but resumes from the current facing.
+func sync_yaw(current_yaw: float) -> void:
+	yaw = wrapf(current_yaw, -PI, PI)
+	yaw_velocity = 0.0
+	target_yaw = yaw
+	target_kind = "route"
+	_saccade_active = false
+	_dwell_remaining = 0.0
+	_prev_path_yaw = yaw
+
+
 func update(delta: float, context: Dictionary) -> Dictionary:
 	if _profile.is_empty():
 		configure("balanced", 0)

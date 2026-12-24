@@ -22,10 +22,12 @@ const AI_MODES := ["classic", "team_brain", "bot_decision", "full"]
 const BOT_DIFFICULTIES := ["easy", "normal", "hard"]
 const BOT_PERSONALITY_MODES := ["off", "fixed", "mixed"]
 const BOT_PERSONALITIES := ["assault", "cautious", "cooperative"]
+const BOT_OBSERVATION_MODES := ["off", "auto", "calm", "balanced", "vigilant"]
 var ai_mode: String = "classic"
 var bot_difficulty: String = "normal"
 var bot_personality_mode: String = "off"
 var bot_personality: String = "assault"
+var bot_observation_mode: String = "off"
 
 func _ready() -> void:
 	load_settings()
@@ -40,6 +42,7 @@ func apply_bot_settings_to_game_state() -> void:
 	GameState.bot_difficulty = bot_difficulty
 	GameState.bot_personality_mode = bot_personality_mode
 	GameState.bot_personality = bot_personality
+	GameState.bot_observation_mode = bot_observation_mode
 
 func get_snapshot() -> Dictionary:
 	return {
@@ -57,6 +60,7 @@ func get_snapshot() -> Dictionary:
 		"bot_difficulty": bot_difficulty,
 		"bot_personality_mode": bot_personality_mode,
 		"bot_personality": bot_personality,
+		"bot_observation_mode": bot_observation_mode,
 	}
 
 func apply_snapshot(snapshot: Dictionary, persist: bool = true) -> void:
@@ -82,6 +86,9 @@ func apply_snapshot(snapshot: Dictionary, persist: bool = true) -> void:
 	if snapshot.has("bot_personality"):
 		var requested_personality := String(snapshot.get("bot_personality", bot_personality))
 		bot_personality = requested_personality if requested_personality in BOT_PERSONALITIES else "assault"
+	if snapshot.has("bot_observation_mode"):
+		var requested_observation := String(snapshot.get("bot_observation_mode", bot_observation_mode))
+		bot_observation_mode = requested_observation if requested_observation in BOT_OBSERVATION_MODES else "off"
 	apply_audio_volume()
 	if persist:
 		save_settings()
@@ -112,6 +119,7 @@ func load_settings(path: String = SETTINGS_PATH) -> void:
 		"bot_difficulty": config.get_value("ai", "difficulty", bot_difficulty),
 		"bot_personality_mode": config.get_value("ai", "personality_mode", bot_personality_mode),
 		"bot_personality": config.get_value("ai", "personality", bot_personality),
+		"bot_observation_mode": config.get_value("ai", "observation_mode", bot_observation_mode),
 	}, false)
 
 func save_settings(path: String = SETTINGS_PATH) -> void:
@@ -130,4 +138,5 @@ func save_settings(path: String = SETTINGS_PATH) -> void:
 	config.set_value("ai", "difficulty", bot_difficulty)
 	config.set_value("ai", "personality_mode", bot_personality_mode)
 	config.set_value("ai", "personality", bot_personality)
+	config.set_value("ai", "observation_mode", bot_observation_mode)
 	config.save(path)

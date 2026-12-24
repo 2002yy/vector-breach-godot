@@ -27,6 +27,10 @@ var bot_difficulty: String = "normal"
 ## "off" | "fixed" | "mixed" (mixed picks deterministically per actor).
 var bot_personality_mode: String = "off"
 var bot_personality: String = "assault"
+## R64-B optional experimental observation style. Default "off" keeps the shipped
+## fixed shoulder-scan behavior; "auto" derives calm/balanced/vigilant from the
+## resolved personality, or an explicit style can be selected.
+var bot_observation_mode: String = "off"
 ## Independent of difficulty/personality; empty keeps the existing role logic.
 var bot_weapon_preference: Array = []
 

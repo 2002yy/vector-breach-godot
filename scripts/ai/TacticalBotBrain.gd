@@ -229,6 +229,9 @@ var _target: CharacterBody3D
 var _perception = BotPerception.new()
 var _combat := BotCombatExecutor.new()
 var _view := BotViewControl.new()
+var _view_combat_priority := false
+var _view_updated_this_tick := false
+var _view_seed := 0
 var _map_semantics := BotMapSemantics.new()
 var _watch_yaw := 0.0
 var _watch_time := 0.0
@@ -414,6 +417,13 @@ func configure(record: Dictionary) -> void:
 		float(record.get("aiViewScanAmplitude", _view.scan_amplitude)), 0.0, 1.4
 	)
 	_view.scan_rate = clampf(float(record.get("aiViewScanRate", _view.scan_rate)), 0.2, 6.0)
+	_view_seed = absi(
+		int(record.get("aiProfileSeed", GameState.match_serial)) * 131
+		+ String(record.get("name", actor.name if actor != null else "bot")).hash()
+	)
+	_view.set_observation_style(
+		String(bot_profile.get("observation_style", "classic")), _view_seed
+	)
 	aim_acquisition_time = clampf(float(record.get("aiAimAcquisitionTime", aim_acquisition_time)), 0.05, 1.2)
 	rifle_damage = clampi(int(record.get("aiDamage", rifle_damage)), 1, 100)
 	primary_weapon_id = String(record.get("aiPrimaryWeapon", record.get("weapon", "rifle")))
@@ -469,6 +479,9 @@ func _apply_bot_profile(record: Dictionary) -> void:
 	var difficulty: Variant = record.get("aiDifficulty", GameState.bot_difficulty)
 	var mode: Variant = record.get("aiPersonalityMode", GameState.bot_personality_mode)
 	var personality: Variant = record.get("aiPersonality", GameState.bot_personality)
+	var observation_mode: Variant = record.get(
+		"aiObservationMode", GameState.bot_observation_mode
+	)
 	if record.has("aiPersonality") and not record.has("aiPersonalityMode"):
 		mode = "fixed"
 	var preference: Variant = record.get("aiWeaponPreference", GameState.bot_weapon_preference)
@@ -482,19 +495,23 @@ func _apply_bot_profile(record: Dictionary) -> void:
 		or record.has("aiPersonalityMode")
 		or record.has("aiWeaponPreference")
 		or record.has("aiProfileSeed")
+		or record.has("aiObservationMode")
 		or GameState.bot_difficulty != "normal"
 		or GameState.bot_personality_mode != "off"
 		or not GameState.bot_weapon_preference.is_empty()
+		or BotProfile.normalize_observation_mode(observation_mode) != "off"
 	)
 	if not requested:
-		bot_profile = BotProfile.build("normal", "off", "assault", seed_value, actor_key, [])
+		bot_profile = BotProfile.build(
+			"normal", "off", "assault", seed_value, actor_key, [], "off"
+		)
 		weapon_preference.clear()
 		_profile_aggression = 0.5
 		_profile_patience = 0.5
 		_profile_teamwork = 0.5
 		return
 	bot_profile = BotProfile.build(
-		difficulty, mode, personality, seed_value, actor_key, preference
+		difficulty, mode, personality, seed_value, actor_key, preference, observation_mode
 	)
 	var params: Dictionary = bot_profile.get("params", {}) as Dictionary
 	reaction_time = float(params.get("reaction_time", reaction_time))
@@ -521,12 +538,23 @@ func _apply_bot_profile(record: Dictionary) -> void:
 func tick(delta: float) -> void:
 	var profile_began := Time.get_ticks_usec() if AiProfile.enabled else 0
 	var before_state := state
+	_view_updated_this_tick = false
 	_move_intent = {
 		"kind": "stay", "direction": Vector3.ZERO, "speed": 0.0, "active": false,
 		"crouching": bool(actor.get("ai_crouching")) if actor != null else false,
 		"walking": bool(actor.get("ai_walking")) if actor != null else false,
 	}
 	_tick_internal(delta)
+	if (
+		_view.observation_style != ""
+		and not _view_updated_this_tick
+		and not _view_combat_priority
+		and enabled
+		and actor != null
+		and not bool(actor.get("is_dead"))
+		and RoundManager.can_player_move()
+	):
+		_view.idle(_watch_yaw, delta, _view_context())
 	if actor != null:
 		_move_intent["crouching"] = bool(actor.get("ai_crouching"))
 		_move_intent["walking"] = bool(actor.get("ai_walking"))
@@ -566,6 +594,7 @@ func _tick_internal(delta: float) -> void:
 	if actor == null:
 		return
 	_sim_time += delta
+	_view_combat_priority = false
 	# Scope is an active AI aiming state, never inferred from merely owning AWP.
 	actor.call("set_ai_scoped", false)
 	if not enabled or bool(actor.get("is_dead")):
@@ -1373,6 +1402,8 @@ func get_snapshot() -> Dictionary:
 		"view_mode": _view.mode,
 		"view_yaw": _view.yaw,
 		"view_scan": _view.scan_enabled,
+		"observation_style": _view.observation_style,
+		"attention_target": _view.attention_target,
 		"space_class": (
 			String(_map_semantics.sample(actor.global_position).get("space_class", "room"))
 			if actor != null else "room"
@@ -1463,6 +1494,7 @@ func reset_runtime() -> void:
 
 func _reset_runtime() -> void:
 	_sim_time = 0.0
+	_view_combat_priority = false
 	_acquire_started_at = -1.0
 	_damage_response_at = -1.0
 	_plan_change_at = -1.0
@@ -1908,7 +1940,9 @@ func _move_to_or_hold(
 		if formation_hold and _yield_to_passing_teammate(delta, destination):
 			return
 		_stop(delta)
-		_view.idle(_watch_yaw, delta)
+		if not (_view.observation_style != "" and _view_combat_priority):
+			_view_updated_this_tick = true
+			_view.idle(_watch_yaw, delta, _view_context())
 	else:
 		_watch_time = 0.0
 		_move_toward(destination, delta, c4_recovery)
@@ -2505,10 +2539,39 @@ func _tick_patrol(delta: float) -> void:
 	_move_toward(destination, delta)
 
 func _view_context() -> Dictionary:
-	var context := {"space": _map_semantics.sample(actor.global_position)}
+	var context := {
+		"space": _map_semantics.sample(actor.global_position),
+		"bot_position": actor.global_position,
+		"memory_active": false,
+		"detected_count": 1 if _perception.visible else 0,
+	}
 	var attention := _legal_attention_point()
 	if attention.is_finite():
 		context["attention_point"] = attention
+		context["memory_active"] = true
+		context["memory_point"] = attention
+		context["memory_distance"] = actor.global_position.distance_to(attention)
+		var age_ratio := 0.15
+		if _perception.damage_seconds < 3.0:
+			age_ratio = clampf(_perception.damage_seconds / 3.0, 0.0, 1.0)
+		elif _perception.heard_seconds < hearing_memory_seconds:
+			age_ratio = clampf(
+				_perception.heard_seconds / maxf(hearing_memory_seconds, 0.1),
+				0.0,
+				1.0,
+			)
+		elif not _perception.teammate_reports.is_empty():
+			var nearest_remaining := 4.5
+			var best_distance := INF
+			for report_variant in _perception.teammate_reports:
+				var report := report_variant as Dictionary
+				var report_pos := report.get("position", Vector3.ZERO) as Vector3
+				var distance := actor.global_position.distance_squared_to(report_pos)
+				if distance < best_distance:
+					best_distance = distance
+					nearest_remaining = float(report.get("remaining", 4.5))
+			age_ratio = clampf(1.0 - nearest_remaining / 4.5, 0.0, 1.0)
+		context["memory_age_ratio"] = age_ratio
 	return context
 
 
@@ -2641,7 +2704,9 @@ func _move_toward_impl(destination: Vector3, delta: float, c4_recovery: bool = f
 	var view_direction := applied_direction if not stay_command else direction
 	if view_direction.length_squared() > 0.0001:
 		_watch_yaw = atan2(-view_direction.x, -view_direction.z)
-	_view.travel(view_direction, delta, _view_context())
+	if not (_view.observation_style != "" and _view_combat_priority):
+		_view_updated_this_tick = true
+		_view.travel(view_direction, delta, _view_context())
 	if stay_command:
 		_stop(delta)
 	else:
@@ -2796,6 +2861,8 @@ func _stop(delta: float) -> void:
 	_recovery_seconds = 0.0
 
 func _aim_at(target_position: Vector3, delta: float, duration: float) -> void:
+	_view_combat_priority = true
+	_view_updated_this_tick = true
 	_view.look_at(target_position, delta, duration)
 
 func _uses_committed_route() -> bool:
