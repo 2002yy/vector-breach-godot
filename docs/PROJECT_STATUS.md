@@ -438,10 +438,39 @@ balanced，共 6 回合）：planted 均 1/3，balanced T/CT 1/2 vs off 2/1，�
 （off/balanced 同配置 seed1，8 s 实际对局，裁掉加载）取证于
 `D:\AgentGamePipeline\evidence\r64b\video\`。#200 审查修复：`analyze_r64b.py`
 对缺失的逐回合观察占比键按 0 计入平均（新增 `test_analyze_r64b.py`），用既有
-原始数据重算 `summary.json`，未重跑比赛。**不改默认 AI、不训练神经网络、不导出
-试玩包**；下一步 R65 团队决策与协作，R66 难度/性格/体验校准。证据
-`D:\AgentGamePipeline\evidence\r64b\`，见
+原始数据重算 `summary.json`，未重跑比赛；精确 Head CI 全绿、审查解决后已合并
+main `cd27e17`（PR #200，main 合并 CI `51554371065` success）。**不改默认 AI、
+不训练神经网络、不导出试玩包**；下一步 R65 团队决策与协作，R66 难度/性格/体验
+校准。证据 `D:\AgentGamePipeline\evidence\r64b\`，见
 `R64B_FORMAL_OBSERVATION_2026-12-19.md`。
+
+R65-A 团队协作诊断与规则修正（`r65a/team-collaboration`，2026-12-24，基线 main
+`cd27e17`；仅使用既有 `TeamBrain`/`TeamPlan`/`BotDecision`/`TacticalBotBrain`，
+不引入 MARL、不新建训练环境、默认经典 AI 不变）：在 `probe_ai_perf.gd` 增加
+`team_brain_enabled` 时的 10 Hz `team_diagnostics`（计划版本/原因/订单时间线、
+逐 bot 团队订单与个人 objective 冲突、携弹者/支援/安放转换），新增
+`tools/ai/analyze_r65_team.py` 与单测。修改前 4 组×3 图×seeds1,2（24 回合）
+暴露：TeamBrain 模式 12–13.9% 订单冲突（全部 T，follow-carrier 覆盖 diversion
+目标）、携弹者本地报点转点覆盖团队计划（full 臂 636/418 冲突）、安放后 T 仍发
+支援/转点（安放后变化 4–6 次）、携弹者死亡/新携弹者无 plant 订单（carrier 冲突
+833/309/60）、战术支援与战略冷却叠加（最小间隔 0.2–2.3 s）、支援者死亡任务滞留、
+计划版本广播重置未变 bot 受阻计时。修正：`TeamPlan` 自有 `attack_site`、安放后
+T 冻结并清理临时支援、`_desired_carrier_reconcile()` 紧急接替且非携弹者死亡不
+bump 计划、支援启动/到期/取消纳入共享 4 s 发布冷却并提前清理死亡支援者；
+`CombatSandbox` 对 T/CT 都传 `phase=planted` 且使用计划 attack_site；
+`TacticalBotBrain` 仅在订单真正变化时重置受阻/计划延迟、计划有效时禁止个人报点
+改点、T diversion 不被 follow-carrier 覆盖。复测（同矩阵 24 回合）四组订单冲突
+全部 0（role/site/target mismatch 0；assault/cautious/cooperative 冲突率 0）；
+carrier 冲突 residual 12/0/2/0 仅为拾起 C4 到下一次 0.5 s 计划 tick 的短暂窗口；
+安放后 T 变化仅剩安放瞬间 support_cancelled（0–2 次），CT 回防计划 ≤0.03 s；
+有限样本安放率 team_p0 6/6、team_mixed 5/6、full_p0 5/6、full_mixed 5/6
+（修改前 full_mixed 3/6；不作胜率/平衡结论）。`TacticalBotTests` 59 PASS
+（新增综合回归）；`MainStateFlow` 53、`MatchLifecycle` 13、`Gatehouse` 6、
+`TacticalBomb` 29、R64-A 环境契约 42 checks、Python 选择集 10 passed、tooling
+gate 35 files/181 cases、ruff/format/diff clean。**不改默认 AI、不训练神经
+网络、不导出试玩包**；下一步 R66 难度/性格/玩家体验校准。证据
+`D:\AgentGamePipeline\evidence\r65a\`（`baseline/`、`after_final/`），见
+`R65A_TEAM_COLLABORATION_2026-12-24.md`。
 
 R62-G 训练可信度修复与学习方向调整（`r62g/credibility-behavior`，2026-12-17，（`r62g/credibility-behavior`，2026-12-17，
 基线 `1ff40c1`，PR #192 已合并）：R62-C/D/E 文档加服务器时序缺陷历史标注

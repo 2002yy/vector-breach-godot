@@ -37,6 +37,10 @@ var team: String = "CT"
 var version: int = 1
 var reason: String = "initial"
 var orders: Dictionary = {}
+## The T plan owns the attack site even if the carrier changes or the plan is
+## exposed to a teammate's plant_site_label; derived per-tick targets never
+## rewrite this value.
+var attack_site: String = ""
 
 var _base_orders: Dictionary = {}
 var _tactical: Dictionary = {}
@@ -50,6 +54,7 @@ var _phase: String = "live"
 var _rotations := 0
 var _site_switch_used := false
 var _pending_switch := false
+var _pending_switch_site: String = ""
 
 
 func configure(team_name: String) -> void:
@@ -57,6 +62,7 @@ func configure(team_name: String) -> void:
 	version = 1
 	reason = "initial"
 	orders.clear()
+	attack_site = ""
 	_base_orders.clear()
 	_tactical.clear()
 	_tactical_expires_at = -1.0
@@ -68,6 +74,7 @@ func configure(team_name: String) -> void:
 	_rotations = 0
 	_site_switch_used = false
 	_pending_switch = false
+	_pending_switch_site = ""
 
 
 func note_report(site: String, at_seconds: float) -> void:
@@ -117,6 +124,19 @@ func register_initial(members: Array) -> Dictionary:
 	_last_change_at = -1000.0
 	_rotations = 0
 	_site_switch_used = false
+	_pending_switch_site = ""
+	attack_site = ""
+	for member in members:
+		if String(member.get("role", "")) == "plant":
+			attack_site = String(member.get("site", ""))
+			break
+	if attack_site not in ["A", "B"]:
+		attack_site = ""
+		for member in members:
+			var site := String(member.get("site", ""))
+			if site in ["A", "B"]:
+				attack_site = site
+				break
 	return orders
 
 
@@ -125,10 +145,15 @@ func update(now: float, ctx: Dictionary) -> Dictionary:
 	var urgent := phase != _phase and phase == "planted"
 	_phase = phase
 	_pending_switch = false
+	_pending_switch_site = ""
 	var changed := false
 	var next_reason := reason
 
 	var desired := _desired_orders(now, ctx)
+	if String(ctx.get("reason", "")) == "carrier_reassigned":
+		# A living carrier taking over must not wait behind an unrelated
+		# reinforcement cooldown; the old carrier already died in this cycle.
+		urgent = true
 	if not desired.is_empty() and not _same_orders(desired):
 		if urgent or now - _last_change_at >= REPLAN_COOLDOWN_S:
 			_base_orders = desired
@@ -143,6 +168,8 @@ func update(now: float, ctx: Dictionary) -> Dictionary:
 				_deaths.clear()
 			if _pending_switch:
 				_site_switch_used = true
+				if _pending_switch_site in ["A", "B"]:
+					attack_site = _pending_switch_site
 
 	var tactical_change := _update_tactical(now, ctx)
 	if not tactical_change.is_empty():
@@ -162,6 +189,7 @@ func snapshot() -> Dictionary:
 		"team": team,
 		"version": version,
 		"reason": reason,
+		"attack_site": attack_site,
 		"site_switch_used": _site_switch_used,
 		"rotations": _rotations,
 		"tactical": _tactical.duplicate(true),
@@ -170,20 +198,37 @@ func snapshot() -> Dictionary:
 
 
 func _update_tactical(now: float, ctx: Dictionary) -> String:
+	if not _tactical.is_empty():
+		var living_ids := {}
+		for member in ctx.get("members", []) as Array:
+			living_ids[int(member.get("id", 0))] = true
+		for tactical_id in _tactical:
+			if not living_ids.has(int(tactical_id)):
+				_tactical.clear()
+				_tactical_expires_at = -1.0
+				_support_cooldown_until = now + SUPPORT_COOLDOWN_S
+				_last_change_at = now
+				return "support_cancelled"
 	if not _tactical.is_empty() and now >= _tactical_expires_at:
 		_tactical.clear()
 		_tactical_expires_at = -1.0
 		_support_cooldown_until = now + SUPPORT_COOLDOWN_S
+		_last_change_at = now
 		return "support_expired"
 	if String(ctx.get("phase", "live")) != "live":
 		if not _tactical.is_empty():
 			_tactical.clear()
 			_tactical_expires_at = -1.0
+			_last_change_at = now
 			return "support_cancelled"
 		return ""
 	if not _tactical.is_empty() or now < _support_cooldown_until:
 		return ""
 	if _support_count >= MAX_SUPPORT_TASKS:
+		return ""
+	if now - _last_change_at < REPLAN_COOLDOWN_S:
+		# Share one publication cooldown with the strategic layer so a support
+		# task and a reinforcement/switch cannot stack within a few ticks.
 		return ""
 	var members: Array = ctx.get("members", []) as Array
 	var choice := TeamBrain.choose_supporter(members, SUPPORT_MAX_TRAVEL_S)
@@ -202,6 +247,7 @@ func _update_tactical(now: float, ctx: Dictionary) -> String:
 	}
 	_tactical_expires_at = now + SUPPORT_DURATION_S
 	_support_count += 1
+	_last_change_at = now
 	return "support_fight"
 
 
@@ -214,10 +260,85 @@ func _merged_orders() -> Dictionary:
 
 func _desired_orders(now: float, ctx: Dictionary) -> Dictionary:
 	if String(ctx.get("phase", "live")) == "planted":
-		return _desired_retake(ctx)
+		if team == "CT":
+			return _desired_retake(ctx)
+		# After the plant T only defends the bomb; keep the existing orders and
+		# let the tactical layer clear any temporary task instead of switching
+		# sites or issuing new support work.
+		return {}
 	if team == "CT":
 		return _desired_reinforcement(now, ctx)
+	var reassigned := _desired_carrier_reconcile(ctx)
+	if not reassigned.is_empty():
+		return reassigned
 	return _desired_t_switch(now, ctx)
+
+
+func _desired_carrier_reconcile(ctx: Dictionary) -> Dictionary:
+	"""Keep the living carrier and the plan's T attack site in sync.
+
+	When the original carrier dies and a teammate picks up C4, that teammate
+	still has a support/diversion order in `_base_orders`. Without this rule the
+	individual brain carries the bomb to a different site than the one the plan
+	is steering the rest of the squad toward.
+	"""
+	var members: Array = ctx.get("members", []) as Array
+	if members.is_empty():
+		return {}
+	var living := {}
+	var carrier_id := 0
+	for member in members:
+		var id := int(member.get("id", 0))
+		if id == 0:
+			continue
+		living[id] = true
+		if bool(member.get("carrier", false)):
+			carrier_id = id
+	if carrier_id == 0:
+		return {}
+	var planned := attack_site if attack_site in ["A", "B"] else String(ctx.get("attack_site", ""))
+	if planned not in ["A", "B"]:
+		planned = ""
+	var carrier_order: Dictionary = _base_orders.get(carrier_id, {}) as Dictionary
+	var needs_change := (
+		carrier_order.is_empty()
+		or String(carrier_order.get("role", "")) != "plant"
+		or (planned != "" and String(carrier_order.get("site", "")) != planned)
+	)
+	if not needs_change:
+		# A non-carrier death is handled by the tactical layer; it must not
+		# look like a carrier reassignment and bypass the replan cooldown.
+		for member in members:
+			var member_id := int(member.get("id", 0))
+			if member_id == carrier_id:
+				continue
+			var member_order: Dictionary = _base_orders.get(member_id, {}) as Dictionary
+			if String(member_order.get("role", "")) == "plant":
+				needs_change = true
+				break
+	if not needs_change:
+		return {}
+	var desired := {}
+	for id in _base_orders:
+		if living.has(int(id)):
+			desired[int(id)] = (_base_orders[id] as Dictionary).duplicate(true)
+	for id in desired:
+		var order: Dictionary = desired[id] as Dictionary
+		if int(id) == carrier_id:
+			continue
+		if String(order.get("role", "")) == "plant":
+			order["role"] = "support" if String(order.get("site", "")) == planned else "diversion"
+			order["reason"] = "carrier_reassigned"
+	if carrier_order.is_empty():
+		carrier_order = {"role": "plant", "site": planned, "reason": "carrier_reassigned"}
+	else:
+		carrier_order["role"] = "plant"
+		if planned != "":
+			carrier_order["site"] = planned
+		carrier_order["reason"] = "carrier_reassigned"
+	desired[carrier_id] = carrier_order
+	ctx["reason"] = "carrier_reassigned"
+	return desired
 
 
 func _desired_retake(ctx: Dictionary) -> Dictionary:
@@ -264,14 +385,14 @@ func _desired_reinforcement(now: float, ctx: Dictionary) -> Dictionary:
 func _desired_t_switch(now: float, ctx: Dictionary) -> Dictionary:
 	if _site_switch_used:
 		return {}
-	var attack_site := String(ctx.get("attack_site", ""))
-	if attack_site not in ["A", "B"]:
+	var planned := attack_site if attack_site in ["A", "B"] else String(ctx.get("attack_site", ""))
+	if planned not in ["A", "B"]:
 		return {}
 	if float(ctx.get("seconds_left", 0.0)) <= T_SWITCH_MIN_SECONDS:
 		return {}
 	var intel := _intel_counts(now, false)
-	var other := "B" if attack_site == "A" else "A"
-	if int(intel.get(attack_site, 0)) - int(intel.get(other, 0)) < T_SWITCH_INTEL_GAP:
+	var other := "B" if planned == "A" else "A"
+	if int(intel.get(planned, 0)) - int(intel.get(other, 0)) < T_SWITCH_INTEL_GAP:
 		return {}
 	var members: Array = ctx.get("members", []) as Array
 	var carrier_id := 0
@@ -294,9 +415,9 @@ func _desired_t_switch(now: float, ctx: Dictionary) -> Dictionary:
 	# A carrier already close to the current plant keeps the plan; a switch that
 	# cannot finish the crossing plus a plant inside the clock is not a plan.
 	# Missing travel data is not proof of unreachability: never switch on it.
-	if not carrier_travel.has(attack_site) or not carrier_travel.has(other):
+	if not carrier_travel.has(planned) or not carrier_travel.has(other):
 		return {}
-	var current_travel := float(carrier_travel.get(attack_site, INF))
+	var current_travel := float(carrier_travel.get(planned, INF))
 	var other_travel := float(carrier_travel.get(other, INF))
 	if current_travel <= T_SWITCH_COMMIT_TRAVEL_S:
 		return {}
@@ -310,8 +431,9 @@ func _desired_t_switch(now: float, ctx: Dictionary) -> Dictionary:
 		var id := int(member.get("id", 0))
 		if id == carrier_id or id == support_id:
 			continue
-		desired[id] = {"role": "diversion", "site": attack_site, "reason": "scouted_switch"}
+		desired[id] = {"role": "diversion", "site": planned, "reason": "scouted_switch"}
 	_pending_switch = true
+	_pending_switch_site = other
 	ctx["reason"] = "scouted_switch:%s" % other
 	return desired
 

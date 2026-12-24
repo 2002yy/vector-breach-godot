@@ -108,17 +108,19 @@ func _tick_team_plan(team_name: String, plan: TeamPlan, now: float) -> void:
 		_attach_fight_travel(members, fight_position)
 	var attack_site := ""
 	if team_name == "T":
-		for member in members:
-			if bool(member.get("carrier", false)):
-				attack_site = String(member.get("site", ""))
+		attack_site = String(plan.get("attack_site"))
+		if attack_site.is_empty():
+			for member in members:
+				if bool(member.get("carrier", false)):
+					attack_site = String(member.get("site", ""))
 	var context := {
-		"phase": "planted" if (planted and team_name == "CT") else "live",
+		"phase": "planted" if planted else "live",
 		"seconds_left": float(RoundManager.time_remaining),
 		"bomb_site": bomb_site,
 		"attack_site": attack_site,
 		"members": members,
 		"fight_position": fight_position,
-		"reason": "retake" if planted else "live",
+		"reason": "retake" if (planted and team_name == "CT") else ("planted" if planted else "live"),
 	}
 	var result := plan.update(now, context)
 	if AiProfile.enabled:

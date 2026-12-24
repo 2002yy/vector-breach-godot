@@ -74,6 +74,7 @@ func _ready() -> void:
 	await _run_test("utility_support_executes_plan_target", _test_utility_support_executes_plan_target)
 	await _run_test("utility_hold_does_not_patrol", _test_utility_hold_does_not_patrol)
 	await _run_test("team_order_blocks_route_rotation", _test_team_order_blocks_route_rotation)
+	await _run_test("team_plan_post_plant_carrier_and_shared_orders", _test_team_plan_post_plant_carrier_and_shared_orders)
 	await _run_test("perception_snapshot_and_memory", _test_perception_snapshot_and_memory)
 	await _run_test("perception_hides_unseen_target", _test_perception_hides_unseen_target)
 	if _failures.is_empty():
@@ -1440,11 +1441,138 @@ func _test_team_plan_authority() -> void:
 	_assert_equal(String(switched["orders"][11].get("site", "")), "A", "the carrier moves to the un-scouted site")
 	_assert_equal(String(switched["orders"][13].get("site", "")), "A", "the nearest teammate joins the carrier")
 	_assert_equal(String(switched["orders"][12].get("site", "")), "B", "one attacker stays at the old site as the diversion")
+	_assert_equal(String(t_plan.attack_site), "A", "the plan owns and updates the T attack site")
 	t_plan.note_report("A", 3.0)
 	t_plan.note_report("A", 3.1)
 	var second_switch := t_plan.update(9.0, t_ctx)
 	_assert_true(not bool(second_switch["changed"]), "only one scouted switch per round")
 
+
+func _test_team_plan_post_plant_carrier_and_shared_orders() -> void:
+	var TeamPlan = preload("res://scripts/ai/TeamPlan.gd")
+	var t_plan = TeamPlan.new()
+	t_plan.configure("T")
+	t_plan.register_initial([
+		{"id": 1, "site": "B", "role": "plant"},
+		{"id": 2, "site": "B", "role": "support"},
+		{"id": 3, "site": "A", "role": "diversion"},
+		{"id": 4, "site": "A", "role": "diversion"},
+	])
+	_assert_equal(String(t_plan.attack_site), "B", "T plan owns its initial attack site")
+	var live_members := [
+		{"id": 1, "site": "B", "role": "plant", "carrier": true, "exclude": true, "in_fight": false, "travel": {"A": 12.0, "B": 4.0}},
+		{"id": 2, "site": "B", "role": "support", "carrier": false, "in_fight": false, "travel": {"A": 10.0, "B": 5.0}},
+		{"id": 3, "site": "A", "role": "diversion", "carrier": false, "in_fight": false, "fight_travel": 4.0, "travel": {"A": 4.0, "B": 14.0}},
+		{"id": 4, "site": "A", "role": "diversion", "carrier": false, "in_fight": true, "fight_travel": 0.0, "travel": {"A": 5.0, "B": 15.0}},
+	]
+	var live_ctx := {
+		"phase": "live", "seconds_left": 90.0, "attack_site": "B",
+		"fight_position": Vector3(1.0, 0.0, 1.0), "members": live_members,
+	}
+	var support_started := t_plan.update(10.0, live_ctx)
+	_assert_true(bool(support_started["changed"]), "pre-plant T fight can create one support task")
+	_assert_equal(String(support_started["orders"][3].get("role", "")), "support_fight", "T closest non-carrier supports")
+	var planted_ctx := {
+		"phase": "planted", "seconds_left": 75.0, "attack_site": "B",
+		"members": live_members.duplicate(true),
+	}
+	var planted := t_plan.update(11.0, planted_ctx)
+	_assert_true(bool(planted["changed"]), "plant cancels the temporary T support task")
+	_assert_equal(String(planted["orders"][3].get("role", "")), "diversion", "plant restores T diversion")
+	var frozen_version := int(t_plan.version)
+	t_plan.note_report("A", 12.0)
+	t_plan.note_report("A", 12.1)
+	var after_plant := t_plan.update(12.5, planted_ctx)
+	_assert_true(not bool(after_plant["changed"]), "T plan is frozen after the plant")
+	_assert_equal(int(t_plan.version), frozen_version, "post-plant intel does not churn the T plan")
+
+	var carrier_plan = TeamPlan.new()
+	carrier_plan.configure("T")
+	carrier_plan.register_initial([
+		{"id": 21, "site": "B", "role": "plant"},
+		{"id": 22, "site": "B", "role": "support"},
+		{"id": 23, "site": "A", "role": "diversion"},
+	])
+	var carrier_dead_ctx := {
+		"phase": "live", "seconds_left": 80.0, "attack_site": "A",
+		"members": [
+			{"id": 22, "site": "B", "carrier": false, "travel": {"A": 10.0, "B": 5.0}},
+			{"id": 23, "site": "A", "carrier": true, "travel": {"A": 4.0, "B": 14.0}},
+		],
+	}
+	var reassigned := carrier_plan.update(1.0, carrier_dead_ctx)
+	_assert_true(bool(reassigned["changed"]), "a new living carrier gets the plant order")
+	_assert_equal(String(reassigned["orders"][23].get("role", "")), "plant", "new carrier becomes the plan carrier")
+	_assert_equal(String(reassigned["orders"][23].get("site", "")), "B", "new carrier keeps the plan-owned attack site")
+	_assert_true(not reassigned["orders"].has(21), "dead carrier order is pruned")
+	var no_carrier_change_ctx := {
+		"phase": "live", "seconds_left": 79.0, "attack_site": "A",
+		"members": [
+			{"id": 22, "site": "B", "carrier": false, "travel": {"A": 10.0, "B": 5.0}},
+		],
+	}
+	var member_death := carrier_plan.update(2.0, no_carrier_change_ctx)
+	_assert_true(not bool(member_death["changed"]), "a non-carrier death does not bump the T plan")
+
+	var support_plan = TeamPlan.new()
+	support_plan.configure("CT")
+	support_plan.register_initial([
+		{"id": 31, "site": "A", "role": "defend_site"},
+		{"id": 32, "site": "A", "role": "defend_site"},
+		{"id": 33, "site": "B", "role": "defend_site"},
+		{"id": 34, "site": "B", "role": "defend_site"},
+	])
+	var fight_members := [
+		{"id": 31, "site": "A", "in_fight": false, "fight_travel": 6.0},
+		{"id": 32, "site": "A", "in_fight": false, "fight_travel": 9.0},
+		{"id": 33, "site": "B", "in_fight": true, "fight_travel": 0.0},
+		{"id": 34, "site": "B", "in_fight": false, "fight_travel": 2.0},
+	]
+	var fight_ctx := {
+		"phase": "live", "seconds_left": 90.0,
+		"fight_position": Vector3(1.0, 0.0, 1.0), "members": fight_members,
+	}
+	var support := support_plan.update(10.0, fight_ctx)
+	_assert_equal(String(support["orders"][34].get("role", "")), "support_fight", "support is assigned before its death")
+	var support_dead_ctx := {
+		"phase": "live", "seconds_left": 89.0,
+		"fight_position": Vector3(1.0, 0.0, 1.0),
+		"members": [
+			{"id": 31, "site": "A", "in_fight": false, "fight_travel": 6.0},
+			{"id": 32, "site": "A", "in_fight": false, "fight_travel": 9.0},
+			{"id": 33, "site": "B", "in_fight": true, "fight_travel": 0.0},
+		],
+	}
+	var cancelled := support_plan.update(11.0, support_dead_ctx)
+	_assert_true(bool(cancelled["changed"]), "a dead supporter cancels the temporary task")
+	_assert_equal(String(cancelled["reason"]), "support_cancelled", "dead supporter reason is recorded")
+	_assert_equal(String(cancelled["orders"][34].get("role", "")), "defend_site", "base order is restored for the supporter")
+
+	var fixture := await _make_fixture()
+	var actor: CharacterBody3D = fixture.actor
+	actor.call(
+		"configure_from_record",
+		{"team": "T", "aiEnabled": true, "aiCombatEnabled": false}
+	)
+	RoundManager.set_live()
+	var brain: Node = actor.get_node("TacticalBotBrain")
+	var target_a := Vector3(0.0, 1.15, -6.0)
+	brain.call("apply_team_order", "defend_site", "A", target_a, 2, "initial")
+	brain.set("team_navigation_blocked", true)
+	brain.get("_navigation_state").set("blocked_total_seconds", 3.0)
+	brain.call("apply_team_order", "defend_site", "A", target_a, 3, "other_member_changed")
+	_assert_true(bool(brain.get("team_navigation_blocked")), "unchanged order keeps blocked report")
+	_assert_true(
+		is_equal_approx(float(brain.get("_navigation_state").get("blocked_total_seconds")), 3.0),
+		"unchanged order keeps blocked timer"
+	)
+	brain.call("apply_team_order", "defend_site", "B", Vector3(0.0, 1.15, 6.0), 4, "changed")
+	_assert_true(not bool(brain.get("team_navigation_blocked")), "changed order clears blocked report")
+	_assert_true(
+		is_equal_approx(float(brain.get("_navigation_state").get("blocked_total_seconds")), 0.0),
+		"changed order resets blocked timer"
+	)
+	await _cleanup_fixture(fixture)
 
 func _test_shared_movement() -> void:
 	var result: Dictionary = await preload("res://scripts/tests/AISharedMovementTests.gd").run(self)

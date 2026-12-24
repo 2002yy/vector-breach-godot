@@ -1284,7 +1284,18 @@ func apply_team_order(
 	site order (`defend_site`, `reinforce`, `plant`, `support`, `diversion`).
 	Local reactions (engage, reload, retreat from damage) still run first.
 	"""
-	if AiProfile.enabled and plan_version != team_order_version:
+	var order_changed := (
+		not team_order_active
+		or role != team_order_role
+		or site != team_order_site
+		or target.is_finite() != team_order_target.is_finite()
+		or (
+			target.is_finite()
+			and team_order_target.is_finite()
+			and target.distance_to(team_order_target) > 0.5
+		)
+	)
+	if AiProfile.enabled and plan_version != team_order_version and order_changed:
 		_plan_change_at = _sim_time
 	team_order_active = true
 	team_order_role = role
@@ -1292,8 +1303,11 @@ func apply_team_order(
 	team_order_version = plan_version
 	team_order_reason = order_reason
 	save_order_active = role == "save"
-	_navigation_state.blocked_total_seconds = 0.0
-	team_navigation_blocked = false
+	if order_changed:
+		# Plan versions also bump for another member's task; an unchanged bot
+		# must keep its blocked-route evidence and recovery timer.
+		_navigation_state.blocked_total_seconds = 0.0
+		team_navigation_blocked = false
 	if role == "save":
 		team_order_target = target
 		objective_role = "defend_site"
@@ -1844,7 +1858,12 @@ func _tick_t_side_objective(delta: float) -> void:
 	if not objective_target.is_finite():
 		_stop(delta)
 		return
-	if not _rotated_site and alternate_site_target.is_finite() and RoundManager.time_remaining > 40.0:
+	if (
+		not team_order_active
+		and not _rotated_site
+		and alternate_site_target.is_finite()
+		and RoundManager.time_remaining > 40.0
+	):
 		for report in _perception.teammate_reports:
 			if (
 				(report.position as Vector3).distance_to(objective_target) < 10.0
@@ -1897,12 +1916,21 @@ func _tick_team_support(delta: float) -> bool:
 	if String(actor.get("team")) == "T":
 		if bomb_carrier or (not RoundManager.bomb_carried and _c4_known_state == "dropped"):
 			return false
+		if team_order_active and team_order_role == "diversion":
+			# The plan keeps one or more attackers at the old site as a
+			# diversion; the late follow-carrier rule must not collapse them.
+			return false
 		for teammate in actor.get_tree().get_nodes_in_group("combat_actors"):
 			if teammate == actor or teammate.get("team") != "T" or bool(teammate.get("is_dead")):
 				continue
 			var brain := teammate.get_node_or_null("TacticalBotBrain")
 			if brain == null or not bool(brain.get("bomb_carrier")):
 				continue
+			if (
+				team_order_active
+				and String(brain.get("plant_site_label")) != team_order_site
+			):
+				return false
 			if objective_role == "support" or RoundManager.time_remaining < 80.0:
 				objective_target = brain.get("objective_target")
 				plant_site_label = String(brain.get("plant_site_label"))

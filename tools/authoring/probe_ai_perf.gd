@@ -31,6 +31,11 @@ var _started := 0
 var _view_sample_counter := 0
 var _view_trackers: Dictionary = {}
 var _view_totals: Dictionary = {}
+var _team_sample_counter := 0
+var _team_clock := 0.0
+var _team_diag: Dictionary = {}
+var _team_plan_prev: Dictionary = {}
+var _team_bot_stats: Dictionary = {}
 
 
 func _initialize() -> void:
@@ -116,6 +121,7 @@ func _run() -> void:
 				_frame_usecs.append(delta_usec)
 		_last_frame_usec = now
 		_sample_view_tracking(1.0 / 60.0)
+		_sample_team_diagnostics()
 		if Time.get_ticks_msec() - _started > MAX_WALL_SECONDS * 1000:
 			_current["stopped_by_wall_limit"] = true
 			break
@@ -174,6 +180,36 @@ func _begin_round_record() -> void:
 		"mode_counts": {},
 		"target_counts": {},
 		"style_samples": {},
+	}
+	_team_sample_counter = 0
+	_team_clock = 0.0
+	_team_plan_prev = {}
+	_team_bot_stats = {}
+	_team_diag = {
+		"samples": 0,
+		"order_active_samples": 0,
+		"order_inactive_samples": 0,
+		"order_unsynced_samples": 0,
+		"order_role_mismatch_samples": 0,
+		"order_site_mismatch_samples": 0,
+		"order_target_mismatch_samples": 0,
+		"order_conflict_samples": 0,
+		"carrier_conflict_samples": 0,
+		"carrier_without_plant_order_samples": 0,
+		"support_fight_samples": 0,
+		"roles_seen": {},
+		"plans": {
+			"T": _new_team_plan_diag(),
+			"CT": _new_team_plan_diag(),
+		},
+		"plant_transition": {
+			"planted": false,
+			"plant_at": -1.0,
+			"plant_site": "",
+			"ct_first_retake_at": -1.0,
+			"ct_retake_count": 0,
+			"ct_save_count": 0,
+		},
 	}
 	_current = {
 		"serial": int(_round_manager.get("round_serial")),
@@ -304,6 +340,243 @@ func _view_continuity_summary() -> Dictionary:
 	}
 
 
+func _new_team_plan_diag() -> Dictionary:
+	return {
+		"initial_version": 0,
+		"initial_reason": "",
+		"initial_orders": {},
+		"version_changes": 0,
+		"changes_after_plant": 0,
+		"min_change_interval": -1.0,
+		"last_at": -1.0,
+		"reason_counts": {},
+		"changes": [],
+	}
+
+
+func _compact_orders(orders: Dictionary) -> Dictionary:
+	var out := {}
+	for id in orders:
+		var order: Dictionary = orders[id] as Dictionary
+		out[str(int(id))] = {
+			"role": String(order.get("role", "")),
+			"site": String(order.get("site", "")),
+		}
+	return out
+
+
+func _sample_team_diagnostics() -> void:
+	if _current.is_empty():
+		return
+	_team_sample_counter += 1
+	if _team_sample_counter % 6 != 0:
+		return
+	if not bool(_game.get("team_brain_enabled")):
+		return
+	_team_clock += 0.1
+	_team_diag["samples"] = int(_team_diag.get("samples", 0)) + 1
+	var planted := String(_round_manager.call("get_state_name")) == "Bomb Planted"
+	var transition: Dictionary = _team_diag["plant_transition"] as Dictionary
+	if planted and not bool(transition.get("planted", false)):
+		transition["planted"] = true
+		transition["plant_at"] = snappedf(_team_clock, 0.1)
+		transition["plant_site"] = String(_round_manager.get("bomb_site"))
+	var alive_by_team := {"T": {}, "CT": {}}
+	var alive_carriers := {"T": [], "CT": []}
+	var actor_rows: Array = []
+	for node in get_nodes_in_group("combat_actors"):
+		if not node is CharacterBody3D:
+			continue
+		var brain := node.get_node_or_null("TacticalBotBrain")
+		if brain == null or not bool(brain.get("enabled")) or bool(node.get("is_dead")):
+			continue
+		var team := String(node.get("team"))
+		if not alive_by_team.has(team):
+			continue
+		var actor_id := node.get_instance_id()
+		(alive_by_team[team] as Dictionary)[actor_id] = true
+		if bool(brain.get("bomb_carrier")):
+			(alive_carriers[team] as Array).append(actor_id)
+		actor_rows.append({
+			"node": node,
+			"brain": brain,
+			"team": team,
+			"id": actor_id,
+		})
+	var plan_snapshots := {}
+	for team in ["T", "CT"]:
+		var plan: Variant = _sandbox.get("_t_plan" if team == "T" else "_ct_plan")
+		if plan == null:
+			continue
+		var snap: Dictionary = plan.call("snapshot")
+		plan_snapshots[team] = snap
+		var pd: Dictionary = (_team_diag["plans"] as Dictionary)[team] as Dictionary
+		var version := int(snap.get("version", 0))
+		var reason := String(snap.get("reason", ""))
+		var orders: Dictionary = snap.get("orders", {}) as Dictionary
+		var previous: Dictionary = _team_plan_prev.get(team, {}) as Dictionary
+		var prev_version := int(previous.get("version", 0))
+		if prev_version == 0:
+			pd["initial_version"] = version
+			pd["initial_reason"] = reason
+			pd["initial_orders"] = _compact_orders(orders)
+			_team_plan_prev[team] = {"version": version}
+		elif version != prev_version:
+			var delta := version - prev_version
+			pd["version_changes"] = int(pd.get("version_changes", 0)) + delta
+			var reasons: Dictionary = pd["reason_counts"] as Dictionary
+			reasons[reason] = int(reasons.get(reason, 0)) + 1
+			if bool(transition.get("planted", false)):
+				pd["changes_after_plant"] = int(pd.get("changes_after_plant", 0)) + delta
+			var last_at := float(pd.get("last_at", -1.0))
+			if last_at >= 0.0:
+				var interval := _team_clock - last_at
+				var current_min := float(pd.get("min_change_interval", -1.0))
+				if current_min < 0.0 or interval < current_min:
+					pd["min_change_interval"] = snappedf(interval, 0.01)
+			pd["last_at"] = _team_clock
+			var alive_rows: Array = []
+			for row in actor_rows:
+				if String(row["team"]) != team:
+					continue
+				var row_node: CharacterBody3D = row["node"] as CharacterBody3D
+				var row_brain: Node = row["brain"] as Node
+				alive_rows.append({
+					"name": String(row_node.get("display_name")),
+					"state": str(row_brain.get("state")),
+					"objective_role": String(row_brain.get("objective_role")),
+					"plant_site": String(row_brain.get("plant_site_label")),
+					"carrier": bool(row_brain.get("bomb_carrier")),
+				})
+			var change_log: Array = pd["changes"] as Array
+			change_log.append({
+				"at": snappedf(_team_clock, 0.1),
+				"version": version,
+				"delta": delta,
+				"reason": reason,
+				"phase": "planted" if planted else "live",
+				"orders": _compact_orders(orders),
+				"alive": alive_rows,
+			})
+			pd["changes"] = change_log
+			_team_plan_prev[team] = {"version": version}
+			if team == "CT" and planted and float(transition.get("ct_first_retake_at", -1.0)) < 0.0:
+				var retake_count := 0
+				var save_count := 0
+				for id in orders:
+					var order: Dictionary = orders[id] as Dictionary
+					var order_role := String(order.get("role", ""))
+					if order_role == "retake":
+						retake_count += 1
+					elif order_role == "save":
+						save_count += 1
+				if retake_count + save_count > 0:
+					transition["ct_first_retake_at"] = snappedf(_team_clock, 0.1)
+					transition["ct_retake_count"] = retake_count
+					transition["ct_save_count"] = save_count
+		if team == "T":
+			var has_living_plant_order := false
+			for id in orders:
+				if (
+					(alive_by_team["T"] as Dictionary).has(int(id))
+					and String((orders[id] as Dictionary).get("role", "")) == "plant"
+				):
+					has_living_plant_order = true
+					break
+			if not (alive_carriers["T"] as Array).is_empty() and not has_living_plant_order:
+				_team_diag["carrier_without_plant_order_samples"] = (
+					int(_team_diag.get("carrier_without_plant_order_samples", 0)) + 1
+				)
+	for row in actor_rows:
+		var node: CharacterBody3D = row["node"] as CharacterBody3D
+		var brain: Node = row["brain"] as Node
+		var team := String(row["team"])
+		if not plan_snapshots.has(team):
+			continue
+		var plan_version := int((plan_snapshots[team] as Dictionary).get("version", 0))
+		var actor_id := int(row["id"])
+		var stats: Dictionary = _team_bot_stats.get(actor_id, {}) as Dictionary
+		if stats.is_empty():
+			stats = {
+				"team": team,
+				"name": String(node.get("display_name")),
+				"samples": 0,
+				"order_active_samples": 0,
+				"order_inactive_samples": 0,
+				"order_unsynced_samples": 0,
+				"order_role_mismatch_samples": 0,
+				"order_site_mismatch_samples": 0,
+				"order_target_mismatch_samples": 0,
+				"order_conflict_samples": 0,
+				"carrier_conflict_samples": 0,
+				"roles_seen": {},
+			}
+			_team_bot_stats[actor_id] = stats
+		stats["samples"] = int(stats.get("samples", 0)) + 1
+		if not bool(brain.get("team_order_active")):
+			stats["order_inactive_samples"] = int(stats.get("order_inactive_samples", 0)) + 1
+			_team_diag["order_inactive_samples"] = int(_team_diag.get("order_inactive_samples", 0)) + 1
+			continue
+		stats["order_active_samples"] = int(stats.get("order_active_samples", 0)) + 1
+		_team_diag["order_active_samples"] = int(_team_diag.get("order_active_samples", 0)) + 1
+		var order_role := String(brain.get("team_order_role"))
+		var order_site := String(brain.get("team_order_site"))
+		var order_version := int(brain.get("team_order_version"))
+		var objective_role := String(brain.get("objective_role"))
+		var plant_site := String(brain.get("plant_site_label"))
+		var roles_seen: Dictionary = stats["roles_seen"] as Dictionary
+		roles_seen[order_role] = int(roles_seen.get(order_role, 0)) + 1
+		stats["roles_seen"] = roles_seen
+		var diag_roles: Dictionary = _team_diag["roles_seen"] as Dictionary
+		diag_roles[order_role] = int(diag_roles.get(order_role, 0)) + 1
+		_team_diag["roles_seen"] = diag_roles
+		if order_role == "support_fight":
+			_team_diag["support_fight_samples"] = int(_team_diag.get("support_fight_samples", 0)) + 1
+		var unsynced := order_version != plan_version
+		if unsynced:
+			stats["order_unsynced_samples"] = int(stats.get("order_unsynced_samples", 0)) + 1
+			_team_diag["order_unsynced_samples"] = int(_team_diag.get("order_unsynced_samples", 0)) + 1
+		var expected_role := order_role
+		if order_role == "save" or order_role == "reinforce":
+			expected_role = "defend_site"
+		elif order_role == "support_fight":
+			expected_role = "support" if team == "T" else "defend_site"
+		var role_mismatch := objective_role != expected_role
+		if role_mismatch:
+			stats["order_role_mismatch_samples"] = int(stats.get("order_role_mismatch_samples", 0)) + 1
+			_team_diag["order_role_mismatch_samples"] = int(_team_diag.get("order_role_mismatch_samples", 0)) + 1
+		var site_mismatch := (
+			order_role in ["plant", "support", "diversion", "defend_site", "retake"]
+			and order_site != ""
+			and plant_site != order_site
+		)
+		if site_mismatch:
+			stats["order_site_mismatch_samples"] = int(stats.get("order_site_mismatch_samples", 0)) + 1
+			_team_diag["order_site_mismatch_samples"] = int(_team_diag.get("order_site_mismatch_samples", 0)) + 1
+		var target_mismatch := false
+		if order_role != "save":
+			var order_target_value: Variant = brain.get("team_order_target")
+			var objective_target_value: Variant = brain.get("objective_target")
+			if order_target_value is Vector3 and objective_target_value is Vector3:
+				var order_target := order_target_value as Vector3
+				var objective_target := objective_target_value as Vector3
+				if (
+					order_target.is_finite()
+					and objective_target.is_finite()
+					and order_target.distance_to(objective_target) > 1.0
+				):
+					target_mismatch = true
+		if target_mismatch:
+			stats["order_target_mismatch_samples"] = int(stats.get("order_target_mismatch_samples", 0)) + 1
+			_team_diag["order_target_mismatch_samples"] = int(_team_diag.get("order_target_mismatch_samples", 0)) + 1
+		if unsynced or role_mismatch or site_mismatch or target_mismatch:
+			stats["order_conflict_samples"] = int(stats.get("order_conflict_samples", 0)) + 1
+			_team_diag["order_conflict_samples"] = int(_team_diag.get("order_conflict_samples", 0)) + 1
+		if team == "T" and bool(brain.get("bomb_carrier")) and order_role != "plant":
+			stats["carrier_conflict_samples"] = int(stats.get("carrier_conflict_samples", 0)) + 1
+			_team_diag["carrier_conflict_samples"] = int(_team_diag.get("carrier_conflict_samples", 0)) + 1
+
+
 func _new_combat_row() -> Dictionary:
 	return {
 		"shots": 0, "hitting_shots": 0, "hits": 0, "damage": 0,
@@ -390,6 +663,9 @@ func _on_round_ended(winner: String, reason: String) -> void:
 	_current["planted"] = (
 		String(_round_manager.call("get_state_name")) == "Bomb Planted"
 		or reason in ["BOMB EXPLODED", "BOMB DEFUSED"]
+		or bool(
+			(_team_diag.get("plant_transition", {}) as Dictionary).get("planted", false)
+		)
 	)
 	_current["bomb_site"] = String(_round_manager.get("bomb_site"))
 	_current["time_left"] = snappedf(float(_round_manager.get("time_remaining")), 0.1)
@@ -398,6 +674,7 @@ func _on_round_ended(winner: String, reason: String) -> void:
 	_current["ai_counters"] = ai_profile.get("counters", {})
 	_current["ai_timers_ms"] = timers_ms
 	_current["ai_samples"] = ai_profile.get("samples", {})
+	_current["team_diagnostics"] = _team_diag.duplicate(true)
 	var combat_by_shooter: Dictionary = (_current.get("combat", {}) as Dictionary).get("by_shooter", {}) as Dictionary
 	var bots: Array = []
 	for node in get_nodes_in_group("combat_actors"):
@@ -408,6 +685,7 @@ func _on_round_ended(winner: String, reason: String) -> void:
 		var bot_name := String(node.get("display_name"))
 		var bot_team := String(node.get("team"))
 		var bot_combat: Dictionary = combat_by_shooter.get("%s|%s" % [bot_name, bot_team], {}) as Dictionary
+		var team_stats: Dictionary = _team_bot_stats.get(node.get_instance_id(), {}) as Dictionary
 		bots.append({
 			"name": bot_name,
 			"team": bot_team,
@@ -436,6 +714,21 @@ func _on_round_ended(winner: String, reason: String) -> void:
 			"perception_scans": int(snap.get("perception_scans", 0)),
 			"decision_evaluations": int(snap.get("decision_evaluations", 0)),
 			"route_replans": int(snap.get("route_replans", 0)),
+			"team_order_role": String(brain.get("team_order_role")),
+			"team_order_site": String(brain.get("team_order_site")),
+			"team_order_version": int(brain.get("team_order_version")),
+			"objective_role": String(brain.get("objective_role")),
+			"plant_site_label": String(brain.get("plant_site_label")),
+			"team_order_samples": int(team_stats.get("samples", 0)),
+			"team_order_active_samples": int(team_stats.get("order_active_samples", 0)),
+			"team_order_inactive_samples": int(team_stats.get("order_inactive_samples", 0)),
+			"team_order_unsynced_samples": int(team_stats.get("order_unsynced_samples", 0)),
+			"order_role_mismatch_samples": int(team_stats.get("order_role_mismatch_samples", 0)),
+			"order_site_mismatch_samples": int(team_stats.get("order_site_mismatch_samples", 0)),
+			"order_target_mismatch_samples": int(team_stats.get("order_target_mismatch_samples", 0)),
+			"order_conflict_samples": int(team_stats.get("order_conflict_samples", 0)),
+			"carrier_conflict_samples": int(team_stats.get("carrier_conflict_samples", 0)),
+			"team_order_roles_seen": (team_stats.get("roles_seen", {}) as Dictionary).duplicate(true),
 		})
 	_current["bots"] = bots
 	_rounds.append(_current.duplicate(true))
