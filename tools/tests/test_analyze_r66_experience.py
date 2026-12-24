@@ -109,12 +109,20 @@ class AnalyzeR66ExperienceTests(unittest.TestCase):
             MODULE._config_key(base),
             MODULE._config_key(dict(base, difficulty="easy")),
             MODULE._config_key(dict(base, t_on=False, ct_on=False, decision_on=False)),
+            MODULE._config_key(dict(base, weapon_preference=["smg", "rifle"])),
         }
-        self.assertEqual(len(keys), 3)
+        self.assertEqual(len(keys), 4)
         labels = {MODULE._config_label(key) for key in keys}
-        self.assertEqual(len(labels), 3)
+        self.assertEqual(len(labels), 4)
         self.assertTrue(any("difficulty=hard|" in label for label in labels))
         self.assertTrue(any("team=--|decision=off|" in label for label in labels))
+        self.assertTrue(any("|weapon=smg,rifle" in label for label in labels))
+        self.assertEqual(
+            MODULE._round_row(dict(base, weapon_preference=["SMG", "rifle"]), _round())[
+                "weapon_preference"
+            ],
+            "smg,rifle",
+        )
 
 
 if __name__ == "__main__":

@@ -40,6 +40,11 @@ def _mean(values: list[float]) -> float:
 
 
 def _config_key(report: dict) -> tuple:
+    preference = ",".join(
+        str(item).strip().lower()
+        for item in (report.get("weapon_preference", []) or [])
+        if str(item).strip()
+    )
     return (
         bool(report.get("t_on")),
         bool(report.get("ct_on")),
@@ -49,6 +54,7 @@ def _config_key(report: dict) -> tuple:
         str(report.get("personality", "")),
         str(report.get("observation_mode", "off")),
         str(report.get("local_avoidance_mode", "improved")),
+        preference,
     )
 
 
@@ -62,6 +68,7 @@ def _config_label(key: tuple) -> str:
         personality,
         observation,
         avoidance,
+        weapon_preference,
     ) = key
     team_label = ("T" if t_on else "-") + ("CT" if ct_on else "-")
     return (
@@ -71,6 +78,7 @@ def _config_label(key: tuple) -> str:
         f"|personality={personality_mode or 'off'}:{personality or '-'}"
         f"|obs={observation or 'off'}"
         f"|avoid={avoidance}"
+        f"|weapon={weapon_preference or '-'}"
     )
 
 
@@ -131,6 +139,7 @@ def _round_row(report: dict, round_data: dict) -> dict:
         "personality": config[5],
         "observation_mode": config[6],
         "local_avoidance_mode": config[7],
+        "weapon_preference": config[8],
         "team_diagnostics_available": bool(diag.get("samples", 0)),
         "winner": str(round_data.get("winner", "")),
         "reason": str(round_data.get("reason", "")),
