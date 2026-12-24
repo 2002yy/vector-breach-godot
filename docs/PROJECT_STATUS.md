@@ -436,7 +436,9 @@ balanced，共 6 回合）：planted 均 1/3，balanced T/CT 1/2 vs off 2/1，�
 1.460/15.585 rad/s、fixation 占比 .434→.485、自然目标占比 route .78 / 侧翼合计
 .107 / rear .041 / memory .039。真实 Dustline Depths 5v5 第一人称观战录像
 （off/balanced 同配置 seed1，8 s 实际对局，裁掉加载）取证于
-`D:\AgentGamePipeline\evidence\r64b\video\`。**不改默认 AI、不训练神经网络、不导出
+`D:\AgentGamePipeline\evidence\r64b\video\`。#200 审查修复：`analyze_r64b.py`
+对缺失的逐回合观察占比键按 0 计入平均（新增 `test_analyze_r64b.py`），用既有
+原始数据重算 `summary.json`，未重跑比赛。**不改默认 AI、不训练神经网络、不导出
 试玩包**；下一步 R65 团队决策与协作，R66 难度/性格/体验校准。证据
 `D:\AgentGamePipeline\evidence\r64b\`，见
 `R64B_FORMAL_OBSERVATION_2026-12-19.md`。

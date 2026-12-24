@@ -87,6 +87,11 @@
 - 正式地图 A/B 使用 `tools/authoring/probe_ai_perf.gd` 新增 `observation_mode` 参数
   与视角连续性采样（10 Hz，alive bot，按 mode/target 统计）；汇总器
   `tools/ai/analyze_r64b.py` 生成 summary.json。
+- 审查修复（#200）：`analyze_r64b.py` 在聚合 `view_mode_fraction` /
+  `view_target_fraction` 时按所有回合的键并集统计，某回合未出现的键计 0，避免
+  稀有行为的占比虚高或各占比之和大于 1；新增 `tools/tests/test_analyze_r64b.py`
+  覆盖“travel/route 一回合 + idle/flank_left 一回合”应为各 0.5。使用既有原始
+  数据重跑 `analyze_r64b.py` 重新生成 `summary.json`，未重跑比赛。
 
 ## 3. 三图同配置 A/B 对照
 

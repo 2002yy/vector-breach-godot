@@ -91,13 +91,8 @@ def _summarize(rows: list[dict]) -> dict:
     reasons: dict[str, int] = defaultdict(int)
     for row in rows:
         reasons[row["reason"]] += 1
-    mode_fraction: dict[str, list[float]] = defaultdict(list)
-    target_fraction: dict[str, list[float]] = defaultdict(list)
-    for row in rows:
-        for key, value in row["view_mode_fraction"].items():
-            mode_fraction[key].append(float(value))
-        for key, value in row["view_target_fraction"].items():
-            target_fraction[key].append(float(value))
+    mode_keys = sorted({k for row in rows for k in row["view_mode_fraction"]})
+    target_keys = sorted({k for row in rows for k in row["view_target_fraction"]})
     return {
         "rounds": len(rows),
         "planted_rate": round(sum(1 for r in rows if r["planted"]) / len(rows), 3)
@@ -117,10 +112,14 @@ def _summarize(rows: list[dict]) -> dict:
         "frame_p99_ms": _mean([r["frame_p99_ms"] for r in rows]),
         "view": {key: _mean([r["view"][key] for r in rows]) for key in VIEW_KEYS},
         "view_mode_fraction": {
-            key: _mean(values) for key, values in sorted(mode_fraction.items())
+            key: _mean([float(row["view_mode_fraction"].get(key, 0.0)) for row in rows])
+            for key in mode_keys
         },
         "view_target_fraction": {
-            key: _mean(values) for key, values in sorted(target_fraction.items())
+            key: _mean(
+                [float(row["view_target_fraction"].get(key, 0.0)) for row in rows]
+            )
+            for key in target_keys
         },
         "profile_styles": sorted({s for r in rows for s in r["profile_styles"]}),
     }
