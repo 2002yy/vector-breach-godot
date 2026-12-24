@@ -754,9 +754,14 @@ func _on_round_ended(winner: String, reason: String) -> void:
 			continue
 		var dead_stats: Dictionary = _team_bot_stats[actor_id] as Dictionary
 		var dead_profile: Dictionary = dead_stats.get("profile", {}) as Dictionary
+		var dead_name := String(dead_stats.get("name", ""))
+		var dead_team := String(dead_stats.get("team", ""))
+		var dead_combat: Dictionary = combat_by_shooter.get(
+			"%s|%s" % [dead_name, dead_team], {}
+		) as Dictionary
 		bots.append({
-			"name": String(dead_stats.get("name", "")),
-			"team": String(dead_stats.get("team", "")),
+			"name": dead_name,
+			"team": dead_team,
 			"alive": false,
 			"state": "DEAD",
 			"decision_switches": 0,
@@ -766,6 +771,8 @@ func _on_round_ended(winner: String, reason: String) -> void:
 			"execution_successes": 0,
 			"profile": dead_profile.duplicate(true),
 			"observation_style": String(dead_profile.get("observation_style", "")),
+			"shots": int(dead_combat.get("shots", 0)),
+			"combat": dead_combat.duplicate(true),
 			"team_order_role": "",
 			"team_order_site": "",
 			"team_order_version": 0,
