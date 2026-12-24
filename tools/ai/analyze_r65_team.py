@@ -67,10 +67,14 @@ def _round_metrics(report: dict, round_data: dict) -> dict:
     return {
         "level": str(report.get("level", "")),
         "seed": int(report.get("seed", 0) or 0),
+        "t_on": bool(report.get("t_on")),
+        "ct_on": bool(report.get("ct_on")),
         "decision_on": bool(report.get("decision_on")),
+        "difficulty": str(report.get("difficulty", "normal")),
         "personality_mode": str(report.get("personality_mode", "off")),
         "personality": str(report.get("personality", "")),
         "observation_mode": str(report.get("observation_mode", "off")),
+        "local_avoidance_mode": str(report.get("local_avoidance_mode", "improved")),
         "winner": str(round_data.get("winner", "")),
         "reason": str(round_data.get("reason", "")),
         "planted": bool(round_data.get("planted", False))
@@ -291,6 +295,54 @@ def _aggregate(rows: list[dict]) -> dict:
     }
 
 
+def _config_key(report: dict) -> tuple:
+    return (
+        bool(report.get("t_on")),
+        bool(report.get("ct_on")),
+        bool(report.get("decision_on")),
+        str(report.get("difficulty", "normal")),
+        str(report.get("personality_mode", "off")),
+        str(report.get("personality", "")),
+        str(report.get("observation_mode", "off")),
+        str(report.get("local_avoidance_mode", "improved")),
+    )
+
+
+def _row_config_key(row: dict) -> tuple:
+    return (
+        row["t_on"],
+        row["ct_on"],
+        row["decision_on"],
+        row["difficulty"],
+        row["personality_mode"],
+        row["personality"],
+        row["observation_mode"],
+        row["local_avoidance_mode"],
+    )
+
+
+def _config_label(key: tuple) -> str:
+    (
+        t_on,
+        ct_on,
+        decision_on,
+        difficulty,
+        personality_mode,
+        personality,
+        observation,
+        avoidance,
+    ) = key
+    team_label = ("T" if t_on else "-") + ("CT" if ct_on else "-")
+    return (
+        f"team={team_label}"
+        f"|decision={'on' if decision_on else 'off'}"
+        f"|difficulty={difficulty}"
+        f"|personality={personality_mode or 'off'}:{personality or '-'}"
+        f"|obs={observation or 'off'}"
+        f"|avoid={avoidance}"
+    )
+
+
 def _merge_counts(items) -> dict[str, int]:
     out: dict[str, int] = defaultdict(int)
     for counts in items:
@@ -313,35 +365,10 @@ def main() -> int:
         for round_data in report.get("rounds", []) or []:
             rows.append(_round_metrics(report, round_data))
     by_config: dict[str, dict] = {}
-    group_keys = sorted(
-        {
-            (
-                r["decision_on"],
-                r["personality_mode"],
-                r["personality"],
-                r["observation_mode"],
-            )
-            for r in rows
-        }
-    )
+    group_keys = sorted({_row_config_key(r) for r in rows})
     for key in group_keys:
-        decision_on, personality_mode, personality, observation_mode = key
-        subset = [
-            r
-            for r in rows
-            if (
-                r["decision_on"],
-                r["personality_mode"],
-                r["personality"],
-                r["observation_mode"],
-            )
-            == key
-        ]
-        label = (
-            f"{'full' if decision_on else 'team'}"
-            f"|personality={personality_mode or 'off'}:{personality or '-'}"
-            f"|obs={observation_mode or 'off'}"
-        )
+        subset = [r for r in rows if _row_config_key(r) == key]
+        label = _config_label(key)
         by_config[label] = {
             "overall": _aggregate(subset),
             "by_map": {

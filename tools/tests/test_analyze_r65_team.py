@@ -14,10 +14,14 @@ def _report():
     return {
         "level": "dustline-depths",
         "seed": 1,
+        "t_on": True,
+        "ct_on": True,
         "decision_on": True,
+        "difficulty": "normal",
         "personality_mode": "mixed",
         "personality": "assault",
         "observation_mode": "off",
+        "local_avoidance_mode": "improved",
     }
 
 
@@ -115,6 +119,25 @@ class AnalyzeR65TeamTests(unittest.TestCase):
         summary = MODULE._aggregate([row])
         self.assertEqual(summary["plant_transitions"]["ct_retake_within_2s"], 0)
         self.assertIsNone(summary["plant_transitions"]["mean_plant_to_retake_seconds"])
+
+    def test_config_group_preserves_team_enablement_and_difficulty(self):
+        base = _report()
+        variants = [
+            base,
+            dict(base, t_on=False, ct_on=True),
+            dict(base, t_on=False, ct_on=False),
+            dict(base, difficulty="easy"),
+        ]
+        keys = {MODULE._config_key(report) for report in variants}
+        self.assertEqual(len(keys), 4)
+        labels = {MODULE._config_label(key) for key in keys}
+        self.assertEqual(len(labels), 4)
+        self.assertTrue(any("team=TCT|" in label for label in labels))
+        self.assertTrue(any("team=-CT|" in label for label in labels))
+        self.assertTrue(any("difficulty=easy|" in label for label in labels))
+        row = MODULE._round_metrics(dict(base, t_on=False, difficulty="hard"), _round())
+        self.assertFalse(row["t_on"])
+        self.assertEqual(row["difficulty"], "hard")
 
 
 if __name__ == "__main__":
