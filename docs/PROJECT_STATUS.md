@@ -459,28 +459,42 @@ T 冻结并清理临时支援、`_desired_carrier_reconcile()` 紧急接替且�
 bump 计划、支援启动/到期/取消纳入共享 4 s 发布冷却并提前清理死亡支援者；
 `CombatSandbox` 对 T/CT 都传 `phase=planted` 且使用计划 attack_site；
 `TacticalBotBrain` 仅在订单真正变化时重置受阻/计划延迟、计划有效时禁止个人报点
-改点、T diversion 不被 follow-carrier 覆盖。复测（同矩阵 24 回合）四组订单冲突
-全部 0（role/site/target mismatch 0；assault/cautious/cooperative 冲突率 0）；
-carrier 冲突 residual 12/0/2/0 仅为拾起 C4 到下一次 0.5 s 计划 tick 的短暂窗口；
-安放后 T 变化仅剩安放瞬间 support_cancelled（0–2 次），CT 回防计划 ≤0.03 s；
-有限样本安放率 team_p0 6/6、team_mixed 5/6、full_p0 5/6、full_mixed 5/6
-（修改前 full_mixed 3/6；不作胜率/平衡结论）。`TacticalBotTests` 59 PASS
-（新增综合回归）；`MainStateFlow` 53、`MatchLifecycle` 13、`Gatehouse` 6、
-`TacticalBomb` 29、R64-A 环境契约 42 checks、Python 选择集 10 passed、tooling
-gate 35 files/181 cases、ruff/format/diff clean。**不改默认 AI、不训练神经
-网络、不导出试玩包**；下一步 R66 难度/性格/玩家体验校准。证据
-`D:\AgentGamePipeline\evidence\r65a\`（`baseline/`、`after_final/`、`after_review/`、
-`classic_control/`），见 `R65A_TEAM_COLLABORATION_2026-12-24.md`。盲审
+改点、T diversion 不被 follow-carrier 覆盖。首轮修正后同矩阵 24 回合四组订单冲突全部 0；PR #201 已合并 main `31a8f12`
+（main CI `51620001766` success）。盲审
 `cd27e17..31a8f12` 发现并修复：携弹者接替时 `support_fight` 临时任务覆盖新
 `plant` 订单（最长 8 s）；探针漏掉阵亡释放 bot 导致 by_team/by_personality 不完整；
 `carrier_without_plant_order_samples` 未按携弹者本人订单判定；`_base_orders`
 字典引用原地改写；文档回防时间/分组口径。修复后同矩阵 `after_review/`：四组订单
-冲突仍为 0，per-bot active 之和与 round-level 完全一致，carrier 残留 6/3/0/0，
-安放后 T 变化仅 `support_cancelled`，planted 率 5/6、5/6、5/6、4/6（不作胜率结论）；
-经典默认 AI 6 回合对照 6/6 exit 0 且无 SCRIPT ERROR。`TacticalBotTests` 59 PASS、
-MainStateFlow 53、MatchLifecycle 13、Gatehouse 6、TacticalBomb 29、R64-A 环境
-42 checks、Python 选择集 12 passed、tooling gate `files=35 cases=183`、ruff/
-format/`git diff --check` clean。
+冲突仍为 0，per-bot active 之和与 round-level 完全一致（75787/77904/79440/78324），
+carrier 残留 6/3/0/0（仅拾起 C4 到下一 0.5 s 计划 tick 的短暂窗口），安放后 T
+变化仅 `support_cancelled`，CT 首次回防计划 10 Hz 采样下 0.0–0.1 s（21 个安放
+回合中 20 个 0.0 s、1 个 0.1 s，组均值 0.00–0.02 s），planted 率 5/6、5/6、5/6、
+4/6（不作胜率结论）；经典默认 AI 6 回合对照 6/6 exit 0 且无 SCRIPT ERROR。
+盲审修复 PR #202 已合并 main `c1859c7`（main CI `51645395452` success）。
+`TacticalBotTests` 59 PASS、MainStateFlow 53、MatchLifecycle 13、Gatehouse 6、
+TacticalBomb 29、R64-A 环境 42 checks、Python 选择集 12 passed、tooling gate
+`files=35 cases=183`、ruff/format/`git diff --check` clean。**不改默认 AI、不训练
+神经网络、不导出试玩包**；下一步 R66 难度/性格/玩家体验校准。证据
+`D:\AgentGamePipeline\evidence\r65a\`（`baseline/`、`after_final/`、`after_review/`、
+`classic_control/`），见 `R65A_TEAM_COLLABORATION_2026-12-24.md`。
+
+R66-A 难度、性格与玩家体验基线诊断（`r66a/experience-calibration`，2026-12-25，
+基线 main `c1859c7`；不改默认 AI、不改难度/性格参数、不训练神经网络、不导出
+试玩包）：新增 `tools/ai/analyze_r66_experience.py` 与单测（按完整配置分组汇总
+时长/帧 P95/射击命中伤害击杀/执行失败/视角/团队/性格表现），`probe_ai_perf.gd`
+补齐阵亡释放 bot 的 `combat.by_shooter` 统计（基线 18 回合逐回合 bot 射击和与
+round combat 完全一致、0 SCRIPT ERROR）。完整对局基线 3 图 × seeds1,2 ×
+easy/normal/hard（full 模式 + mixed 性格，每格 1 回合，共 18 回合，证据
+`D:\AgentGamePipeline\evidence\r66a\baseline\`）：三档 planted 均 5/6、胜者 T5/CT1、
+平均时长约 160 s、超时各 1/6；hard 每回合伤害 609.5、击杀 4.83、命中率 0.781
+明显高于 normal（477.5/3.50/0.704）和 easy（484.0/3.33/0.692）；easy 与 normal
+在完整对局聚合中几乎重合（需扩大样本后 R66-B 再定是否调参）。性格分组：assault
+射击量最高，cautious 命中率 0.918–1.0 但射击量较低，cooperative 每 bot 击杀
+0.111–0.222、命中率 0.50–0.63 偏被动；mixed 的 54 个 bot 分布为 assault 30 /
+cautious 15 / cooperative 9，队伍均衡性待 R66-B 对照。团队订单冲突全 0、carrier
+残留 0/1/2，R65-A 修正无回退。有限样本（每难度 6 回合、每格 1 回合）只作基线
+诊断，不作难度平衡/胜率/体验验收结论。见
+`R66A_EXPERIENCE_BASELINE_2026-12-25.md`。
 
 R62-G 训练可信度修复与学习方向调整（`r62g/credibility-behavior`，2026-12-17，（`r62g/credibility-behavior`，2026-12-17，
 基线 `1ff40c1`，PR #192 已合并）：R62-C/D/E 文档加服务器时序缺陷历史标注
