@@ -20,6 +20,7 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import json
 import subprocess
 import sys
 import time
@@ -108,6 +109,41 @@ def probe_args(cell: dict, out_json: Path, rounds: int) -> list[str]:
     ]
 
 
+def cached_report_ok(path: Path, cell: dict, rounds: int) -> bool:
+    """Return True only for a complete ai_perf report matching this cell."""
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return False
+    if not isinstance(data, dict) or data.get("kind") != "ai_perf":
+        return False
+    expected = {
+        "level": cell["level"],
+        "seed": int(cell["seed"]),
+        "t_on": True,
+        "ct_on": True,
+        "decision_on": cell["decision"] == "decision_on",
+        "difficulty": cell["difficulty"],
+        "personality_mode": cell["personality_mode"],
+        "personality": cell["personality"],
+        "observation_mode": "off",
+        "local_avoidance_mode": "improved",
+        "weapon_preference": [],
+    }
+    for key, value in expected.items():
+        if data.get(key) != value:
+            return False
+    round_rows = data.get("rounds")
+    if not isinstance(round_rows, list) or len(round_rows) < rounds:
+        return False
+    for round_data in round_rows[:rounds]:
+        if not isinstance(round_data, dict):
+            return False
+        if bool(round_data.get("stopped_by_wall_limit", False)):
+            return False
+    return True
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--godot", required=True)
@@ -149,7 +185,7 @@ def main() -> int:
         out_json = evidence / f"{cell['name']}.json"
         run_json = evidence / f"{cell['name']}-run.json"
         log_path = evidence / f"{cell['name']}.log"
-        if out_json.exists() and out_json.stat().st_size > 100:
+        if cached_report_ok(out_json, cell, args.rounds):
             print(
                 f"[r66b] {index}/{len(cells)} skip existing {cell['name']}", flush=True
             )
@@ -195,7 +231,7 @@ def main() -> int:
             f"wall={elapsed:.1f}s {cell['name']} :: {tail}",
             flush=True,
         )
-        if result.returncode != 0 or not out_json.exists():
+        if result.returncode != 0 or not cached_report_ok(out_json, cell, args.rounds):
             failures.append(cell["name"])
             log = (
                 log_path.read_text(encoding="utf-8", errors="replace")

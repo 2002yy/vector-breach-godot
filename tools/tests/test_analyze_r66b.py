@@ -46,6 +46,7 @@ def _bot(
         if role_total
         else {},
         "team_order_samples": role_total,
+        "perception_scans": 1,
         "behavior_switches": 3,
         "decision_switches": 1,
         "route_replans": 0,
@@ -191,25 +192,39 @@ class AnalyzeR66BTests(unittest.TestCase):
             _bot("T1", "assault", 20, 10, 200, 2, support=5, role_total=40),
             _bot("T2", "cooperative", 8, 4, 80, 1, support=30, role_total=40),
         ]
+        dead_bot = _bot("T2", "cooperative", 0, 0, 0, 0)
+        dead_bot["alive"] = False
+        dead_bot.pop("perception_scans")
+        dead_bot.pop("route_replans")
+        dead_bot.pop("plan_stale_count")
+        dead_bot["behavior_switches"] = 0
+        dead_bot["decision_switches"] = 0
+        dead_bot["execution_failures"] = {}
+        dead_bot["execution_successes"] = 0
         reports = [
             _report(
                 personality_mode="fixed",
                 personality="cooperative",
-                rounds=[_round([fixed_bot])],
+                rounds=[_round([fixed_bot, dead_bot])],
             ),
             _report(personality_mode="off", rounds=[_round([fixed_bot])]),
             _report(personality_mode="mixed", rounds=[_round(mixed_bots)]),
         ]
         result = MODULE._collect_personality(reports)
         fixed = result["fixed_normal"]["cooperative"]["bots"]
-        self.assertEqual(fixed["bots"], 1)
+        self.assertEqual(fixed["bots"], 2)
+        self.assertEqual(fixed["counter_eligible_bots"], 1)
+        self.assertEqual(fixed["counter_excluded_bots"], 1)
         self.assertEqual(fixed["support_share"], 0.75)
-        self.assertEqual(fixed["support_per_bot"], 30.0)
+        self.assertEqual(fixed["support_per_bot"], 15.0)
         self.assertEqual(fixed["support_samples"], 30)
         self.assertEqual(fixed["support_fight_samples"], 10)
         self.assertEqual(fixed["support_fight_share"], 0.25)
         self.assertEqual(fixed["role_samples"], 40)
         self.assertEqual(fixed["execution_failures_per_bot"], 1.0)
+        self.assertEqual(fixed["behavior_switches_per_bot"], 3.0)
+        self.assertEqual(fixed["decision_switches_per_bot"], 1.0)
+        self.assertEqual(fixed["plan_stale_per_bot"], 4.0)
         self.assertIn("neutral", result["fixed_normal"])
         mixed = result["mixed_normal"]
         self.assertEqual(mixed["rounds"], 1)

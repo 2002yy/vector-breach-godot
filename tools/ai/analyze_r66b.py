@@ -45,6 +45,10 @@ def _mean(values: list[float]) -> float:
     return round(statistics.fmean(values), 3) if values else 0.0
 
 
+def _optional_mean(values: list[float]) -> float | None:
+    return round(statistics.fmean(values), 3) if values else None
+
+
 def _stdev(values: list[float]) -> float:
     return round(statistics.stdev(values), 3) if len(values) > 1 else 0.0
 
@@ -115,6 +119,9 @@ def _bot_rows(report: dict, round_data: dict) -> list[dict]:
                 failures += int(count or 0)
         shots = int(combat.get("shots", bot.get("shots", 0)) or 0)
         hits = int(combat.get("hits", 0) or 0)
+        # Rows reconstructed for released dead bots carry placeholder zeros
+        # for switching/task counters; only live snapshots expose these.
+        counters_available = "perception_scans" in bot and "route_replans" in bot
         rows.append(
             {
                 "name": str(bot.get("name", "")),
@@ -123,6 +130,7 @@ def _bot_rows(report: dict, round_data: dict) -> list[dict]:
                 "personality": str(profile.get("personality", "neutral") or "neutral"),
                 "seed": int(profile.get("seed", round_seed) or 0),
                 "alive": bool(bot.get("alive", True)),
+                "counters_available": counters_available,
                 "shots": shots,
                 "hits": hits,
                 "damage": int(combat.get("damage", 0) or 0),
@@ -142,12 +150,22 @@ def _bot_rows(report: dict, round_data: dict) -> list[dict]:
                 "order_conflict_samples": int(
                     bot.get("order_conflict_samples", 0) or 0
                 ),
-                "behavior_switches": int(bot.get("behavior_switches", 0) or 0),
-                "decision_switches": int(bot.get("decision_switches", 0) or 0),
-                "route_replans": int(bot.get("route_replans", 0) or 0),
-                "execution_failures": failures,
-                "execution_successes": int(bot.get("execution_successes", 0) or 0),
-                "plan_stale_count": int(bot.get("plan_stale_count", 0) or 0),
+                "behavior_switches": int(bot.get("behavior_switches", 0) or 0)
+                if counters_available
+                else None,
+                "decision_switches": int(bot.get("decision_switches", 0) or 0)
+                if counters_available
+                else None,
+                "route_replans": int(bot.get("route_replans", 0) or 0)
+                if counters_available
+                else None,
+                "execution_failures": failures if counters_available else None,
+                "execution_successes": int(bot.get("execution_successes", 0) or 0)
+                if counters_available
+                else None,
+                "plan_stale_count": int(bot.get("plan_stale_count", 0) or 0)
+                if counters_available
+                else None,
             }
         )
     return rows
@@ -161,8 +179,11 @@ def _aggregate_bots(bots: list[dict]) -> dict:
     total_support = sum(bot["support_samples"] for bot in bots)
     total_support_fight = sum(bot["support_fight_samples"] for bot in bots)
     total_roles = sum(bot["role_samples"] for bot in bots)
+    counter_bots = [bot for bot in bots if bot.get("counters_available")]
     return {
         "bots": len(bots),
+        "counter_eligible_bots": len(counter_bots),
+        "counter_excluded_bots": len(bots) - len(counter_bots),
         "alive_rate": _rate(sum(1 for bot in bots if bot["alive"]), len(bots)),
         "shots_per_bot": _mean([float(bot["shots"]) for bot in bots]),
         "accuracy": _rate(total_hits, total_shots),
@@ -179,20 +200,24 @@ def _aggregate_bots(bots: list[dict]) -> dict:
         "support_fight_per_bot": _mean(
             [float(bot["support_fight_samples"]) for bot in bots]
         ),
-        "behavior_switches_per_bot": _mean(
-            [float(bot["behavior_switches"]) for bot in bots]
+        "behavior_switches_per_bot": _optional_mean(
+            [float(bot["behavior_switches"]) for bot in counter_bots]
         ),
-        "decision_switches_per_bot": _mean(
-            [float(bot["decision_switches"]) for bot in bots]
+        "decision_switches_per_bot": _optional_mean(
+            [float(bot["decision_switches"]) for bot in counter_bots]
         ),
-        "route_replans_per_bot": _mean([float(bot["route_replans"]) for bot in bots]),
-        "execution_failures_per_bot": _mean(
-            [float(bot["execution_failures"]) for bot in bots]
+        "route_replans_per_bot": _optional_mean(
+            [float(bot["route_replans"]) for bot in counter_bots]
         ),
-        "execution_successes_per_bot": _mean(
-            [float(bot["execution_successes"]) for bot in bots]
+        "execution_failures_per_bot": _optional_mean(
+            [float(bot["execution_failures"]) for bot in counter_bots]
         ),
-        "plan_stale_per_bot": _mean([float(bot["plan_stale_count"]) for bot in bots]),
+        "execution_successes_per_bot": _optional_mean(
+            [float(bot["execution_successes"]) for bot in counter_bots]
+        ),
+        "plan_stale_per_bot": _optional_mean(
+            [float(bot["plan_stale_count"]) for bot in counter_bots]
+        ),
         "order_conflict_samples": sum(bot["order_conflict_samples"] for bot in bots),
     }
 

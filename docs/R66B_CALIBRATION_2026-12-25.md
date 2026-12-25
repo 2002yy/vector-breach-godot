@@ -75,12 +75,14 @@ R66-A 中“hard 伤害/击杀明显更高、easy 与 normal 几乎重合”的�
 
 ### 3.1 固定性格（normal、BotDecision 开、每组 4 回合 / 36 bot）
 
-| 性格 | 每 bot 射击 | 命中率 | 每 bot 伤害 | 每 bot 击杀 | 存活率 | 行为切换/bot | 决策切换/bot | support_fight 占比 |
+| 性格 | 每 bot 射击 | 命中率 | 每 bot 伤害 | 每 bot 击杀 | 存活率 | 行为切换/bot（live n） | 决策切换/bot（live n） | support_fight 占比 |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| assault | 6.97 | 0.669 | 66.17 | 0.472 | 0.333 | 13.39 | 2.06 | 0.009 |
-| cautious | 6.33 | 0.702 | 54.33 | 0.361 | 0.361 | 19.64 | 6.83 | 0.011 |
-| cooperative | 6.42 | 0.680 | 54.17 | 0.361 | 0.361 | 14.56 | 7.25 | 0.011 |
-| neutral | 6.89 | 0.641 | 57.42 | 0.444 | 0.333 | 12.22 | 10.17 | 0.011 |
+| assault | 6.97 | 0.669 | 66.17 | 0.472 | 0.333 | 21.91（n=22） | 3.36（n=22） | 0.009 |
+| cautious | 6.33 | 0.702 | 54.33 | 0.361 | 0.361 | 30.74（n=23） | 10.70（n=23） | 0.011 |
+| cooperative | 6.42 | 0.680 | 54.17 | 0.361 | 0.361 | 21.83（n=24） | 10.88（n=24） | 0.011 |
+| neutral | 6.89 | 0.641 | 57.42 | 0.444 | 0.333 | 20.95（n=21） | 17.43（n=21） | 0.011 |
+
+战斗/存活/支援统计覆盖每组 36 个 bot；切换与任务执行计数只对仍持有 live 快照的 bot 求均值（n=21–24），对局中提前释放的阵亡 bot 在 `probe_ai_perf.gd` 中只有占位零值，已排除，避免把切换次数与存活率混为一谈。
 
 回合计（每回合 9 bot）：assault 595.5 伤害 / 4.25 击杀，cautious 489.0 / 3.25，
 cooperative 487.5 / 3.25，neutral 516.8 / 4.0；四组均 4/4 安放且 T 胜。
@@ -88,7 +90,8 @@ cooperative 487.5 / 3.25，neutral 516.8 / 4.0；四组均 4/4 安放且 T 胜�
 - 固定性格下 **cooperative 不再表现为“偏被动”**：其射击、伤害、击杀与
   cautious 几乎重合（6.42 vs 6.33、54.17 vs 54.33、0.361 vs 0.361），生存率
   与 cautious 相同；assault 的射击/伤害/击杀最高，命中率略低；neutral 命中率
-  最低但切换最多。四组差异小且仅 4 回合/组，不能宣称显著性格效应。
+  最低、live 样本内决策切换最高。四组差异小且仅 4 回合/组，不能宣称显著性格
+  效应。
 - `support_fight` 占比四组几乎相同（0.009–0.011），没有 cooperative 更常获得
   临时支援任务的证据；但该指标由 TeamBrain 的战术支援触发，并非 BotDecision
   的 utility `support` 选择分布。基础 `support` 指令占比四组也相同
@@ -152,7 +155,9 @@ BotDecision 动作计数的逐 bot 诊断或单独的受控行为探针后再改
   与 `analyze_r66b.py` 在 `D:\AgentGamePipeline\evidence\r66b\` 产出
   `summary.json` 与 `r66b_analysis.json`。
 - 新增单测：`tools/tests/test_run_r66b_calibration.py`（矩阵 55 格/名称唯一/
-  轴覆盖/探针参数）、`tools/tests/test_analyze_r66b.py`（哈希对照、bootstrap
-  对比、性格/支援/混合分配与死前统计 fallback）。
-- tooling gate `files=38 cases=193` 通过；ruff check/format 干净。
+  轴覆盖/探针参数/缓存报告校验：配置、轮数、wall-limit 与格式坏损均判失效）、
+  `tools/tests/test_analyze_r66b.py`（哈希对照、bootstrap 对比、性格/支援/混合
+  分配、死前 fallback、阵亡占位计数排除出切换均值）。
+- tooling gate `files=38 cases=194` 通过；pytest 选择集 16 passed；ruff
+  check/format 干净。
 - 旧 R66-A/R65-A/R63/R64 证据未重跑，保持历史留档，不冒充本批结果。

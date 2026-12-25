@@ -1,4 +1,6 @@
 import importlib.util
+import json
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -50,6 +52,51 @@ class RunR66BCalibrationTests(unittest.TestCase):
         decision = MODULE.build_cells({"decision"})
         self.assertTrue(all(cell["decision"] == "decision_off" for cell in decision))
         self.assertEqual({cell["difficulty"] for cell in decision}, {"easy", "normal"})
+
+    def test_cached_report_requires_matching_complete_report(self):
+        cell = MODULE.build_cells({"difficulty"})[0]
+        report = {
+            "kind": "ai_perf",
+            "level": cell["level"],
+            "seed": cell["seed"],
+            "t_on": True,
+            "ct_on": True,
+            "decision_on": True,
+            "difficulty": cell["difficulty"],
+            "personality_mode": cell["personality_mode"],
+            "personality": cell["personality"],
+            "observation_mode": "off",
+            "local_avoidance_mode": "improved",
+            "weapon_preference": [],
+            "rounds": [{"winner": "T"}, {"winner": "CT"}],
+        }
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "cell.json"
+            path.write_text(json.dumps(report), encoding="utf-8")
+            self.assertTrue(MODULE.cached_report_ok(path, cell, 1))
+            self.assertTrue(MODULE.cached_report_ok(path, cell, 2))
+            self.assertFalse(MODULE.cached_report_ok(path, cell, 3))
+            report["rounds"] = [{"winner": "T"}]
+            path.write_text(json.dumps(report), encoding="utf-8")
+            self.assertTrue(MODULE.cached_report_ok(path, cell, 1))
+            self.assertFalse(MODULE.cached_report_ok(path, cell, 2))
+            report["rounds"] = [
+                {"winner": "T"},
+                {"winner": "CT", "stopped_by_wall_limit": True},
+            ]
+            path.write_text(json.dumps(report), encoding="utf-8")
+            self.assertFalse(MODULE.cached_report_ok(path, cell, 2))
+            report["rounds"] = [{"winner": "T"}, {"winner": "CT"}]
+            report["difficulty"] = "hard"
+            if cell["difficulty"] == "hard":
+                report["difficulty"] = "easy"
+            path.write_text(json.dumps(report), encoding="utf-8")
+            self.assertFalse(MODULE.cached_report_ok(path, cell, 1))
+            path.write_text("{broken", encoding="utf-8")
+            self.assertFalse(MODULE.cached_report_ok(path, cell, 1))
+            self.assertFalse(
+                MODULE.cached_report_ok(Path(tmp) / "missing.json", cell, 1)
+            )
 
     def test_probe_args_match_positional_contract(self):
         cell = MODULE.build_cells({"difficulty"})[0]
