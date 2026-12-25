@@ -520,7 +520,33 @@ cautious8/cooperative6，每 seed 均含三性格（5/3/1、5/2/2、3/3/3）；�
 5/100 种子缺一原型、无单性格阵容，本批不改分配算法。口径限制：探针为 CT
 待机玩家槽（T5 活动 bot vs CT4 bot），52/55 回合 T 胜只作同口径相对比较，
 不作 5v5 平衡结论。下一步 R67 综合验收、默认模式选择与试玩包发布。见
-`R66B_CALIBRATION_2026-12-25.md`。
+`R66B_CALIBRATION_2026-12-25.md`。PR #206 已合并 main `3fa714b`
+（exact-head `15e238d` Tests run `51777174361` success；main push Tests run
+`51781298710` success）。
+
+R67 综合验收与 20261225 试玩包候选（`r67/release-acceptance`，2026-12-25，
+基线 main `3fa714b`）：默认模式裁决为**保持经典 AI**（normal/off/观察 off/
+学习型移动关闭；新 AI 团队脑/效用决策/full 仍可选），依据 R61-D 与 2026-12-16
+发布时结论及 R66-B 探针口径限制（CT 待机槽，无经典 vs 新 AI 真人对照），本批
+不切换默认。候选包
+`D:\VectorBreach\releases\VectorBreach-playtest-20261225-candidate\candidate`
+（EXE `2b9f079a…`/109,071,360 B、主 PCK `b9be212a…`/3,620,369,203 B、雷达侧车
+`8ee52192…`/1,634,192 B），由 `3fa714b` 经 7 步标准导出（`SHIPPED_RADAR_RECEIPTS_OK`、
+`SHIPPED_RADAR_READY slices=26`、`PACKAGE_ACCEPTANCE_OK maps=3`），
+`stage_complete_playtest.py --stage` 补齐 44 文件支持载荷，`verify_playtest_candidate.py`
+通过（44 文件、26 切片、`activation_allowed=false`）。打包探针：
+`runtime_default_classic.json` 验证默认 classic/normal/off、5 bot neutral/normal/
+reaction .34/aim .30/utility=false、C4 carried、双回合 T ELIMINATION、观战 active；
+`runtime_full_hard_mixed.json` 验证 full/hard/mixed 实际应用到 5 bot
+（reaction .22/aim .20/assault×3+cautious+cooperative/utility=true）、双回合 CT
+TIME、观战 active；两份日志 0 SCRIPT ERROR。真实 EXE 烟雾：`exe/main_menu.png`、
+`exe/settings_panel.png` 已人工查看，菜单渲染与设置面板正常、默认显示经典 AI/
+普通、退出码 0；用户 `settings.cfg` 已恢复（SHA 一致）。证据
+`D:\AgentGamePipeline\evidence\r67\`（总表 `release-acceptance.json`）。**未执行
+激活**：桌面入口、`current-playable.json`、旧 20261216 包与 KEEP_LIST 均未改，
+等待明确确认后再切换/退役。限制：真实 EXE GUI 仅菜单与设置面板烟雾；未重做
+三图真实 EXE 全套截图/18 场/逐图 70% FPS/真人多局试玩；菜单页脚旧文案仍为
+“试玩 2026.10”。见 `R67_RELEASE_ACCEPTANCE_2026-12-25.md`。
 
 历史切片子代理盲审与修复（`review-fixes/r63a-r64b`，2026-12-25，基线 main
 `83c8fd1`）：两个只读盲审子代理分别审 R63-A 运行时局部避让和 R64-A/B 自然观察
