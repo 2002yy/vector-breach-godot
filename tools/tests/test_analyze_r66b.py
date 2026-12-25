@@ -224,6 +224,7 @@ class AnalyzeR66BTests(unittest.TestCase):
             _bot("T2", "assault", 1, 1, 10, 0),
             _bot("T3", "cautious", 1, 1, 10, 0),
         ]
+        bots[1]["profile"]["actor_key"] = ""
         reports = [
             _report(rounds=[_round(bots)]),
             _report(personality_mode="fixed", rounds=[_round(bots)]),

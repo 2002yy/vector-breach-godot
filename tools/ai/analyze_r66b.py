@@ -372,9 +372,8 @@ def analyze_mixed_distribution(
                 personality = bot["personality"]
                 bot_totals[personality] += 1
                 total_bots += 1
-                actor_key = bot["actor_key"]
-                if actor_key:
-                    unique_actors[seed][actor_key] = personality
+                actor_key = bot["actor_key"] or f"{bot['name']}:{bot['team']}"
+                unique_actors[seed][actor_key] = personality
     unique_totals: Counter[str] = Counter()
     for seed in sorted(unique_actors):
         lineup = Counter(unique_actors[seed].values())
