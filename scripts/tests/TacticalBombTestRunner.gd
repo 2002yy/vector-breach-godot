@@ -101,6 +101,7 @@ func _ready() -> void:
 		"saved_loadout_persists_across_round_reload",
 		_test_saved_loadout_persists_across_round_reload
 	)
+	await _run_test("paused_grenade_and_fire_freeze", _test_paused_grenade_and_fire_freeze)
 	if _failures.is_empty():
 		print("[TacticalBombTests] PASS (%d tests)" % _passes)
 		get_tree().quit(0)
@@ -177,6 +178,53 @@ func _cleanup_fixture(fixture: Dictionary) -> void:
 	(fixture.world as Node).queue_free()
 	await get_tree().physics_frame
 	await get_tree().process_frame
+
+func _test_paused_grenade_and_fire_freeze() -> void:
+	var fixture := await _make_fixture()
+	var world := fixture.world as Node3D
+	var grenade: RigidBody3D = preload("res://scripts/combat/GrenadeProjectile.gd").new()
+	world.add_child(grenade)
+	grenade.set("fuse_remaining", 0.1)
+	var fire: Node3D = preload("res://scripts/combat/FireArea.gd").new()
+	world.add_child(fire)
+	fire.set("remaining", 1.0)
+	fire.set("radius", 0.0)
+	var smoke: RigidBody3D = preload("res://scripts/combat/GrenadeProjectile.gd").new()
+	world.add_child(smoke)
+	smoke.set("grenade_type", "smoke_grenade")
+	smoke.set("_detonated", true)
+	smoke.call("_activate_smoke")
+	RoundManager.set_live()
+	await get_tree().physics_frame
+	RoundManager.set_paused_menu()
+	var fuse_before := float(grenade.get("fuse_remaining"))
+	var fire_before := float(fire.get("remaining"))
+	for _i in range(20):
+		await get_tree().physics_frame
+	_assert_true(not bool(grenade.get("_detonated")), "pause freezes grenade detonation")
+	_assert_true(
+		is_equal_approx(float(grenade.get("fuse_remaining")), fuse_before),
+		"pause keeps grenade fuse unchanged"
+	)
+	_assert_true(
+		is_equal_approx(float(fire.get("remaining")), fire_before),
+		"pause keeps fire area duration unchanged"
+	)
+	RoundManager.resume_round()
+	for _i in range(20):
+		await get_tree().physics_frame
+	var grenade_continued := not is_instance_valid(grenade)
+	if is_instance_valid(grenade):
+		grenade_continued = (
+			float(grenade.get("fuse_remaining")) < fuse_before
+			or bool(grenade.get("_detonated"))
+		)
+	_assert_true(grenade_continued, "resume continues grenade fuse")
+	_assert_true(float(fire.get("remaining")) < fire_before, "resume continues fire area duration")
+	_assert_true(bool(smoke.get("freeze")), "detonated smoke stays anchored after live tick")
+	RoundManager.set_warmup()
+	await _cleanup_fixture(fixture)
+
 
 func _test_bot_carries_plants_c4_at_objective() -> void:
 	var fixture := await _make_fixture()

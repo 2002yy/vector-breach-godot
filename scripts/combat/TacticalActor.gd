@@ -90,6 +90,8 @@ func _ready() -> void:
 func _physics_process(delta: float) -> void:
 	if is_dead:
 		return
+	if RoundManager.state == RoundManager.RoundState.PAUSED_MENU:
+		return
 	_flash_seconds = maxf(0.0, _flash_seconds - delta)
 	_flash_intensity = move_toward(
 		_flash_intensity, 0.0, delta / maxf(_flash_seconds + 0.2, 0.2)

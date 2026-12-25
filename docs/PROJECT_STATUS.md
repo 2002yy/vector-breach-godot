@@ -512,6 +512,24 @@ cautious 15 / cooperative 9，队伍均衡性待 R66-B 对照。团队订单冲�
 clean。R63A/R64A/R64B 旧探针/留出/A-B 数值为修复前留档，未重跑；多 bot 拥堵压力
 探针与局中切换模式热更新仍未做。见 `REVIEW_FIXES_2026-12-25.md`。
 
+游戏基本框架与快速模拟环境子代理盲审修复（`review-fixes/core-and-env`，
+2026-12-25，基线 main `42a8199`）：两个只读盲审分别审查核心对局生命周期与当前
+快速模拟/训练环境契约（附有界地图加载检查）。已修核心：暂停/回合结束冻结
+GrenadeProjectile 与 FireArea 伤害并阻止赛果阶段伤害（High）；`Main` 终局分支
+提前清理 `_clear_round_drops()`；丢枪/死亡/观战/重开取消开镜；CombatSandbox
+团队计划只在 LIVE/BOMB_PLANTED 推进；PlayerController/TacticalActor 暂停冻结
+物理；ROUND_END 禁止目标交互/C4 拾取；保留“暂停期间装备恢复 tick”以守现有
+MainStateFlow 契约。已修环境：BehaviorSelectionEnv 隐藏敌人距离特征只在 visible
+时计算（High 观测泄露）；RealMapTrainingEnv 加载失败不再 ready、显式 mixed
+布局生效、经典地图走 ClassicMatchLayout 校验；BehaviorSelectionEnv 拒绝非法
+scenario/map/task_mode；ObservationBehaviorEnv 手动 yaw override 仍推进路线移动。
+未改：CT0 免费拆弹钳（待确认平衡合同）、classic 异步重载竞态（未复现）、
+结束后再 step 语义/动作越界/Behavior＆Observation timing contract 覆盖缺口。
+验证：TacticalBot 61、MainStateFlow 53、MatchLifecycle 13、Gatehouse 6、
+TacticalBomb 30（新增暂停冻结）、behavior env 70 checks、observation env 46
+checks、real_map env 29 checks、tooling gate `files=36 cases=185`。见
+`REVIEW_FIXES_CORE_SIM_2026-12-25.md`。
+
 R62-G 训练可信度修复与学习方向调整（`r62g/credibility-behavior`，2026-12-17，（`r62g/credibility-behavior`，2026-12-17，
 基线 `1ff40c1`，PR #192 已合并）：R62-C/D/E 文档加服务器时序缺陷历史标注
 （原始证据保留）。P0 `verify_timing_contract.py` 在 movement/real_map 真实

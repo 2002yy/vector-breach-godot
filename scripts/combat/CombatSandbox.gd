@@ -57,6 +57,8 @@ func _physics_process(delta: float) -> void:
 	# every other path stays exactly as it was.
 	if not GameState.team_brain_enabled or (_ct_plan == null and _t_plan == null):
 		return
+	if RoundManager.state not in [RoundManager.RoundState.LIVE, RoundManager.RoundState.BOMB_PLANTED]:
+		return
 	_plan_clock += delta
 	_plan_tick += delta
 	_plan_event_cooldown = maxf(0.0, _plan_event_cooldown - delta)

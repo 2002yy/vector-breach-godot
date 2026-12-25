@@ -393,7 +393,8 @@ func step(override_yaw: float = NAN) -> Dictionary:
 	var yaw_before: float = _view.yaw
 	var step_time := _sim_time + dt
 	var newly_detected: Array = []
-	if is_finite(override_yaw):
+	var manual_yaw_override := is_finite(override_yaw)
+	if manual_yaw_override:
 		_view.yaw = override_yaw
 		_bot.rotation.y = _view.yaw
 		if _natural_control and _attention != null:
@@ -402,16 +403,20 @@ func step(override_yaw: float = NAN) -> Dictionary:
 		# A manual yaw override is an instantaneous evaluation control, not a
 		# natural turn; do not report it as a huge natural-turn rate.
 		yaw_before = override_yaw
-	elif _idle:
-		if _natural_control:
-			_update_natural_view(dt)
-		else:
-			_view.idle(_base_yaw, dt)
-	else:
-		var move_direction := _update_bot_movement(dt)
+	# The scripted route still advances on a manual view override; only the
+	# view update is replaced by the explicit yaw.
+	var move_direction := Vector3.ZERO
+	if not _idle:
+		move_direction = _update_bot_movement(dt)
 		if move_direction.length_squared() < 0.0001:
 			move_direction = _path_heading
-		if _natural_control:
+	if not manual_yaw_override:
+		if _idle:
+			if _natural_control:
+				_update_natural_view(dt)
+			else:
+				_view.idle(_base_yaw, dt)
+		elif _natural_control:
 			_update_natural_view(dt)
 		else:
 			_view.travel(move_direction, dt, _view_context())

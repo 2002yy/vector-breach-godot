@@ -43,6 +43,26 @@ func _run() -> void:
 	_assert(any_allowed, "at least one legal candidate exists")
 	var candidates: Array = obs.get("candidates", []) as Array
 	_assert(candidates.size() == 8, "all candidate rows are exposed")
+	var hidden_review_obs: Dictionary = {}
+	for hidden_seed in range(1, 13):
+		var hidden_review_reset: Dictionary = await env.call("reset", hidden_seed)
+		var probe_obs: Dictionary = hidden_review_reset.get("observation", {}) as Dictionary
+		if not bool(probe_obs.get("visible", true)):
+			hidden_review_obs = probe_obs
+			break
+	_assert(not hidden_review_obs.is_empty(), "a sampled seed hides its enemy")
+	if not hidden_review_obs.is_empty():
+		var hidden_review_features: Array = hidden_review_obs.get("features", []) as Array
+		_assert(
+			hidden_review_features.size() > 1
+			and absf(float(hidden_review_features[1]) - 1.0) < 0.001,
+			"hidden enemy distance feature is masked"
+		)
+	var invalid_scenario: Dictionary = await env.call("reset", 2000, "reload_windw", "arena_a")
+	_assert(invalid_scenario.has("error"), "unknown scenario is rejected instead of falling back")
+	var invalid_map: Dictionary = await env.call("reset", 2000, "", "arena_x")
+	_assert(invalid_map.has("error"), "unknown arena map is rejected instead of falling back")
+	await env.call("reset", 11)
 	_assert(
 		JSON.stringify(first.get("observation", {})) == JSON.stringify(second.get("observation", {})),
 		"same seed reset is deterministic"

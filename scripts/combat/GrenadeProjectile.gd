@@ -14,6 +14,7 @@ var _flight_time := 0.0
 var _smoke_age: float = 0.0
 var _smoke_layers: Array[MeshInstance3D] = []
 var _fire_attribution: Dictionary = {}
+var _paused_freeze: bool = false
 
 func configure(kind: String, owner_player: CharacterBody3D, origin: Vector3, velocity: Vector3) -> void:
 	grenade_type = kind
@@ -54,6 +55,18 @@ func _build_visual() -> void:
 			component.hide()
 
 func _physics_process(delta: float) -> void:
+	if RoundManager.state not in [RoundManager.RoundState.LIVE, RoundManager.RoundState.BOMB_PLANTED]:
+		# Pause and round-end must not let a live grenade keep flying or
+		# detonating unless the round is actually live/planted. Only undo a
+		# freeze we applied here; detonated smoke grenades are deliberately
+		# frozen by _activate_smoke().
+		if not freeze:
+			freeze = true
+			_paused_freeze = true
+		return
+	if _paused_freeze:
+		freeze = false
+		_paused_freeze = false
 	if _detonated:
 		if grenade_type == "smoke_grenade":
 			_update_smoke_visual(delta)

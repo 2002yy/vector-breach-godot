@@ -26,6 +26,18 @@ const REACH_RADIUS := 2.0
 const SUPPORT_REACH_RADIUS := 2.0
 const INVESTIGATE_REACH_RADIUS := 2.0
 const ARENA_MAPS := ["arena_a", "arena_b", "arena_c", "arena_d"]
+const SUPPORTED_SCENARIOS := [
+	"open_objective",
+	"engage_dilemma",
+	"retreat_low_health",
+	"reload_window",
+	"hidden_report",
+	"support_fight",
+	"save_gun",
+	"task_interrupt",
+	"intel_change",
+	"dynamic_mix",
+]
 const ARENA_COVERS := {
 	"arena_a": [],
 	"arena_b": [
@@ -366,12 +378,18 @@ func reset(
 ) -> Dictionary:
 	if not _setup_ready:
 		await get_tree().process_frame
-	_seed = seed_value
-	_scenario = scenario.strip_edges().to_lower()
-	_task_mode = task_mode.strip_edges().to_lower()
-	if _task_mode != "scenario":
-		_task_mode = "objective"
+	var requested_scenario := scenario.strip_edges().to_lower()
+	var requested_task_mode := task_mode.strip_edges().to_lower()
+	if not requested_task_mode.is_empty() and requested_task_mode not in ["objective", "scenario"]:
+		return {"error": "unsupported_task_mode:" + requested_task_mode}
+	if not requested_scenario.is_empty() and requested_scenario not in SUPPORTED_SCENARIOS:
+		return {"error": "unsupported_scenario:" + requested_scenario}
 	var chosen_map := map_id.strip_edges().to_lower()
+	if not chosen_map.is_empty() and chosen_map not in ARENA_MAPS:
+		return {"error": "unsupported_map:" + chosen_map}
+	_seed = seed_value
+	_scenario = requested_scenario
+	_task_mode = requested_task_mode if requested_task_mode == "scenario" else "objective"
 	if chosen_map.is_empty():
 		if _scenario == "dynamic_mix":
 			chosen_map = String(ARENA_MAPS[absi(seed_value * 37 + 5) % ARENA_MAPS.size()])

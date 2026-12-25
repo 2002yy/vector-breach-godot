@@ -805,7 +805,7 @@ func _decision_context(visible: bool) -> Dictionary:
 	if magazine_size > 0:
 		ammo_ratio = clampf(float(ammo_in_mag) / float(magazine_size), 0.0, 1.0)
 	var target_distance := INF
-	if _target != null and is_instance_valid(_target) and not bool(_target.get("is_dead")):
+	if visible and _target != null and is_instance_valid(_target) and not bool(_target.get("is_dead")):
 		target_distance = actor.global_position.distance_to(_target.global_position)
 	var bomb_planted := RoundManager.state == RoundManager.RoundState.BOMB_PLANTED
 	var support_order := team_order_active and team_order_role == "support_fight"

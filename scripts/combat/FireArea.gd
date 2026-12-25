@@ -60,7 +60,7 @@ func configure(
 
 
 func _physics_process(delta: float) -> void:
-	if RoundManager.state == RoundManager.RoundState.PAUSED_MENU:
+	if RoundManager.state not in [RoundManager.RoundState.LIVE, RoundManager.RoundState.BOMB_PLANTED]:
 		return
 	remaining -= delta
 	if remaining <= 0.0:
