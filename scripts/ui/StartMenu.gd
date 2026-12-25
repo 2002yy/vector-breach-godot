@@ -363,7 +363,7 @@ func set_map_details(option: Dictionary, can_resume: bool) -> void:
 	if is_research and not can_resume:
 		start_button.text = "开始 5 对 5 爆破"
 		description_label.text = "[font_size=24][b]%s[/b][/font_size]\n\n你 + 四名 AI 队友，对五名敌人。\n手枪 + $800 开局；购买后点就绪即可开战。" % String(option["name"])
-	hint_label.text = "试玩 2026.10   ·   F1 操作帮助"
+	hint_label.text = "试玩 2026.12   ·   F1 操作帮助"
 	$PlayerHelp.call("set_context", String(option.id))
 	var preview_path: String = String(option["preview"])
 	# These legacy maps shared an unrelated courtyard thumbnail. Show the
