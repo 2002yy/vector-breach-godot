@@ -189,6 +189,11 @@ func _test_paused_grenade_and_fire_freeze() -> void:
 	world.add_child(fire)
 	fire.set("remaining", 1.0)
 	fire.set("radius", 0.0)
+	var smoke: RigidBody3D = preload("res://scripts/combat/GrenadeProjectile.gd").new()
+	world.add_child(smoke)
+	smoke.set("grenade_type", "smoke_grenade")
+	smoke.set("_detonated", true)
+	smoke.call("_activate_smoke")
 	RoundManager.set_live()
 	await get_tree().physics_frame
 	RoundManager.set_paused_menu()
@@ -216,6 +221,7 @@ func _test_paused_grenade_and_fire_freeze() -> void:
 		)
 	_assert_true(grenade_continued, "resume continues grenade fuse")
 	_assert_true(float(fire.get("remaining")) < fire_before, "resume continues fire area duration")
+	_assert_true(bool(smoke.get("freeze")), "detonated smoke stays anchored after live tick")
 	RoundManager.set_warmup()
 	await _cleanup_fixture(fixture)
 
