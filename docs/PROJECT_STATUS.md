@@ -527,7 +527,9 @@ scenario/map/task_mode；ObservationBehaviorEnv 手动 yaw override 仍推进路
 结束后再 step 语义/动作越界/Behavior＆Observation timing contract 覆盖缺口。
 验证：TacticalBot 61、MainStateFlow 53、MatchLifecycle 13、Gatehouse 6、
 TacticalBomb 30（新增暂停冻结）、behavior env 70 checks、observation env 46
-checks、real_map env 29 checks、tooling gate `files=36 cases=185`。见
+checks、real_map env 29 checks、tooling gate `files=36 cases=185`。PR #205 已合并
+main `94d659b`（squash；exact-head `eb5f46d` CI run `51761497413`/`51761497398`
+全绿，含 smoke 冻结修复 `_paused_freeze`；main push CI run `51766790741`）。见
 `REVIEW_FIXES_CORE_SIM_2026-12-25.md`。
 
 R62-G 训练可信度修复与学习方向调整（`r62g/credibility-behavior`，2026-12-17，（`r62g/credibility-behavior`，2026-12-17，
