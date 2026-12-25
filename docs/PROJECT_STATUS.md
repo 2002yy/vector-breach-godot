@@ -496,6 +496,22 @@ cautious 15 / cooperative 9，队伍均衡性待 R66-B 对照。团队订单冲�
 诊断，不作难度平衡/胜率/体验验收结论。见
 `R66A_EXPERIENCE_BASELINE_2026-12-25.md`。
 
+历史切片子代理盲审与修复（`review-fixes/r63a-r64b`，2026-12-25，基线 main
+`83c8fd1`）：两个只读盲审子代理分别审 R63-A 运行时局部避让和 R64-A/B 自然观察
+接入，均未发现 High。已修：R63-A stuck 计数按 60 Hz 累积到 999/等待期间仍累计、
+停止/队伍订单变化不清理、缓存不校验期望方向、`avoidance_maneuver` 停止后陈旧；
+先应用 crouch link 姿态再避让并以 preserve-stance 等待；R64 新 legal memory 绕过
+反应延迟并留下 `_pending_intel`、memory 扫视期间停留计时递减导致远/后向 memory
+未到达就被切走、训练环境 manual yaw override 不同步 attention、无来源伤害将旧
+位置当新鲜合法记忆。文档明确运行时 direct 0.55 m/无 0.95 m 加分是性能取舍而非
+训练环境逐项等价，并澄清 0.35 s 非全局最短承诺、confirm 例外、自然角速度上限
+不约束经典战斗 `look_at`。新回归：`TacticalBotTestRunner` **61 PASS**（新增
+自然观察记忆/伤害与 avoidance 状态/姿态两项）；`MainStateFlow` 53、`MatchLifecycle`
+13、`Gatehouse` 6、`TacticalBomb` 29；`test_observation_env.gd` 45 checks；Python
+选择集 14 passed；tooling gate `files=36 cases=185`；ruff/format/`git diff --check`
+clean。R63A/R64A/R64B 旧探针/留出/A-B 数值为修复前留档，未重跑；多 bot 拥堵压力
+探针与局中切换模式热更新仍未做。见 `REVIEW_FIXES_2026-12-25.md`。
+
 R62-G 训练可信度修复与学习方向调整（`r62g/credibility-behavior`，2026-12-17，（`r62g/credibility-behavior`，2026-12-17，
 基线 `1ff40c1`，PR #192 已合并）：R62-C/D/E 文档加服务器时序缺陷历史标注
 （原始证据保留）。P0 `verify_timing_contract.py` 在 movement/real_map 真实

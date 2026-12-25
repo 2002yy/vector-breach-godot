@@ -136,6 +136,23 @@ func _run() -> void:
 			natural_vs_rule, absf(float(natural_a[index]) - float(yaws_a[index]))
 		)
 	_assert(natural_vs_rule > 0.05, "natural attention differs from fixed sine baseline")
+	env.call("reset", 64000, "corridor_flank", "natural_balanced")
+	var natural_override_step: Dictionary = env.call("step", 1.2)
+	var natural_override_info: Dictionary = natural_override_step.get("info", {}) as Dictionary
+	_assert(
+		absf(float(natural_override_info.get("yaw", 0.0)) - 1.2) < 0.0002,
+		"natural manual yaw override applies"
+	)
+	_assert(
+		absf(float(natural_override_info.get("yaw_rate", 99.0))) < 0.001,
+		"natural manual yaw override does not report an artificial turn rate"
+	)
+	var natural_after_override: Dictionary = env.call("step")
+	var natural_after_info: Dictionary = natural_after_override.get("info", {}) as Dictionary
+	_assert(
+		absf(float(natural_after_info.get("yaw_rate", 99.0))) <= 3.6 + 0.01,
+		"natural controller resumes from the overridden yaw within its rate cap"
+	)
 	var calm_run: Dictionary = await _trajectory_details(
 		env, 64000, "corridor_flank", "natural_calm"
 	)

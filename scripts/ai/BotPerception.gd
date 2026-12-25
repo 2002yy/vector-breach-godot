@@ -21,6 +21,10 @@ var heard_seconds := 999.0
 var damage_seconds := 999.0
 var damage_count := 0
 var damage_position := Vector3.ZERO
+## True only when the latest damage came from a legal enemy source that
+## refreshed `last_known_position`; source-less/environment or friendly damage
+## must not turn stale memory into a fresh attention point.
+var damage_source_legal := false
 var danger_events: Array[Dictionary] = []
 var teammate_reports: Array[Dictionary] = []
 ## Lifetime of a danger event; the brain syncs its tunable before ticking.
@@ -45,6 +49,7 @@ func reset() -> void:
 	damage_seconds = 999.0
 	damage_count = 0
 	damage_position = Vector3.ZERO
+	damage_source_legal = false
 	danger_events.clear()
 	teammate_reports.clear()
 
@@ -129,10 +134,12 @@ func note_damage(hit_position: Vector3, source_team: String, source_position: Ve
 	damage_count += 1
 	damage_seconds = 0.0
 	damage_position = hit_position
+	damage_source_legal = false
 	if source_team.is_empty() or source_team == own_team:
 		return false
 	last_known_position = source_position if source_position.is_finite() else hit_position
 	heard_seconds = 0.0
+	damage_source_legal = true
 	record_danger(last_known_position, 0.9, 9.0, danger_memory_seconds)
 	return true
 

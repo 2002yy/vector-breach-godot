@@ -203,9 +203,11 @@ var _avoidance_last_position := Vector3.INF
 var _avoidance_maneuver: String = "direct"
 var _avoidance_activations: int = 0
 const AVOIDANCE_CACHE_TICKS := 3
+const AVOIDANCE_MAX_STUCK_TICKS := 120
 var _avoidance_cached_direction := Vector3.ZERO
 var _avoidance_cached_speed_scale: float = 1.0
 var _avoidance_cached_wait: bool = false
+var _avoidance_cached_desired_sector: int = -1
 var _avoidance_cache_ticks: int = 0
 var _navigation_state := BotNavigationState.new()
 # Compatibility shims: tests and authoring probes still read/write these names.
@@ -1308,6 +1310,7 @@ func apply_team_order(
 		# must keep its blocked-route evidence and recovery timer.
 		_navigation_state.blocked_total_seconds = 0.0
 		team_navigation_blocked = false
+		_reset_avoidance_transient()
 	if role == "save":
 		team_order_target = target
 		objective_role = "defend_site"
@@ -1593,6 +1596,7 @@ func _reset_runtime() -> void:
 	_avoidance_cached_direction = Vector3.ZERO
 	_avoidance_cached_speed_scale = 1.0
 	_avoidance_cached_wait = false
+	_avoidance_cached_desired_sector = -1
 	_avoidance_cache_ticks = 0
 	_navigation_state.reset()
 	_rotated_site = false
@@ -2580,7 +2584,7 @@ func _view_context() -> Dictionary:
 		context["memory_point"] = attention
 		context["memory_distance"] = actor.global_position.distance_to(attention)
 		var age_ratio := 0.15
-		if _perception.damage_seconds < 3.0:
+		if _perception.damage_seconds < 3.0 and _perception.damage_source_legal:
 			age_ratio = clampf(_perception.damage_seconds / 3.0, 0.0, 1.0)
 		elif _perception.heard_seconds < hearing_memory_seconds:
 			age_ratio = clampf(
@@ -2604,7 +2608,10 @@ func _view_context() -> Dictionary:
 
 
 func _legal_attention_point() -> Vector3:
-	if _perception.damage_seconds < 3.0 or _perception.heard_seconds < hearing_memory_seconds:
+	if (
+		(_perception.damage_seconds < 3.0 and _perception.damage_source_legal)
+		or _perception.heard_seconds < hearing_memory_seconds
+	):
 		return _perception.last_known_position
 	if not _perception.teammate_reports.is_empty():
 		return _perception.nearest_report()
@@ -2642,10 +2649,18 @@ func _move_toward_impl(destination: Vector3, delta: float, c4_recovery: bool = f
 	if _navigation_state.unreachable:
 		_stop(delta)
 		return
+	var precise := bool(_active_navigation_link.get("precise", false))
+	var crouch := bool(_active_navigation_link.get("crouch", false))
+	var quiet := bool(_active_navigation_link.get("quiet", false))
+	# Apply the active edge's stance before clearance probes; otherwise a low
+	# ceiling crouch link is probed with the standing capsule and can wait
+	# forever at its entrance.
+	actor.call("set_ai_crouching", crouch)
+	actor.call("set_ai_walking", quiet)
 	var planar := steering_target - actor.global_position
 	planar.y = 0.0
 	if planar.length_squared() <= 0.01:
-		_stop(delta)
+		_stop(delta, crouch or quiet)
 		return
 	var desired_direction := planar.normalized()
 	_update_navigation_progress(delta, desired_direction)
@@ -2672,8 +2687,6 @@ func _move_toward_impl(destination: Vector3, delta: float, c4_recovery: bool = f
 				direction = left
 			elif not bool(actor.call("ai_motion_blocked", right * 0.45)):
 				direction = right
-	var precise := bool(_active_navigation_link.get("precise", false))
-	var crouch := bool(_active_navigation_link.get("crouch", false))
 	var speed := move_speed
 	if crouch:
 		speed = minf(move_speed * 0.54, 2.2)
@@ -2681,8 +2694,6 @@ func _move_toward_impl(destination: Vector3, delta: float, c4_recovery: bool = f
 		# Imported navmesh edges are all precise for arrival, including open ground.
 		speed = minf(move_speed * 0.72, 4.0)
 	speed *= clampf(avoidance_speed_scale, 0.0, 1.0)
-	actor.call("set_ai_crouching", crouch)
-	actor.call("set_ai_walking", bool(_active_navigation_link.get("quiet", false)))
 	var applied_direction := direction
 	var applied_speed := speed
 	var stay_command := avoidance_wait
@@ -2736,7 +2747,9 @@ func _move_toward_impl(destination: Vector3, delta: float, c4_recovery: bool = f
 		_view_updated_this_tick = true
 		_view.travel(view_direction, delta, _view_context())
 	if stay_command:
-		_stop(delta)
+		# Keep the short wait-scan cache/stuck state; normal stops and changed
+		# team orders clear avoidance transients.
+		_stop(delta, crouch or quiet, false)
 	else:
 		_issue_ai_navigation(
 			applied_direction,
@@ -2780,26 +2793,38 @@ func _improved_local_avoidance_direction(desired_dir: Vector3, delta: float) -> 
 	var stuck_threshold := maxf(
 		0.001, minf(AVOIDANCE_STUCK_MOVE_METERS, current_speed * delta * 0.25)
 	)
-	if moved < stuck_threshold:
-		_avoidance_stuck_ticks = mini(_avoidance_stuck_ticks + 1, 999)
+	var continuing_wait := _avoidance_cache_ticks > 0 and _avoidance_cached_wait
+	if continuing_wait:
+		# Waiting is an intentional stationary state, not accumulated stuck time.
+		_avoidance_stuck_ticks = 0
+	elif moved < stuck_threshold:
+		_avoidance_stuck_ticks = mini(_avoidance_stuck_ticks + 1, AVOIDANCE_MAX_STUCK_TICKS)
+	elif moved >= maxf(AVOIDANCE_STUCK_MOVE_METERS, stuck_threshold * 2.0):
+		_avoidance_stuck_ticks = 0
 	else:
-		_avoidance_stuck_ticks = maxi(0, _avoidance_stuck_ticks - 1)
+		_avoidance_stuck_ticks = maxi(0, _avoidance_stuck_ticks - 2)
 	if _avoidance_side_hold > 0:
 		_avoidance_side_hold -= 1
+	var desired_sector := _avoidance_sector_for_direction(desired_dir)
 	# Reuse a chosen recovery direction briefly so the 60 Hz executor does not
-	# pay for a full 16-direction clearance sweep every physics frame. Direct
+	# pay for a full 16-direction clearance sweep every physics frame. A
+	# changed desired direction invalidates the cache immediately. Direct
 	# steering still performs one cheap .55 m clearance probe per tick.
-	if _avoidance_cache_ticks > 0:
+	if _avoidance_cache_ticks > 0 and _avoidance_cached_desired_sector == desired_sector:
 		_avoidance_cache_ticks -= 1
 		return {
 			"direction": _avoidance_cached_direction,
 			"speed_scale": _avoidance_cached_speed_scale,
 			"wait": _avoidance_cached_wait,
 		}
+	if _avoidance_cache_ticks > 0:
+		_avoidance_cache_ticks = 0
+		_avoidance_cached_desired_sector = -1
 	var direct_clear := _avoidance_direction_clear(desired_dir, 0.55)
 	if direct_clear and _avoidance_stuck_ticks < 2:
 		_set_avoidance_maneuver("direct")
 		_avoidance_cache_ticks = 0
+		_avoidance_cached_desired_sector = -1
 		return {"direction": desired_dir, "speed_scale": 1.0, "wait": false}
 	var best_score := -INF
 	var best_dir := Vector3.ZERO
@@ -2841,9 +2866,11 @@ func _improved_local_avoidance_direction(desired_dir: Vector3, delta: float) -> 
 			break
 	if best_score <= -INF or best_dir.length_squared() < 0.001:
 		_set_avoidance_maneuver("wait")
+		_avoidance_stuck_ticks = 0
 		_avoidance_cached_direction = Vector3.ZERO
 		_avoidance_cached_speed_scale = 0.0
 		_avoidance_cached_wait = true
+		_avoidance_cached_desired_sector = desired_sector
 		_avoidance_cache_ticks = AVOIDANCE_CACHE_TICKS
 		return {"direction": Vector3.ZERO, "speed_scale": 0.0, "wait": true}
 	if best_side != 0 and _avoidance_stuck_ticks >= 1:
@@ -2853,7 +2880,7 @@ func _improved_local_avoidance_direction(desired_dir: Vector3, delta: float) -> 
 	var sector := _avoidance_sector_for_direction(best_dir)
 	var forward_best := best_dir.dot(desired_dir)
 	if (
-		sector == _avoidance_sector_for_direction(desired_dir)
+		sector == desired_sector
 		and direct_clear
 		and _avoidance_stuck_ticks < 2
 	):
@@ -2868,6 +2895,7 @@ func _improved_local_avoidance_direction(desired_dir: Vector3, delta: float) -> 
 	_avoidance_cached_direction = best_dir
 	_avoidance_cached_speed_scale = 0.6
 	_avoidance_cached_wait = false
+	_avoidance_cached_desired_sector = desired_sector
 	_avoidance_cache_ticks = AVOIDANCE_CACHE_TICKS
 	return {"direction": best_dir, "speed_scale": 0.6, "wait": false}
 
@@ -2878,10 +2906,25 @@ func _trigger_learned_fallback() -> void:
 	_learned_no_progress_seconds = 0.0
 	_learned_last_position = actor.global_position if actor != null else Vector3.INF
 
-func _stop(delta: float) -> void:
-	if actor != null and actor.has_method("set_ai_crouching"):
+func _reset_avoidance_transient() -> void:
+	_avoidance_stuck_ticks = 0
+	_avoidance_side_sign = 0
+	_avoidance_side_hold = 0
+	_avoidance_cache_ticks = 0
+	_avoidance_cached_direction = Vector3.ZERO
+	_avoidance_cached_speed_scale = 1.0
+	_avoidance_cached_wait = false
+	_avoidance_cached_desired_sector = -1
+	_avoidance_last_position = actor.global_position if actor != null else Vector3.INF
+	_avoidance_maneuver = "direct"
+
+
+func _stop(delta: float, preserve_stance: bool = false, reset_avoidance: bool = true) -> void:
+	if not preserve_stance and actor != null and actor.has_method("set_ai_crouching"):
 		actor.call("set_ai_crouching", false)
 		actor.call("set_ai_walking", false)
+	if reset_avoidance:
+		_reset_avoidance_transient()
 	actor.velocity.x = move_toward(actor.velocity.x, 0.0, 22.0 * delta)
 	actor.velocity.z = move_toward(actor.velocity.z, 0.0, 22.0 * delta)
 	_last_progress_position = actor.global_position
