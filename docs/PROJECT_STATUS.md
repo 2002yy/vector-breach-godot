@@ -1527,3 +1527,19 @@ Dust II 本片已按旧 19.2 GLB 的 `(y,z,x)` 轴向及原资源哈希建立显
 `data/levels/*.json` 的碰撞拓扑、路网与语义体积保持权威；视觉/材质修复不得改变冻结碰撞、比赛规则、共享玩家移动规则或命中模型。原冻结赛制、完整比赛/资产验收定义继续有效，详见 [整理前状态与冻结契约](history/PROJECT_STATUS_BEFORE_CONSOLIDATION_2026-10-20.md)；该文件中的旧包/旧优先级描述是历史记录，不作为当前入口。
 
 未承诺独立外部复审或人工美术签核已经完成。后续新实现须按自身精确提交重新验证，不沿用旧头绿色结果。
+
+R67 收尾补充（20261225b，2026-12-25 晚）：页脚修正 `试玩 2026.10` →
+`试玩 2026.12`（PR #209 合并 main `ee1298b6`），重导
+`D:\VectorBreach\releases\VectorBreach-playtest-20261225b-candidate\candidate`
+（EXE `2b9f079a…`、主 PCK `676b9647…`/3,620,369,203 B、雷达 `8ee52192…`；
+44 文件/26 切片门闸通过）。打包探针默认经典与 full/hard/mixed 两回合均通过
+（0 错误、设置恢复）；真实 EXE 主菜单已显示“试玩 2026.12”，Inferno 实机进入
+HUD/雷达/C4；候选 PCK 整场 5v5 Inferno T seed1701 自然结束 8 回合 7:1，
+暂停恢复/结算菜单/主场景检查通过、0 错误行（挂载雷达侧车；约 320s wall）。
+已备份并切换桌面入口/current-playable 到 20261225b，旧 20261225 包归档到
+`releases\_archive\VectorBreach-playtest-20261225-retired-20261225b\`（旧包
+94 文件/5,677,217,948 B 删除），KEEP_LIST 备份 `KEEP_LIST.md.bak-20261225T2241`
+并更新 VectorBreach 行；验收总表 `D:\AgentGamePipeline\evidence\r67b\release-acceptance.json`。
+仍未关闭：18 场矩阵未重跑（仅 1 场完整自然结束）、逐图 70% FPS 未达标/未重认证
+（历史 Mirage 进攻与 Inferno 防守部分视角低于 105 FPS 目标）、真人多局试玩评分
+未做；购买流程由 MainStateFlow 53 PASS 覆盖。见 `R67_RELEASE_ACCEPTANCE_2026-12-25.md` §8。

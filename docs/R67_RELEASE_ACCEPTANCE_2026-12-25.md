@@ -108,3 +108,47 @@ settings，但当前 `probe_release_runtime.gd` 不输出逐 bot observation_sty
    继续 R67 体验观察；
 2. 难度/协作参数调整保持由证据驱动，不因单次试玩反馈盲目改默认；
 3. 需要回退时按 `_archive` 收据与 Git 历史重建旧版。
+
+## 8. 20261225b 补充：页脚修正重导、整场验证与最终激活（2026-12-25 晚）
+
+- **页脚修正**：`scripts/ui/StartMenu.gd` 的静态文案 `试玩 2026.10` 改为
+  `试玩 2026.12`（PR #209，main `ee1298b6`；exact-head `f8f85b6` Tests
+  `51797685363`/Windows Export `51797685353` 均 success）。`MainStateFlowTests`
+  53 PASS。涉及运行时代码，故按标准流程从 `ee1298b6` 重导候选包。
+- **20261225b 候选包**：
+  `D:\VectorBreach\releases\VectorBreach-playtest-20261225b-candidate\candidate`
+  - runtime source head `ee1298b6e0bf8ceb7927929df70470d63cd78272`（sha256
+    `e5e07c9f83794e730bb730a699a0ad10ffa31fc63473964c8db34e23e1a1958a`）
+  - EXE 109,071,360 B `2b9f079a…`；主 PCK 3,620,369,203 B `676b9647…`；
+    雷达侧车 1,634,192 B `8ee52192…`
+  - 7/7 导出步骤通过（同组 markers）；stage 支持载荷 44 文件；
+    `verify_playtest_candidate.py` 在 `ee1298b6` 通过（44 文件、26 切片、
+    `activation_allowed=false`）。证据 `D:\AgentGamePipeline\evidence\r67b\`
+    （`verify.log`、`export-receipt.json`、`step-0..6.log`、`acceptance/`、
+    `fullmatch_inferno_T_1701/`、`exe/`、`release-acceptance.json`）。
+- **打包探针**（`acceptance/`）：默认 classic/normal/off 两回合 T ELIMINATION、
+  5 bot neutral/normal reaction .34/aim .30/utility=false；full/hard/mixed 两回合
+  CT TIME、5 bot hard reaction .22/aim .20/assault×3+cautious+cooperative/
+  utility=true；C4/观战 cycle 正常；0 错误；用户 `settings.cfg` SHA 与备份一致。
+- **真实 EXE**：`exe/main_menu.png` 已人工查看，页脚显示“试玩 2026.12”；
+  `exe/inferno4_60.png` / `inferno4_100.png` 确认从菜单开始→载入→进入实机
+  HUD/雷达/C4/手枪 12/36（`inferno_live*` 前几张只拍到 loading 的原始样本保留）。
+- **整场 5v5 自然结束**：在 20261225b 候选 PCK 上用外部包装脚本
+  `evidence/r67/tools/run_match_acceptance_sidecar.gd`（挂载雷达侧车；原
+  `tools/run_match_acceptance.gd` 经 console `--main-pack` 运行时不会自动挂侧车，
+  未挂时会有 RadarAtlas 错误日志，作为工具邻接发现留档）运行 Inferno T seed 1701：
+  8 回合（T 7:1 CT）、`phase=complete`、`pause_resume_checked=true`、
+  `summary_menu_checked=true`、`main_scene_context_checked=true`、physics 60Hz、
+  模拟 1242.57s / wall 319.9s、0 错误行（`fullmatch_inferno_T_1701/`，trace
+  约 40MB 留证）。
+- **最终激活与退役**（用户确认“残余做了”后执行）：两个桌面入口备份
+  `*.before-release-20261225T2241.bak` 后指向 20261225b；`current-playable.json`
+  备份 `bak-20261225T2241` 并更新；旧 20261225 包归档到
+  `releases\_archive\VectorBreach-playtest-20261225-retired-20261225b\`（含
+  RETIRED/ARCHIVE_MANIFEST 与逐文件 SHA），删除旧包 94 文件 / 5,677,217,948 B；
+  `KEEP_LIST.md` 备份 `KEEP_LIST.md.bak-20261225T2241` 并只更新 VectorBreach 行。
+- **仍未关闭**：18 场完整矩阵本轮只跑 1 场完整 5v5（每场约 5 分钟 wall，未扩到
+  18 场）；逐图 70% FPS（105 FPS 目标）仍未有新达标证据，历史 R56 已知 Mirage
+  进攻/Inferno 防守部分视角低于门槛，需要专门优化与前台基准；真人多局试玩评分
+  未做。购买流程由 `MainStateFlowTests` 53 PASS 覆盖（购买页点击/扣款/装备/
+  护甲/手雷）。
