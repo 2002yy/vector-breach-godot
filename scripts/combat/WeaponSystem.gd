@@ -452,6 +452,7 @@ func drop_current_weapon() -> Dictionary:
 	var state: Dictionary = _weapon_states[_current_weapon_index]
 	if not bool(state.get("owned", false)):
 		return {}
+	cancel_scope()
 	var profile = _runtime_profiles[_current_weapon_index]
 	var dropped := {
 		"weapon_id": profile.weapon_id,

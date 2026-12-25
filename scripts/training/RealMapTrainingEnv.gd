@@ -211,12 +211,18 @@ func _load_map(map_id: String) -> Dictionary:
 		"generation": 0,
 	}
 	var began := Time.get_ticks_usec()
+	var loaded := true
 	if map_id == "gatehouse":
 		_build_gatehouse_collision(level_data, root_node, static_bodies, info)
 		_build_gatehouse_graph(info)
 	else:
-		_load_classic_map(level_data, map_id, root_node, static_bodies, info)
+		loaded = _load_classic_map(level_data, map_id, root_node, static_bodies, info)
 	info.load_timings["total_ms"] = snappedf(float(Time.get_ticks_usec() - began) / 1000.0, 0.01)
+	if not loaded:
+		info["ready"] = false
+		info["setup_error"] = String(info.get("setup_error", "load_failed:" + map_id))
+		root_node.queue_free()
+		return info
 	info["nav_model"] = Navigation.prepare(info["graph"])
 	_build_grid(info)
 	info["ready"] = true
@@ -376,25 +382,20 @@ func _build_gatehouse_graph(info: Dictionary) -> void:
 func _load_classic_map(
 	level_data: Dictionary, map_id: String, root_node: Node3D,
 	static_bodies: Array, info: Dictionary
-) -> void:
-	# Authored layout/navigation graph from the frozen local manifest.
+) -> bool:
+	# Authored layout/navigation graph from the frozen local manifest, always
+	# through the same validation gate as the product loader.
 	var manifest_path := _map_manifest_path(map_id)
 	var manifest: Dictionary = {}
 	if FileAccess.file_exists(manifest_path):
 		var parsed: Variant = JSON.parse_string(FileAccess.get_file_as_string(manifest_path))
 		if parsed is Dictionary:
 			manifest = parsed as Dictionary
-	var layout: Dictionary = {}
-	if not manifest.is_empty():
-		layout = manifest.get("layout", {}) as Dictionary
-	if layout.is_empty() and not level_data.has("match_manifest"):
-		# Fallback through the existing verified classic layout loader.
-		var ldata := level_data.duplicate(true)
-		ldata["match_manifest"] = manifest_path
-		layout = ClassicMatchLayout.load_authored(ldata, manifest_path)
+	var layout: Dictionary = ClassicMatchLayout.load_authored(level_data, manifest_path)
 	if layout.is_empty():
-		push_error("missing layout for " + map_id)
-		return
+		info["setup_error"] = "missing_classic_layout:" + map_id
+		push_error("missing verified layout for " + map_id)
+		return false
 	info.layout = layout
 	var graph: Dictionary = layout.get("navigationGraph", {}) as Dictionary
 	info.graph = graph
@@ -414,12 +415,14 @@ func _load_classic_map(
 	var scene_resource := load(source) as PackedScene if ResourceLoader.exists(source, "PackedScene") else null
 	info.load_timings["collision_load_ms"] = snappedf(float(Time.get_ticks_usec() - load_began) / 1000.0, 0.01)
 	if scene_resource == null:
+		info["setup_error"] = "missing_collision_scene:" + source
 		push_error("cannot load collision source: " + source)
-		return
+		return false
 	var collision_root := scene_resource.instantiate() as Node3D
 	if collision_root == null:
+		info["setup_error"] = "invalid_collision_scene:" + source
 		push_error("cannot instantiate collision source: " + source)
-		return
+		return false
 	root_node.add_child(collision_root)
 	var proof := CollisionCache.verify_files(source)
 	info["cache_status"] = String(proof.get("status", ""))
@@ -455,11 +458,16 @@ func _load_classic_map(
 	info["collision_meshes"] = mesh_nodes.size()
 	info["collision_attached"] = attached
 	info["collision_fallback_meshes"] = fallback_meshes
+	if attached <= 0:
+		info["setup_error"] = "no_collision_shapes:" + map_id
+		push_error("classic map has no collision shapes: " + map_id)
+		return false
 	# Hide imported render meshes; headless training only consumes collision.
 	for node in root_node.find_children("*", "MeshInstance3D", true, false):
 		var mi := node as MeshInstance3D
 		if mi != null:
 			mi.visible = false
+	return true
 
 
 func _build_grid(info: Dictionary) -> void:
@@ -870,9 +878,9 @@ func _configure_dynamic_for_task(
 	var families := ["corridor_blocker", "waypoint_oscillator", "crossing_pair", "headon_companions"]
 	var seed_hash := absi(_seed * 1103515245 + 12345)
 	var scenario := _layout
-	if scenario in ["varied", "mixed"]:
+	if scenario == "varied":
 		scenario = String(families[seed_hash % families.size()])
-	if not scenario in families:
+	if scenario != "mixed" and not scenario in families:
 		scenario = "corridor_blocker"
 	_dynamic_scenario = scenario
 	var rng := RandomNumberGenerator.new()
@@ -1146,7 +1154,8 @@ func _step_setup(
 	var info := _load_map(map_id)
 	_map_load_ms = float(Time.get_ticks_usec() - load_began) / 1000.0
 	if info.is_empty() or not bool(info.get("ready", false)):
-		_clear_task_for_error("missing_map_data:" + map_id)
+		var setup_error := String(info.get("setup_error", ""))
+		_clear_task_for_error(setup_error if not setup_error.is_empty() else "missing_map_data:" + map_id)
 		return
 	_set_map_active(map_id)
 	var task := _pick_task(map_id, _level, seed_value, _nav_mode)

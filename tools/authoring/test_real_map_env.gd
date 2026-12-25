@@ -208,6 +208,19 @@ func _run() -> void:
 		JSON.stringify(varied_reset.get("observation", {})) == JSON.stringify(varied_repeat.get("observation", {})),
 		"varied L6 layout/observation deterministic for same seed"
 	)
+	var mixed_reset: Dictionary = await env.call(
+		"reset", 50002, "fast", "L6", "gatehouse", "rule", "mixed", "improved"
+	)
+	var mixed_info: Dictionary = mixed_reset.get("info", {}) as Dictionary
+	_assert(
+		String(mixed_info.get("dynamic_scenario", "")) == "mixed",
+		"explicit mixed L6 layout keeps the mixed scenario"
+	)
+	_assert(
+		int(mixed_info.get("dynamic_boxes", 0)) == 3
+		and int(mixed_info.get("dynamic_companions", 0)) == 3,
+		"mixed L6 spawns 3 boxes and 3 companions"
+	)
 	env.queue_free()
 	print("REAL_MAP_ENV_TEST_OK checks=", _checks, " failures=", _failures.size())
 	for failure in _failures:

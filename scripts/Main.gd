@@ -378,6 +378,8 @@ func _process(delta: float) -> void:
 				)
 			)
 	weapon_view_model.call("set_reload_paused", not combat_enabled)
+	# Keep equipment recovery ticking in pause; existing contract forbids pause
+	# from cancelling a released-grenade inventory recovery.
 	tactical_equipment.call("tick", delta)
 	if game_started and not menu_open and player.has_method("set_controls_enabled"):
 		player.call("set_controls_enabled", not bool(player.get("is_dead")) and not _help_is_open())
@@ -1128,6 +1130,7 @@ func _on_player_died() -> void:
 		c4_device.call("drop_at", player.global_position - Vector3.UP * 0.82)
 		RoundManager.bomb_carried = false
 		combat_hud.call("show_radio_report", "队伍", "携弹队员阵亡，C4 已掉落")
+	weapon_system.call("cancel_scope")
 	weapon_system.call("cancel_reload")
 	tactical_equipment.call("cancel_use")
 	weapon_view_model.hide()
@@ -1185,7 +1188,9 @@ func _on_round_restart_requested() -> void:
 	var transition := GameState.consume_match_transition()
 	if transition.is_empty():
 		return
+	weapon_system.call("cancel_scope")
 	spectator.call("stop")
+	_clear_round_drops()
 	if bool(transition.get("match_complete", false)):
 		var record_path := _completed_match_record_path
 		if record_path.is_empty():
@@ -1199,7 +1204,6 @@ func _on_round_restart_requested() -> void:
 			start_menu.call("set_match_summary", GameState.get_match_snapshot(), record_path)
 		return
 	var player_survived := not bool(player.get("is_dead"))
-	_clear_round_drops()
 	var hard_reset := bool(transition.get("reset_economy", false))
 	if hard_reset:
 		GameState.reset_competitive_loadout()
@@ -1339,6 +1343,8 @@ func _clear_round_drops() -> void:
 func _try_begin_objective_interaction() -> bool:
 	if _training_active():
 		return false
+	if not RoundManager.can_player_move():
+		return false
 	if c4_device.call("can_pick_up", player.global_position, GameState.player_team):
 		if bool(c4_device.call("pick_up", GameState.player_team, player.get_instance_id())):
 			RoundManager.bomb_carried = true
@@ -1381,6 +1387,8 @@ func _player_objective_interacting() -> bool:
 
 func _update_objective_interaction(delta: float) -> void:
 	if not game_started or menu_open or bool(player.get("is_dead")):
+		return
+	if not RoundManager.can_player_move():
 		return
 	if not RoundManager.is_objective_interacting() and not _combat_input_latch.is_armed():
 		return

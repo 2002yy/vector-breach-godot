@@ -101,6 +101,8 @@ func _input(event: InputEvent) -> void:
 		Input.set_mouse_mode(Input.MOUSE_MODE_CAPTURED)
 
 func _physics_process(delta: float) -> void:
+	if RoundManager.state == RoundManager.RoundState.PAUSED_MENU:
+		return
 	_ladder_detach_cooldown = maxf(0.0, _ladder_detach_cooldown - delta)
 	_update_environment_state()
 	_flash_seconds = maxf(0.0, _flash_seconds - delta)

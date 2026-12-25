@@ -54,6 +54,14 @@ func _build_visual() -> void:
 			component.hide()
 
 func _physics_process(delta: float) -> void:
+	if RoundManager.state not in [RoundManager.RoundState.LIVE, RoundManager.RoundState.BOMB_PLANTED]:
+		# Pause and round-end must not let a live grenade keep flying or
+		# detonating unless the round is actually live/planted.
+		if not freeze:
+			freeze = true
+		return
+	if freeze:
+		freeze = false
 	if _detonated:
 		if grenade_type == "smoke_grenade":
 			_update_smoke_visual(delta)

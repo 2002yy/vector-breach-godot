@@ -91,7 +91,7 @@ func _run() -> void:
 					String(dict.get("map_id", "")),
 					String(dict.get("task_mode", "")),
 				)
-				result["ok"] = true
+				result["ok"] = not result.has("error")
 				_send(result)
 			elif command == "step":
 				_env.call("set_idle_frozen", false)
