@@ -542,11 +542,21 @@ reaction .34/aim .30/utility=false、C4 carried、双回合 T ELIMINATION、观�
 TIME、观战 active；两份日志 0 SCRIPT ERROR。真实 EXE 烟雾：`exe/main_menu.png`、
 `exe/settings_panel.png` 已人工查看，菜单渲染与设置面板正常、默认显示经典 AI/
 普通、退出码 0；用户 `settings.cfg` 已恢复（SHA 一致）。证据
-`D:\AgentGamePipeline\evidence\r67\`（总表 `release-acceptance.json`）。**未执行
-激活**：桌面入口、`current-playable.json`、旧 20261216 包与 KEEP_LIST 均未改，
-等待明确确认后再切换/退役。限制：真实 EXE GUI 仅菜单与设置面板烟雾；未重做
-三图真实 EXE 全套截图/18 场/逐图 70% FPS/真人多局试玩；菜单页脚旧文案仍为
-“试玩 2026.10”。见 `R67_RELEASE_ACCEPTANCE_2026-12-25.md`。
+`D:\AgentGamePipeline\evidence\r67\`（总表 `release-acceptance.json`）。文档 PR #207
+已合并 main `dabfa48`（exact-head `5c842db` Tests run `51783322607` success；
+main push Tests run `51790672951` success）。用户确认
+“新包完全可玩后退役旧版”；在三图真实 EXE 实机进入/开火/暂停（`inferno2_live.png`、
+`inferno2_fire.png` 弹药 12→11、`inferno2_pause.png`、`dustline_live.png`、
+`mirage_live.png` 等已人工查看）后已执行激活：两个桌面入口备份
+`*.before-release-20261225T2124.bak` 后切换到新包；`current-playable.json`
+备份 `bak-20261225T2124` 并更新（current/retired_packages/evidence/release_acceptance）；
+旧 20261216 包 17 份小文件归档到
+`releases\_archive\VectorBreach-playtest-20261216-retired-20261225\`（含
+RETIRED.json/ARCHIVE_MANIFEST.json），删除旧包 57 文件/5,539,827,671 B；KEEP_LIST
+备份 `KEEP_LIST.md.bak-20261225` 并只更新 VectorBreach 一行；`activation_allowed=false`
+工具语义保留。限制：真实 EXE GUI 覆盖主菜单/设置/选图/三图实机进入/Inferno 开火
+与暂停，未完成整场 5v5、全部购买项与 18 场/逐图 70% FPS/真人多局试玩；菜单页脚
+旧文案“试玩 2026.10”仍在。见 `R67_RELEASE_ACCEPTANCE_2026-12-25.md`。
 
 历史切片子代理盲审与修复（`review-fixes/r63a-r64b`，2026-12-25，基线 main
 `83c8fd1`）：两个只读盲审子代理分别审 R63-A 运行时局部避让和 R64-A/B 自然观察

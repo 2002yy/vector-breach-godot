@@ -55,35 +55,44 @@
 | 支持载荷与候选一致性 | 通过 | `verify.log`：44 文件、26 切片、逐文件 SHA 与 build-info/plan/receipt 一致 |
 | 打包运行时（默认经典） | 通过 | `acceptance/runtime_default_classic.json`：boot settings classic/normal/off/off，GameState 新 AI 开关全 false，5 bot neutral normal、reaction 0.34、aim 0.30、utility=false（两回合）；C4 carried；连续 2 回合 T ELIMINATION；观战 active、cycle 后仍有目标；0 SCRIPT ERROR |
 | 打包运行时（full/hard/mixed） | 通过 | `acceptance/runtime_full_hard_mixed.json`：boot settings full/hard/mixed，GameState 团队脑/效用开；5 bot 实际 reaction 0.22、aim 0.20、difficulty hard、性格 assault×3/cautious/cooperative、utility=true（两回合）；连续 2 回合 CT TIME；C4 carried；观战 active/cycle 有目标；0 SCRIPT ERROR |
-| 真实 EXE 菜单/设置面板 | 通过（有限 GUI 烟雾） | `exe/main_menu.png`、`exe/settings_panel.png`：导出的 `VectorBreach.exe --windowed --resolution 1280x720` 由自有 PID 映像哈希校验启动；主菜单真实渲染 Inferno 背景与开始/攻防/设置/帮助/退出；客户端点击“设置”后显示设置面板，默认显示 AI 模式“经典 AI（原有固定行为）”、难度“普通”；WM_CLOSE 后退出码 0 |
+| 真实 EXE 三图实测（有限 GUI） | 通过 | 截图已人工查看：`exe/main_menu.png`、`exe/settings_panel.png`（默认经典/普通）、`exe/map_picker.png`；`exe/inferno2_buy.png`→`inferno2_live.png` 实机进入游玩（HUD/雷达/携带 C4/手枪 12/36），`inferno2_fire.png` 开火后弹药 12→11，`inferno2_pause.png` Esc 暂停菜单；`exe/dustline_shop_or_live.png`→`dustline_live.png` 与 `exe/mirage_shop_or_live.png`→`mirage_live.png` 经地图选择器换图后均实机进入、HUD/雷达/C4/弹药正常；全部窗口手柄关闭退出码 0 |
 | 用户设置恢复 | 通过 | 探针前后 `settings.cfg` 与备份 `settings.before-r67-acceptance.cfg` SHA-256 一致（`44E3D1F1…`） |
 
 说明：full/hard/mixed 探针同时把 `bot_observation_mode=auto` 持久化到 boot
 settings，但当前 `probe_release_runtime.gd` 不输出逐 bot observation_style，
 因此本验收只断言设置持久化与难度/性格/新 AI 开关生效，不断言观察风格已生效。
 
-## 4. 发布动作状态
+## 4. 发布动作（2026-12-25 已执行）
 
-候选包已 staging、校验并验收，但**激活关口尚未执行**：
+用户确认“新包完全可玩后退役旧版”；在三图真实 EXE 实机进入/开火/暂停证据齐备后执行：
 
-- 桌面 `启动当前游戏.cmd` / `启动角色环境候选.cmd` 未切换（仍指向 20261216 包）；
-- `D:\VectorBreach\releases\current-playable.json` 未更新；
-- 旧 `VectorBreach-playtest-20261216-candidate` 保留，未删除/未退役；
-- `KEEP_LIST.md` 未改。
-
-等待用户明确确认后，再执行：备份并切换两个桌面入口、更新 current-playable 并
-记录 release_acceptance、按单包策略归档/退役旧包并更新 KEEP_LIST。工具收据
-`activation_allowed=false` 保持不变，人工发布验收以 `release-acceptance.json` 为准。
+- 桌面入口已切换到 20261225 包：`启动当前游戏.cmd`、`启动角色环境候选.cmd`
+  同目录备份 `*.before-release-20261225T2124.bak` 后更新，均指向
+  `D:\VectorBreach\releases\VectorBreach-playtest-20261225-candidate\candidate`。
+- `D:\VectorBreach\releases\current-playable.json` 已更新（备份
+  `current-playable.json.bak-20261225T2124`）：`current` 指向新包、
+  `runtime_source_head=3fa714b…`、`runtime_source_sha256=1fee3efb…`、
+  `previous_package` 为 20261216、`retired_packages` 追加 20261216 归档收据，
+  `evidence`/`release_acceptance` 指向 `D:\AgentGamePipeline\evidence\r67\`。
+- 旧 `D:\VectorBreach\releases\VectorBreach-playtest-20261216-candidate` 退役：
+  收据/日志/build-info/delivery-plan/说明/launcher 等 17 份小文件归档到
+  `D:\VectorBreach\releases\_archive\VectorBreach-playtest-20261216-retired-20261225\`
+  （含 `RETIRED.json`、`ARCHIVE_MANIFEST.json` 与逐文件 SHA），随后删除旧包
+  57 个文件 / 5,539,827,671 字节；旧路径不存在。
+- `C:\Users\Zhang\.agent-rules\KEEP_LIST.md` 已备份 `KEEP_LIST.md.bak-20261225`
+  并只更新 VectorBreach 一行（新包哈希/head、归档路径、证据路径）。
+- 工具收据 `activation_allowed=false` 保持不变，人工发布验收以
+  `evidence\r67\release-acceptance.json` 为准（已记录实际激活/退役动作与校验）。
 
 ## 5. 限制与残余
 
-- 真实 EXE GUI 仅覆盖主菜单与设置面板烟雾；未重做 20261216 那样完整的真实 EXE
-  三图/购买/C4/射击/暂停全套截图验收；三图运行时由 step-6 打包三图验收 +
-  打包运行时探针覆盖，不能替代真人完整对局观感。
+- 真实 EXE GUI 覆盖主菜单、设置面板、地图选择器、三图实机进入、Inferno 开火
+  （12→11）与暂停；未完成整场 5v5 自然结束、全部购买项点击与逐图 70% FPS
+  重认证，不能替代真人多局试玩。
 - 未重新认证完整 18 场/连续人工三图/逐图 70% FPS（延续既有未决项，非本次新增
   发布门槛）。
 - 菜单页脚静态旧文案“试玩 2026.10”仍在（既有非阻塞外观项）。
-- 真实 EXE 菜单/设置截图已人工查看；未进行真人多局试玩评分。
+- 未进行真人多局试玩评分。
 
 ## 6. 交叉证据（复用，不重复跑）
 
@@ -95,7 +104,7 @@ settings，但当前 `probe_release_runtime.gd` 不输出逐 bot observation_sty
 
 ## 7. 下一步
 
-1. 等待用户在激活关口确认：是否切换桌面入口/current-playable、是否退役旧
-   20261216 包；
-2. 若确认，执行入口切换 + 备份 + KEEP_LIST 更新并记录最终 `current-playable` 状态；
-3. 后续真人试玩反馈回到 R67 体验观察；难度/协作参数调整保持由证据驱动。
+1. 20261225 包已激活为当前试玩包，旧 20261216 已归档退役；后续以真人试玩反馈
+   继续 R67 体验观察；
+2. 难度/协作参数调整保持由证据驱动，不因单次试玩反馈盲目改默认；
+3. 需要回退时按 `_archive` 收据与 Git 历史重建旧版。
