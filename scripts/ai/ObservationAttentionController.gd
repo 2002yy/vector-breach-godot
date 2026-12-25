@@ -230,6 +230,7 @@ func update(delta: float, context: Dictionary) -> Dictionary:
 	var dt := maxf(delta, 0.001)
 	_time += dt
 	_time_since_switch += dt
+	var memory_just_activated := false
 	var path_yaw := float(context.get("path_yaw", yaw))
 	var space: Dictionary = context.get("space", {}) as Dictionary
 	var space_class := String(space.get("space_class", "room"))
@@ -268,6 +269,7 @@ func update(delta: float, context: Dictionary) -> Dictionary:
 		if memory_active and not _prev_memory_active:
 			_pending_intel = true
 			_pending_intel_timer = _rand_range("reaction_delay_min", "reaction_delay_max")
+			memory_just_activated = true
 		if not memory_active:
 			_pending_intel = false
 		if detected_count > _prev_detected_count:
@@ -279,7 +281,12 @@ func update(delta: float, context: Dictionary) -> Dictionary:
 
 	if _pending_intel:
 		_pending_intel_timer -= dt
-		if memory_active and _pending_intel_timer <= 0.0 and target_kind != "memory":
+		if (
+			memory_active
+			and _pending_intel_timer <= 0.0
+			and target_kind != "memory"
+			and target_kind != "confirm"
+		):
 			_set_target(
 				"memory",
 				_bearing_to(memory_point, bot_position, path_yaw),
@@ -290,7 +297,12 @@ func update(delta: float, context: Dictionary) -> Dictionary:
 		elif not memory_active:
 			_pending_intel = false
 
-	if memory_active and target_kind != "memory":
+	if (
+		memory_active
+		and target_kind != "memory"
+		and not memory_just_activated
+		and not _pending_intel
+	):
 		_memory_recheck_due = maxf(0.0, _memory_recheck_due - dt)
 		if (
 			_memory_recheck_due <= 0.0
@@ -308,6 +320,7 @@ func update(delta: float, context: Dictionary) -> Dictionary:
 					_sample_dwell("memory"),
 					0.0
 				)
+				_pending_intel = false
 	elif not memory_active:
 		_memory_recheck_due = 0.0
 
@@ -332,9 +345,9 @@ func update(delta: float, context: Dictionary) -> Dictionary:
 				path_yaw + _target_side * _flank_angle(space_class, junction)
 			)
 
-	if not _saccade_active or target_kind == "memory":
+	if not _saccade_active:
 		_dwell_remaining -= dt
-	if _dwell_remaining <= 0.0 and (target_kind == "memory" or _arrived()):
+	if _dwell_remaining <= 0.0 and _arrived():
 		_choose_next(
 			path_yaw,
 			space_class,

@@ -31,6 +31,8 @@ func _ready() -> void:
 	await _run_test("map_semantics_floor_and_static_cache", _test_map_semantics_cache)
 	await _run_test("view_attention_uses_space_and_intel", _test_view_attention_uses_space)
 	await _run_test("natural_observation_mode_bridge_and_priority", _test_natural_observation_mode)
+	await _run_test("natural_observation_memory_and_damage_intel", _test_observation_memory_and_damage_intel)
+	await _run_test("runtime_avoidance_transient_reset_and_stance", _test_runtime_avoidance_transient_reset_and_stance)
 	await _run_test("temporary_recovery_blockers_do_not_become_unreachable", _test_temporary_recovery_blockers)
 	await _run_test("multirate_schedule_staggers_perception_and_decision", _test_multirate_schedule)
 	await _run_test("schedule_emergency_events_and_real_time_timers", _test_schedule_emergency_and_timers)
@@ -414,6 +416,7 @@ func _test_view_attention_uses_space() -> void:
 
 
 func _test_natural_observation_mode() -> void:
+	var previous_player_team := GameState.player_team
 	_assert_equal(
 		String(BotProfile.build().get("observation_style", "")), "classic",
 		"default profile keeps classic view observation"
@@ -633,6 +636,148 @@ func _test_natural_observation_mode() -> void:
 	_assert_equal(String(combat_snap.get("view_mode", "")), "combat", "combat aim owns view during acquire/engage")
 	_assert_equal(String(combat_snap.get("attention_target", "")), "", "combat aim clears observation target")
 	await _cleanup_fixture(combat_fixture)
+	GameState.player_team = previous_player_team
+
+
+func _test_observation_memory_and_damage_intel() -> void:
+	var Attention = preload("res://scripts/ai/ObservationAttentionController.gd")
+	var controller = Attention.new()
+	controller.configure("balanced", 1)
+	controller.reset(0.0)
+	controller.set("_time_since_switch", 0.4)
+	var base_ctx := {
+		"path_yaw": 0.0,
+		"space": {"space_class": "room", "junction": false},
+		"idle": false,
+		"memory_active": false,
+		"memory_age_ratio": 1.0,
+		"memory_point": Vector3.ZERO,
+		"memory_distance": 99.0,
+		"bot_position": Vector3.ZERO,
+		"detected_count": 0,
+	}
+	controller.update(1.0 / 60.0, base_ctx)
+	var memory_ctx := base_ctx.duplicate(true)
+	memory_ctx["memory_active"] = true
+	memory_ctx["memory_point"] = Vector3(0.0, 0.0, -8.0)
+	memory_ctx["memory_age_ratio"] = 0.05
+	memory_ctx["memory_distance"] = 8.0
+	var first: Dictionary = controller.update(1.0 / 60.0, memory_ctx)
+	_assert_true(
+		String(first.get("target_kind", "")) != "memory",
+		"new legal memory waits for the reaction delay"
+	)
+	_assert_true(bool(controller.get("_pending_intel")), "new memory arms pending intel")
+	var targeted := false
+	for _i in range(45):
+		var result: Dictionary = controller.update(1.0 / 60.0, memory_ctx)
+		if String(result.get("target_kind", "")) == "memory":
+			targeted = true
+			break
+	_assert_true(targeted, "pending memory becomes the target after the reaction delay")
+	_assert_true(not bool(controller.get("_pending_intel")), "memory trigger clears pending intel")
+
+	var rear = Attention.new()
+	rear.configure("balanced", 2)
+	rear.reset(0.0)
+	rear.call("_set_target", "memory", PI, 0.35, 0.0)
+	var rear_ctx := base_ctx.duplicate(true)
+	rear_ctx["memory_active"] = true
+	rear_ctx["memory_point"] = Vector3(0.0, 0.0, 8.0)
+	rear_ctx["memory_age_ratio"] = 0.08
+	rear_ctx["memory_distance"] = 8.0
+	for _i in range(28):
+		rear.update(1.0 / 60.0, rear_ctx)
+	_assert_equal(
+		String(rear.get("target_kind")),
+		"memory",
+		"rear memory dwell waits until the saccade arrives"
+	)
+	_assert_true(
+		absf(wrapf(float(rear.get("yaw")) - PI, -PI, PI)) > 0.5,
+		"rear memory is still turning toward its bearing after 28 ticks"
+	)
+
+	var fixture := await _make_fixture()
+	var actor := fixture.actor as CharacterBody3D
+	actor.call(
+		"configure_from_record",
+		{"name": "注意力损害来源测试", "team": "T", "aiEnabled": true, "aiCombatEnabled": false}
+	)
+	RoundManager.set_live()
+	var brain: Node = actor.get_node("TacticalBotBrain")
+	var perception: Variant = brain.get("_perception")
+	perception.call("note_damage", Vector3.ZERO, "", Vector3.INF, "T")
+	var stale_point: Vector3 = brain.call("_legal_attention_point") as Vector3
+	_assert_true(
+		not stale_point.is_finite(),
+		"source-less damage does not turn stale memory into a fresh attention point"
+	)
+	perception.call("note_damage", Vector3(1.0, 1.0, 1.0), "CT", Vector3(4.0, 1.0, 4.0), "T")
+	var enemy_point: Vector3 = brain.call("_legal_attention_point") as Vector3
+	_assert_true(enemy_point.is_finite(), "enemy damage still provides a legal attention point")
+	await _cleanup_fixture(fixture)
+
+
+func _test_runtime_avoidance_transient_reset_and_stance() -> void:
+	var fixture := await _make_fixture()
+	var actor := fixture.actor as CharacterBody3D
+	actor.call(
+		"configure_from_record",
+		{
+			"name": "避让状态复位测试",
+			"team": "T",
+			"aiEnabled": true,
+			"aiCombatEnabled": false,
+			"aiLocalAvoidance": "improved",
+		}
+	)
+	RoundManager.set_live()
+	var brain: Node = actor.get_node("TacticalBotBrain")
+	brain.set("_avoidance_stuck_ticks", 50)
+	brain.set("_avoidance_maneuver", "sidestep_left")
+	brain.set("_avoidance_side_hold", 20)
+	brain.set("_avoidance_cache_ticks", 2)
+	brain.set("_avoidance_cached_direction", Vector3(1.0, 0.0, 0.0))
+	actor.call("set_ai_crouching", true)
+	brain.call("_stop", 1.0 / 60.0, true)
+	_assert_equal(
+		int(brain.get("_avoidance_stuck_ticks")), 0, "stop clears stale avoidance stuck ticks"
+	)
+	_assert_equal(String(brain.get("_avoidance_maneuver")), "direct", "stop clears stale maneuver")
+	_assert_true(
+		bool(actor.get("ai_crouching")), "preserve-stance stop keeps crouch for wait on a crouch edge"
+	)
+	brain.call("_stop", 1.0 / 60.0)
+	_assert_true(not bool(actor.get("ai_crouching")), "normal stop clears crouch")
+
+	brain.set("_avoidance_stuck_ticks", 0)
+	brain.set("_avoidance_side_hold", 0)
+	brain.set("_avoidance_side_sign", 0)
+	brain.set("_avoidance_cache_ticks", 3)
+	brain.set("_avoidance_cached_direction", Vector3(1.0, 0.0, 0.0))
+	brain.set("_avoidance_cached_speed_scale", 0.6)
+	brain.set("_avoidance_cached_wait", false)
+	brain.set(
+		"_avoidance_cached_desired_sector",
+		int(brain.call("_avoidance_sector_for_direction", Vector3(1.0, 0.0, 0.0)))
+	)
+	brain.set("_avoidance_last_position", actor.global_position)
+	var avoidance: Dictionary = brain.call(
+		"_improved_local_avoidance_direction", Vector3(0.0, 0.0, -1.0), 1.0 / 60.0
+	) as Dictionary
+	var direction := avoidance.get("direction", Vector3.ZERO) as Vector3
+	_assert_true(
+		direction.distance_to(Vector3(0.0, 0.0, -1.0)) < 0.05,
+		"changed desired direction invalidates the avoidance cache"
+	)
+	brain.set("_avoidance_stuck_ticks", 40)
+	brain.set("_avoidance_last_position", actor.global_position - Vector3(0.05, 0.0, 0.0))
+	brain.call("_improved_local_avoidance_direction", Vector3(0.0, 0.0, -1.0), 1.0 / 60.0)
+	_assert_equal(
+		int(brain.get("_avoidance_stuck_ticks")), 0, "actual movement clears accumulated stuck ticks"
+	)
+	await _cleanup_fixture(fixture)
 
 
 func _test_temporary_recovery_blockers() -> void:

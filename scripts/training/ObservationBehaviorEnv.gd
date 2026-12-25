@@ -396,6 +396,12 @@ func step(override_yaw: float = NAN) -> Dictionary:
 	if is_finite(override_yaw):
 		_view.yaw = override_yaw
 		_bot.rotation.y = _view.yaw
+		if _natural_control and _attention != null:
+			_attention.sync_yaw(override_yaw)
+			_last_attention_target = "route"
+		# A manual yaw override is an instantaneous evaluation control, not a
+		# natural turn; do not report it as a huge natural-turn rate.
+		yaw_before = override_yaw
 	elif _idle:
 		if _natural_control:
 			_update_natural_view(dt)
