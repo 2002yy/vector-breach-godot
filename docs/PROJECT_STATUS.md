@@ -496,6 +496,32 @@ cautious 15 / cooperative 9，队伍均衡性待 R66-B 对照。团队订单冲�
 诊断，不作难度平衡/胜率/体验验收结论。见
 `R66A_EXPERIENCE_BASELINE_2026-12-25.md`。
 
+R66-B 难度、性格与体验校准采样（`r66b/experience-calibration`，2026-12-25，
+基线 main `94d659b`；不改默认 AI、不改难度/性格参数、不训练神经网络、不导出
+试玩包）：新增 `tools/ai/run_r66b_calibration.py`（55 格可恢复完整对局矩阵、
+heavy lock）与 `tools/ai/analyze_r66b.py`（难度 bootstrap 95% CI、固定/混合
+性格逐 bot 战斗与支援指标、mixed 分配观测+哈希复算），证据
+`D:\AgentGamePipeline\evidence\r66b\`（55/55 exit_code=0、0 行 SCRIPT ERROR）。
+难度：3 图 × seeds1–3 × easy/normal/hard（每档 9 回合，full+mixed）easy/normal
+均 8/9 安放、T8/CT1，伤害 556.0/615.67/646.33、击杀 4.11/4.78/4.89、命中率
+0.755/0.753/0.720；easy→normal 伤害 CI [-61.7,191.7]、normal→hard 伤害 CI
+[-74.0,139.3]，仅 easy→hard 射击差 CI [0.11,21.56] 刚不跨 0；BotDecision 关
+对照（每档 6 回合）easy/normal 均 T 6/0 安放 1.0、伤害 562/600 CI
+[-129.5,179]。结论：R66-A “hard 明显更高”仅部分复现，easy/normal 无可检测
+差异；本批不盲调难度参数。性格固定组（normal、每组 4 回合/36 bot）：assault
+射击 6.97/伤害 66.2/击杀 0.47、cautious 6.33/54.3/0.36、cooperative
+6.42/54.2/0.36、neutral 6.89/57.4/0.44；cooperative 与 cautious 重合，
+R66-A “cooperative 偏被动”未复现（固定组无此现象；mixed 按实际性格的排序与
+固定组不一致，受槽位/种子混杂，不作因果结论）；support_fight 占比四组
+0.009–0.011 相近，基础 support 指令占比由 T 2 号槽位固定持有，不能当性格
+支援倾向。mixed 分配：seeds1–3 共 27 唯一 (seed,actor_key) 为 assault13/
+cautious8/cooperative6，每 seed 均含三性格（5/3/1、5/2/2、3/3/3）；同算法
+100 种子/900 bot 为 297/323/280 近均匀，R66-A 30/15/9 来自 2 seed 重复计数；
+5/100 种子缺一原型、无单性格阵容，本批不改分配算法。口径限制：探针为 CT
+待机玩家槽（T5 活动 bot vs CT4 bot），52/55 回合 T 胜只作同口径相对比较，
+不作 5v5 平衡结论。下一步 R67 综合验收、默认模式选择与试玩包发布。见
+`R66B_CALIBRATION_2026-12-25.md`。
+
 历史切片子代理盲审与修复（`review-fixes/r63a-r64b`，2026-12-25，基线 main
 `83c8fd1`）：两个只读盲审子代理分别审 R63-A 运行时局部避让和 R64-A/B 自然观察
 接入，均未发现 High。已修：R63-A stuck 计数按 60 Hz 累积到 999/等待期间仍累计、
@@ -527,8 +553,10 @@ scenario/map/task_mode；ObservationBehaviorEnv 手动 yaw override 仍推进路
 结束后再 step 语义/动作越界/Behavior＆Observation timing contract 覆盖缺口。
 验证：TacticalBot 61、MainStateFlow 53、MatchLifecycle 13、Gatehouse 6、
 TacticalBomb 30（新增暂停冻结）、behavior env 70 checks、observation env 46
-checks、real_map env 29 checks、tooling gate `files=36 cases=185`。见
-`REVIEW_FIXES_CORE_SIM_2026-12-25.md`。
+checks、real_map env 29 checks、tooling gate `files=36 cases=185`。PR #205 已合并
+main `94d659b`（squash；exact-head `eb5f46d` CI run `51761497413`/`51761497398`
+全绿，含 smoke 冻结修复 `_paused_freeze`；main push CI run `51766790741`
+success）。见 `REVIEW_FIXES_CORE_SIM_2026-12-25.md`。
 
 R62-G 训练可信度修复与学习方向调整（`r62g/credibility-behavior`，2026-12-17，（`r62g/credibility-behavior`，2026-12-17，
 基线 `1ff40c1`，PR #192 已合并）：R62-C/D/E 文档加服务器时序缺陷历史标注
